@@ -102,16 +102,30 @@ func (s *Service) loadDefinitions() error {
 		dir := filepath.Join(s.dir, entry.Name())
 		m, err := readManifest(dir)
 		if err != nil || m.ID != entry.Name() || !oneDirectoryName(m.ID) {
-			return invalid()
+			if s.logger != nil {
+				s.logger.Warn("stored_style_skipped", "dir", entry.Name(), "reason", "invalid_manifest")
+			}
+			continue
 		}
+		duplicateBuiltin := false
 		for id := range s.builtins {
 			if strings.EqualFold(id, m.ID) {
-				return duplicate()
+				duplicateBuiltin = true
+				break
 			}
+		}
+		if duplicateBuiltin {
+			if s.logger != nil {
+				s.logger.Warn("stored_style_skipped", "dir", entry.Name(), "reason", "duplicate_builtin")
+			}
+			continue
 		}
 		item, err := inspectDefinition(dir, m)
 		if err != nil {
-			return invalid()
+			if s.logger != nil {
+				s.logger.Warn("stored_style_skipped", "dir", entry.Name(), "reason", "inspect_failed")
+			}
+			continue
 		}
 		next[m.ID] = item
 	}
