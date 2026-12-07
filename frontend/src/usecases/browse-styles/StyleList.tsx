@@ -55,7 +55,7 @@ export function StyleList() {
         do {
           pendingRef.current = false;
           const current = cardsRef.current;
-          const results = await Promise.all(current.map(async card => {
+          const results = await Promise.all(current.map(async (card): Promise<{ id: string; url?: string; error?: string }> => {
             try {
               return { id: card.id, url: await stylePreview(card.id) };
             } catch (error) {
@@ -66,7 +66,7 @@ export function StyleList() {
           setImages(prev => {
             const next = { ...prev };
             for (const item of results) {
-              if ('url' in item) next[item.id] = item.url;
+              if (item.url !== undefined) next[item.id] = item.url;
               else delete next[item.id];
             }
             return next;
@@ -74,7 +74,7 @@ export function StyleList() {
           setFailures(prev => {
             const next = { ...prev };
             for (const item of results) {
-              if ('error' in item) next[item.id] = item.error;
+              if (item.error !== undefined) next[item.id] = item.error;
               else delete next[item.id];
             }
             return next;
