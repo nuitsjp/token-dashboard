@@ -166,3 +166,59 @@ func TestReadIsolatesUnavailableStoredStyle(t *testing.T) {
 		t.Fatalf("read after restart: %+v, %v", got, err)
 	}
 }
+
+func TestLegacyFormatV1StoredStyleIsSkippedWithoutBreakingCatalog(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "styles")
+	service := testService(t, store)
+	builtins := map[string]display.Theme{"gauges": {ID: "gauges", Name: "Gauges", Width: 1920, Height: 462, DataLayout: "gauges"}}
+	Configure(service, builtins, nil, nil)
+
+	source := filepath.Join(root, "healthy")
+	writeStyle(t, source, "healthy", "Healthy")
+	draft, err := service.BeginImport(source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.FinishImport(draft.Token); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyDir := filepath.Join(store, "night")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyManifest := `{"formatVersion":1,"id":"night","name":"Night","width":1920,"height":462,"template":"template.hbs","stylesheet":"style.css"}`
+	if err := os.WriteFile(filepath.Join(legacyDir, "theme.json"), []byte(legacyManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "template.hbs"), []byte("<div></div>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "style.css"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := testService(t, store)
+	Configure(restarted, builtins, nil, nil)
+	catalog, err := Catalog(restarted, "gauges")
+	if err != nil {
+		t.Fatalf("built-in selection failed due to legacy stored style: %v", err)
+	}
+	if _, ok := catalog["gauges"]; !ok {
+		t.Fatal("missing built-in gauges")
+	}
+	if _, ok := catalog["healthy"]; !ok {
+		t.Fatal("missing healthy v2 external style")
+	}
+	if _, ok := catalog["night"]; ok {
+		t.Fatal("legacy v1 style should not be published in catalog")
+	}
+	list, err := restarted.List()
+	if err != nil || len(list) != 1 || list[0].ID != "healthy" {
+		t.Fatalf("list with legacy v1 leftover: %+v, %v", list, err)
+	}
+	if _, err := Catalog(restarted, "night"); public(t, err).Code != "STYLE_UNAVAILABLE" {
+		t.Fatalf("selecting skipped legacy v1 style should report STYLE_UNAVAILABLE, got %v", err)
+	}
+}
