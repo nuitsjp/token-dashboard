@@ -154,7 +154,7 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
     chmodSync(settingsFile, 0o600);
     await page.close().catch(() => undefined);
     await server.stop();
-    rmSync(dataDir, { recursive: true, force: true });
-    rmSync(home, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

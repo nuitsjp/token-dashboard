@@ -347,7 +347,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await expect.poll(() => frame?.data.service?.count).toBe(2);
       // Codex alone remains visible, but both contracts must still cycle with legacy Cycle OFF.
       const contractPage = frame!.data.service!.key;
-      await expect.poll(() => frame?.data.service?.key, { timeout: 4_000 }).not.toBe(contractPage);
+      await expect.poll(() => frame?.data.service?.key, { timeout: 4_000, intervals: [100] }).not.toBe(contractPage);
       expect(frame!.data.service!.provider).toBe('Codex');
       expect(file().cycle ?? false).toBe(false);
       await openServices();
