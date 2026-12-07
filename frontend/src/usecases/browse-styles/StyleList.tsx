@@ -55,29 +55,30 @@ export function StyleList() {
         do {
           pendingRef.current = false;
           const current = cardsRef.current;
-          await Promise.all(current.map(async card => {
+          const results = await Promise.all(current.map(async (card): Promise<{ id: string; url?: string; error?: string }> => {
             try {
-              const url = await stylePreview(card.id);
-              if (!mountedRef.current) return;
-              setImages(prev => (prev[card.id] === url ? prev : { ...prev, [card.id]: url }));
-              setFailures(prev => {
-                if (!(card.id in prev)) return prev;
-                const next = { ...prev };
-                delete next[card.id];
-                return next;
-              });
+              return { id: card.id, url: await stylePreview(card.id) };
             } catch (error) {
-              if (!mountedRef.current) return;
-              const message = error instanceof Error ? error.message : String(error);
-              setFailures(prev => (prev[card.id] === message ? prev : { ...prev, [card.id]: message }));
-              setImages(prev => {
-                if (!(card.id in prev)) return prev;
-                const next = { ...prev };
-                delete next[card.id];
-                return next;
-              });
+              return { id: card.id, error: error instanceof Error ? error.message : String(error) };
             }
           }));
+          if (!mountedRef.current) return;
+          setImages(prev => {
+            const next = { ...prev };
+            for (const item of results) {
+              if (item.url !== undefined) next[item.id] = item.url;
+              else delete next[item.id];
+            }
+            return next;
+          });
+          setFailures(prev => {
+            const next = { ...prev };
+            for (const item of results) {
+              if (item.error !== undefined) next[item.id] = item.error;
+              else delete next[item.id];
+            }
+            return next;
+          });
         } while (pendingRef.current && mountedRef.current);
       } finally {
         runningRef.current = false;

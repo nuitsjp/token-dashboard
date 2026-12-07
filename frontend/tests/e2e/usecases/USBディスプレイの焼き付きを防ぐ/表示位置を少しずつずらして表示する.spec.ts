@@ -34,8 +34,12 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
   const hub = await startHub();
   let server = await startServer(dataDir, 34150, shortIntervals);
   let frames: Frame[] = [];
+  let lastProvider = '';
   const watcher = startFrameWatcher(() => server.url, item => {
-    if (item.png && item.device) frames.push({ png: item.png, jpeg: item.device });
+    if (item.png && item.device) {
+      lastProvider = item.request.data.gaugePanels?.[0]?.provider ?? '';
+      frames.push({ png: item.png, jpeg: item.device });
+    }
   });
   const indexOf = (shift: number[]) => steps.findIndex(t => t.join() === shift.join());
   // The positions with every repeat removed.
@@ -55,6 +59,8 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
+      await expect.poll(() => lastProvider, { timeout: 15_000 }).toBe('alpha');
+      await watcher.sync();
       await page.getByRole('link', { name: 'Display' }).click();
       await expect(page.getByRole('img', { name: 'Display preview' })).toBeVisible();
     });
@@ -97,11 +103,12 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
       await page.close();
       await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
-      server = await startServer(dataDir, 34150, shortIntervals);
+      frames = [];
+      lastProvider = '';
       watcher.reset();
+      server = await startServer(dataDir, 34150, shortIntervals);
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
-      frames = [];
       page = await context.newPage();
       await page.goto(server.url);
       await expect.poll(() => frames.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(10);
