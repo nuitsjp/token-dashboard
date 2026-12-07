@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -6,9 +6,8 @@ import { join, resolve } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { localHome, shortIntervals } from '../../support/local';
-import { checkPNGShift, measure, type Frame, type PNGFrame } from '../../support/shift';
+import { checkPNGShift, measure, startFrameWatcher, type Frame, type PNGFrame } from '../../support/shift';
 import { signal } from '../../support/presence';
-import type { FrameRequest } from '../../../../bindings/token-monitor-turzx/internal/display/models';
 
 // The server build has no TURZX output, so the test reads the JPEG that the resident renderer returns
 // for the TURZX next to the PNG for the preview. The server shifts every second instead of every
@@ -35,12 +34,8 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
   const hub = await startHub();
   let server = await startServer(dataDir, 34150, shortIntervals);
   let frames: Frame[] = [];
-  const record = (target: Page) => target.on('request', request => {
-    if (!request.url().endsWith('/wails/runtime') || request.method() !== 'POST') return;
-    const body = request.postDataJSON();
-    if (body?.args?.methodName !== 'token-monitor-turzx/internal/display.Service.CompleteFrame') return;
-    const [, png, jpeg, error] = body.args.args as [number, string, string, string];
-    if (!error && png && jpeg) frames.push({ png, jpeg });
+  const watcher = startFrameWatcher(() => server.url, item => {
+    if (item.png && item.device) frames.push({ png: item.png, jpeg: item.device });
   });
   const indexOf = (shift: number[]) => steps.findIndex(t => t.join() === shift.join());
   // The positions with every repeat removed.
@@ -48,7 +43,6 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
   // Every position is the same as the one before it or the next of the eight, and the first is `from`.
   const follows = (shifts: number[][], from: number) => walk(shifts).every((s, i, all) =>
     i === 0 ? indexOf(s) === from : indexOf(s) === (indexOf(all[i - 1]) + 1) % steps.length);
-  record(page);
   try {
     await test.step('開始条件', async () => {
       await page.goto(server.url);
@@ -104,11 +98,11 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
       await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
       server = await startServer(dataDir, 34150, shortIntervals);
+      watcher.reset();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
       frames = [];
       page = await context.newPage();
-      record(page);
       await page.goto(server.url);
       await expect.poll(() => frames.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(10);
       const shifts = (await measure(page, frames.slice(0, 14))).map(m => m.shift);
@@ -122,6 +116,7 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
       await expect(page.getByRole('textbox', { name: 'Data source' })).toHaveValue('Hub');
     });
   } finally {
+    watcher.stop();
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
@@ -150,29 +145,10 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
   }] });
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   let frames: (PNGFrame & { at: number })[] = [];
-  const requests = new Map<number, FrameRequest>();
-  const completed = new Map<number, { png: string; device: string; at: number }>();
-  const collect = (id: number) => {
-    const request = requests.get(id), pixels = completed.get(id);
-    if (request && pixels) {
-      frames.push({ request, ...pixels }); frames.sort((a, b) => a.request.id - b.request.id);
-      completed.delete(id);
+  const watcher = startFrameWatcher(() => server?.url, item => {
+    if (item.png && item.device) {
+      frames.push({ request: item.request, png: item.png, device: item.device, outputFormat: item.outputFormat, at: item.at });
     }
-  };
-  page.on('response', async response => {
-    if (!response.url().endsWith('/wails/runtime')) return;
-    try {
-      const call = response.request().postDataJSON()?.args;
-      if (call?.methodName?.endsWith('.RenderRequest') && response.ok()) {
-        const request = await response.json() as FrameRequest | null;
-        if (request) { requests.set(request.id, request); collect(request.id); }
-      }
-      if (call?.methodName?.endsWith('.CompleteFrame') && response.ok() && call.args[1] && call.args[2] && !call.args[3]) {
-        // Windows notification helpers block Node briefly. The CompleteFrame response can be delivered
-        // before the asynchronous RenderRequest body is read; join both instead of losing the first frame.
-        completed.set(call.args[0], { png: call.args[1], device: call.args[2], at: Date.now() }); collect(call.args[0]);
-      }
-    } catch { /* Ignore unrelated runtime responses. */ }
   });
   const offset = (f: PNGFrame) => [f.request.shiftX, f.request.shiftY].join();
   const positions = () => frames.map(offset).filter((p, i, all) => i === 0 || p !== all[i - 1]);
@@ -183,6 +159,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
   const preview = async () => await page.getByRole('img', { name: 'Display preview', exact: true }).getAttribute('src');
   try {
     copyFileSync(join(root, 'bin/token-monitor-turzx-server.exe'), executable);
+    copyFileSync(join(root, 'bin/resvg.dll'), join(execDir, 'resvg.dll'));
     execFileSync('go', ['test', '-c', '-o', join(execDir, 'tokscale.exe'), './internal/localusage'], { cwd: root, windowsHide: true });
     writeFileSync(join(dataDir, 'fake-tokscale'), '');
     write('clients.json', { clients: [{ client: 'claude', sessionsPath: sessions }] });
@@ -223,7 +200,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
         frames = [];
         await expect.poll(() => positions().length, { timeout: 15_000, intervals: [200] }).toBeGreaterThanOrEqual(9);
         ordered(); expect(new Set(positions()).size).toBe(8);
-        expect(frames.every(f => f.request.width === width && f.request.height === height && f.request.outputFormat === 'png')).toBe(true);
+        expect(frames.every(f => f.request.width === width && f.request.height === height && f.request.outputFormat === 'rgb565')).toBe(true);
         await checkPNGShift(page, frames);
         expect(new Set(frames.map(f => f.png)).size).toBe(1);
         expect(await preview()).toBe(`data:image/png;base64,${frames[0].png}`);
@@ -241,7 +218,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
       const persisted = readFileSync(settingsFile);
       await server!.stop();
       server = await startServer(dataDir, 34154, isolated.env, executable);
-      frames = []; requests.clear(); completed.clear();
+      frames = []; watcher.reset();
       await page.reload();
       await expect.poll(() => frames.length, { timeout: 15_000 }).toBeGreaterThan(1);
       expect(offset(frames[0])).toBe('0,0'); ordered();
@@ -271,6 +248,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
       expect(Object.keys(saved).some(key => /shift/i.test(key))).toBe(false);
     });
   } finally {
+    watcher.stop();
     await page.close().catch(() => undefined);
     await server?.stop();
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

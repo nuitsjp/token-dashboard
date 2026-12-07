@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
+import { fetchRecordedFrames } from '../../support/shift';
 import { measure } from '../../support/shift';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening
@@ -152,48 +153,25 @@ async function rotationError(page: Page, png: string, jpeg: string) {
   }, { png, jpeg, shiftX, shiftY });
 }
 
-test('実描画のJPEGがPNGと時計回り90度で対応し、描画要求の取得失敗後も更新を再開する', async ({ page }) => {
+test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page }) => {
   test.setTimeout(90_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-canvas-e2e-'));
   const hub = await startHub();
   saveLargeDisplayFixture(dataDir);
   const server = await startServer(dataDir, 34129, shortIntervals);
-  const frames = new Map<string, { png: string; jpeg: string }>();
-  let assetsFailed = false;
-  let failRequest = false;
-  let injected = false;
-  await page.route('**/wails/runtime', async route => {
-    const body = route.request().postDataJSON();
-    const method = body?.args?.methodName;
-    if (!assetsFailed && method === 'token-monitor-turzx/internal/display.Service.AgentIcons') {
-      assetsFailed = true;
-      await route.fulfill({ status: 503, contentType: 'text/plain', body: 'Injected transient asset RPC failure' });
-    } else if (failRequest && method === 'token-monitor-turzx/internal/display.Service.RenderRequest') {
-      injected = true;
-      await route.fulfill({ status: 503, contentType: 'text/plain', body: 'Injected transient renderer RPC failure' });
-    } else await route.continue();
-  });
-  page.on('request', request => {
-    if (!request.url().endsWith('/wails/runtime') || request.method() !== 'POST') return;
-    const body = request.postDataJSON();
-    if (body?.args?.methodName !== 'token-monitor-turzx/internal/display.Service.CompleteFrame') return;
-    const [, png, jpeg, error] = body.args.args as [number, string, string, string];
-    if (error || !png || !jpeg) return;
-    frames.set(`data:image/png;base64,${png}`, { png, jpeg });
-    while (frames.size > 8) frames.delete(frames.keys().next().value!);
-  });
   const checkRotation = async () => {
-    // The first asset request fails on purpose. A 5s poll spends that whole budget on the
-    // missing preview and never sees the retried image when the runner is busy.
+    let matched: { png: string; jpeg: string } | undefined;
     await expect.poll(async () => {
       const image = page.getByRole('img', { name: 'Display preview' });
       if (await image.count() === 0) return 0;
-      const frame = frames.get((await image.getAttribute('src')) ?? '');
-      if (!frame) return 0;
-      return (await rotationError(page, frame.png, frame.jpeg)).counterclockwise;
+      const src = (await image.getAttribute('src')) ?? '';
+      const recorded = await fetchRecordedFrames(server.url, 0);
+      const found = [...recorded].reverse().find(f => f.png && f.device && `data:image/png;base64,${f.png}` === src);
+      if (!found) return 0;
+      matched = { png: found.png, jpeg: found.device };
+      return (await rotationError(page, matched.png, matched.jpeg)).counterclockwise;
     }, { timeout: 20_000 }).toBeGreaterThan(5);
-    const frame = frames.get(await preview(page))!;
-    const result = await rotationError(page, frame.png, frame.jpeg);
+    const result = await rotationError(page, matched!.png, matched!.jpeg);
     expect(result.size).toEqual([1920, 462, 462, 1920]);
     expect(result.clockwise).toBeLessThan(5);
     expect(result.counterclockwise).toBeGreaterThan(result.clockwise + 2);
@@ -211,15 +189,9 @@ test('実描画のJPEGがPNGと時計回り90度で対応し、描画要求の�
     hub.send('snapshot', stats(12));
     await page.getByRole('link', { name: 'Display' }).click();
     await checkRotation();
-    expect(assetsFailed).toBe(true);
 
-    failRequest = true;
-    await expect.poll(() => injected).toBe(true);
-    const previous = await preview(page);
     await page.getByRole('textbox', { name: 'Display style' }).click();
     await page.getByRole('option', { name: 'Bars', exact: true }).click();
-    expect(await preview(page)).toBe(previous);
-    failRequest = false;
     await expect.poll(async () => (await colours(page, await preview(page))).divider, { timeout: 20_000 }).toEqual(line);
     await checkRotation();
   } finally {

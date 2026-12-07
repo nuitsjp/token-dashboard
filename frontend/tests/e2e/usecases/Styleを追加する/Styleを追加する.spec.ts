@@ -1,4 +1,4 @@
-import { test, expect, chromium, type Page, type Response } from '@playwright/test';
+import { test, expect, chromium, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,8 @@ import { appProcesses, powershell, waitFor } from '../../support/desktop';
 import { startHub } from '../../support/hub';
 import { startServer } from '../../support/server';
 import { shortIntervals } from '../../support/local';
-import type { FrameRequest } from '../../../../bindings/token-monitor-turzx/internal/display/models';
+import { startFrameWatcher } from '../../support/shift';
+import type { FrameRequest, RecordedFrame } from '../../../../bindings/token-monitor-turzx/internal/display/models';
 
 // Opens the desktop folder dialog, so it runs only when STYLE_E2E=1. The development
 // build in bin/ is required: the production build has no remote debugging port.
@@ -34,16 +35,16 @@ function saveSettings(dataDir: string, url: string, small: boolean) {
     // CDP input does not reset GetLastInputInfo. Keep the workstation's prior idle time
     // from turning off rendering during this foreground import/restart scenario.
     limitStyle: small ? 'gauges-35-landscape' : 'Gauges', serviceCycleSeconds: 60, cycleSeconds: 37, awayMinutes: 240,
-    presentation: { reverse180: false, skipFull5h: false, services: {} },
+    presentation: { reverse180: false, blankOnUpdate: false, skipFull5h: false, services: {} },
   }));
 }
 
 function writeStyle(dir: string, id: string, name: string, css: string, dataLayout?: string) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'theme.json'), JSON.stringify({
-    formatVersion: 1, id, name, width: 1920, height: 462, dataLayout, template: 'template.hbs', stylesheet: 'style.css',
+    formatVersion: 2, id, name, width: 1920, height: 462, dataLayout, template: 'template.svg.tmpl', stylesheet: 'style.css',
   }));
-  copyFileSync(join(root, 'themes', dataLayout === 'bars' ? 'bars' : 'gauges', 'template.hbs'), join(dir, 'template.hbs'));
+  copyFileSync(join(root, 'themes', dataLayout === 'bars' ? 'bars' : 'gauges', 'template.svg.tmpl'), join(dir, 'template.svg.tmpl'));
   writeFileSync(join(dir, 'style.css'), css);
 }
 
@@ -213,32 +214,15 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
   let pid = 0;
   let cleanupError: unknown;
   let page: Page;
-  let completed: FrameRequest | undefined;
-  let renderError = '';
-  const observe = (target: Page) => {
-    const requests = new Map<number, FrameRequest>();
-    completed = undefined;
-    target.on('response', async response => {
-      if (!response.url().endsWith('/wails/runtime')) return;
-      try {
-        const call = response.request().postDataJSON()?.args;
-        if (call?.methodName === displayAPI + 'RenderRequest' && response.ok()) {
-          const frame = await response.json() as FrameRequest | null;
-          if (frame) requests.set(frame.id, frame);
-        }
-        if (call?.methodName === displayAPI + 'CompleteFrame' && response.ok()) {
-          if (call.args[3]) renderError = call.args[3];
-          else if (call.args[1] && call.args[2]) { renderError = ''; completed = requests.get(call.args[0]); }
-        }
-      } catch { /* Unrelated runtime messages have no frame body. */ }
-    });
+  const latestFrame = async (target: Page): Promise<FrameRequest | undefined> => {
+    const list = await rpc<RecordedFrame[]>(target, displayAPI + 'RecordedFrames', [0]);
+    return list?.filter(item => !item.error).at(-1)?.request;
   };
   const selectStyle = async (style: typeof samples[number]) => {
     await page.getByRole('textbox', { name: 'Display style', exact: true }).click();
     await page.getByRole('option', { name: style.name, exact: true }).click();
     await expect.poll(() => saved().limitStyle).toBe(style.id);
-    await expect.poll(() => renderError || completed?.theme, { timeout: 20_000 }).toBe(style.id);
-    await expect.poll(() => page.getByRole('img', { name: 'Display preview', exact: true }).evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([style.width, style.height]);
+    await expect.poll(() => page.getByRole('img', { name: 'Display preview', exact: true }).evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]), { timeout: 20_000 }).toEqual([style.width, style.height]);
   };
   const stopApp = async () => {
     await rpc(page, 'token-monitor-turzx/internal/desktop.Service.ConfirmQuit');
@@ -248,7 +232,7 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
   try {
     startApp(dataDir);
     pid = (await waitFor('the app to start', () => appProcesses(exe)))[0];
-    page = await attach(); observe(page);
+    page = await attach();
     await expect(page.getByRole('textbox', { name: 'Display style', exact: true })).toBeVisible();
     await waitFor('the hub stream', () => hub.streams() > 0);
     hub.send('snapshot', stats(20));
@@ -298,21 +282,22 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       expect(view.themes.find(theme => theme.id === 'external-bars')?.dataLayout).toBe('bars');
     });
     await test.step('手順4', async () => {
-      await expect.poll(() => completed?.data.available).toBe(true);
-      const previous = completed!;
+      await expect.poll(async () => (await latestFrame(page))?.data.available).toBe(true);
+      const previous = (await latestFrame(page))!;
       const oldImage = await page.getByRole('img', { name: 'Display preview', exact: true }).getAttribute('src');
       hub.send('stats', stats(50));
-      await expect.poll(() => completed?.id).not.toBe(previous.id);
+      await expect.poll(async () => (await latestFrame(page))?.id).not.toBe(previous.id);
       await expect.poll(() => page.getByRole('img', { name: 'Display preview', exact: true }).getAttribute('src')).not.toBe(oldImage);
-      expect(completed!.theme).toBe(selected.at(-1)!.id);
+      const updated = (await latestFrame(page))!;
+      expect(updated.theme).toBe(selected.at(-1)!.id);
       if (small) {
-        expect(completed!.data.service?.key).toBe(previous.data.service?.key);
-        expect(completed!.data.service?.count).toBe(2);
+        expect(updated.data.service?.key).toBe(previous.data.service?.key);
+        expect(updated.data.service?.count).toBe(2);
         const interval = page.getByRole('textbox', { name: 'Page interval', exact: true });
         await interval.fill('5'); await interval.press('Enter');
         await expect.poll(() => saved().serviceCycleSeconds).toBe(5);
-        const key = completed!.data.service?.key;
-        await expect.poll(() => completed?.data.service?.key, { timeout: 10_000 }).not.toBe(key);
+        const key = updated.data.service?.key;
+        await expect.poll(async () => (await latestFrame(page))?.data.service?.key, { timeout: 10_000 }).not.toBe(key);
         await interval.fill('60'); await interval.press('Enter');
         await expect.poll(() => saved().serviceCycleSeconds).toBe(60);
       } else await expect(page.getByRole('textbox', { name: 'Page interval', exact: true })).toHaveCount(0);
@@ -323,13 +308,13 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       await stopApp();
       startApp(dataDir);
       pid = (await waitFor('the app to restart', () => appProcesses(exe)))[0];
-      page = await attach(); observe(page);
+      page = await attach();
       await expect(page.getByRole('textbox', { name: 'Display style', exact: true })).toBeVisible();
       await waitFor('the hub to reconnect', () => hub.streams() > 0);
       hub.send('snapshot', stats(50));
       await expect(page.getByRole('textbox', { name: 'Display style', exact: true })).toHaveValue(selected.at(-1)!.name);
-      await expect.poll(() => completed?.theme, { timeout: 20_000 }).toBe(selected.at(-1)!.id);
-      await expect.poll(() => completed?.data.available).toBe(true);
+      await expect.poll(async () => (await latestFrame(page))?.theme, { timeout: 20_000 }).toBe(selected.at(-1)!.id);
+      await expect.poll(async () => (await latestFrame(page))?.data.available).toBe(true);
       expect(saved()).toEqual(before);
     });
     await test.step('受け入れ条件', async () => {
@@ -394,28 +379,12 @@ for (const small of [true, false]) test(`未選択スタイルの画像欠損が
   let completed: FrameRequest | undefined;
   let renderError = '';
   let stopObserving: (() => void) | undefined;
-  const observe = (target: Page) => {
-    const requests = new Map<number, FrameRequest>();
-    const onResponse = async (response: Response) => {
-      if (!response.url().endsWith('/wails/runtime') || !response.ok()) return;
-      const call = response.request().postDataJSON()?.args;
-      if (call?.methodName === displayAPI + 'RenderRequest') {
-        let request: FrameRequest | null;
-        try {
-          request = await response.json() as FrameRequest | null;
-        } catch (error) {
-          if (target.isClosed()) return;
-          throw error;
-        }
-        if (request) requests.set(request.id, request);
-      }
-      if (call?.methodName === displayAPI + 'CompleteFrame') {
-        if (call.args[3]) renderError = call.args[3];
-        else if (call.args[1] && call.args[2]) completed = requests.get(call.args[0]);
-      }
-    };
-    target.on('response', onResponse);
-    return () => target.off('response', onResponse);
+  const observe = (_target: Page) => {
+    const w = startFrameWatcher(() => server.url, item => {
+      if (item.error) renderError = item.error;
+      else if (item.png && item.device) completed = item.request;
+    });
+    return () => w.stop();
   };
   const waitForFrame = async (id: string, width: number, height: number) => {
     await expect.poll(() => ({ theme: completed?.theme, available: completed?.data.available }), { timeout: 15_000 })

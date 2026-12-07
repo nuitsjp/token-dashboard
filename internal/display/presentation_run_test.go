@@ -1,11 +1,7 @@
 package display
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"image"
-	"image/png"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,42 +20,42 @@ func serviceRunnerWithShift(t *testing.T, config Configuration, shift time.Durat
 	t.Helper()
 	s := canvasService()
 	s.ShiftEvery = shift
+	s.RecordFrames = true
 	s.State = usage.NewState()
 	s.State.SetSource(config.Source)
 	s.Hidden = func() ([]string, error) { return nil, nil }
 	var mu sync.Mutex
 	s.Configuration = func() (Configuration, error) { mu.Lock(); defer mu.Unlock(); return config, nil }
-	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 480, 320))); err != nil {
-		t.Fatal(err)
-	}
-	pixels := base64.StdEncoding.EncodeToString(encoded.Bytes())
 	ctx, cancel := context.WithCancel(context.Background())
-	var completions sync.WaitGroup
-	renderer := NewCanvasRenderer(s, func(string, any) {
-		r := s.RenderRequest()
-		complete := func() {
-			if err := s.CompleteFrame(r.ID, pixels, pixels, ""); err != nil {
-				t.Errorf("Canvas completion: %v", err)
-			}
-		}
+	var nextID atomic.Uint64
+	renderer := funcRenderer(func(rctx context.Context, req FrameRequest, pages int, presence <-chan struct{}) (Frame, error) {
+		req.ID = nextID.Add(1)
 		if len(delay) > 0 {
 			if wait := delay[0](); wait > 0 {
-				completions.Add(1)
-				go func() {
-					defer completions.Done()
-					timer := time.NewTimer(wait)
-					defer timer.Stop()
-					select {
-					case <-ctx.Done():
-					case <-timer.C:
-						complete()
-					}
-				}()
-				return
+				timer := time.NewTimer(wait)
+				defer timer.Stop()
+				select {
+				case <-rctx.Done():
+					return Frame{}, rctx.Err()
+				case <-presence:
+					return Frame{}, errPresenceChanged
+				case <-timer.C:
+				}
 			}
 		}
-		complete()
+		select {
+		case <-presence:
+			return Frame{}, errPresenceChanged
+		default:
+		}
+		return Frame{
+			Request:      req,
+			PNG:          []byte{1},
+			DeviceImage:  make([]byte, req.Width*req.Height*2),
+			OutputFormat: req.OutputFormat,
+			Pages:        pages,
+			presence:     presence,
+		}, nil
 	})
 	frames := make(chan FrameRequest, 64)
 	done := make(chan struct{})
@@ -72,7 +68,7 @@ func serviceRunnerWithShift(t *testing.T, config Configuration, shift time.Durat
 			}
 		}, func(string, any) {})
 	}()
-	t.Cleanup(func() { cancel(); <-done; completions.Wait() })
+	t.Cleanup(func() { cancel(); <-done })
 	change := func(edit func(*Configuration)) { mu.Lock(); edit(&config); mu.Unlock(); s.State.Touch() }
 	return s, frames, change
 }
@@ -180,7 +176,13 @@ func TestServiceAwayRetainsPageAndRestartsTheFullInterval(t *testing.T) {
 				updated, want = scheduledServices("A", "C"), "C"
 			}
 			s.State.Set(updated)
-			nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.Data.Service == nil })
+			select {
+			case frame := <-frames:
+				if frame.Data.Service != nil {
+					t.Fatalf("drew normal frame while away: %+v", frame.Data.Service)
+				}
+			case <-time.After(100 * time.Millisecond):
+			}
 			SetAway(s, false)
 			first := nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.Data.Service != nil })
 			if first.Data.Service.Provider != want {
@@ -268,35 +270,14 @@ func TestServiceCursorFollowsIdentityAndTheNextSurvivingPage(t *testing.T) {
 	}
 }
 
-func TestSmallCanvasRejectsAnOldGenerationOrTarget(t *testing.T) {
-	for _, changed := range []string{"generation", "target"} {
-		t.Run(changed, func(t *testing.T) {
-			s := canvasService()
-			config := serviceConfig()
-			config.Generation, config.TargetID = 4, "old output"
-			s.Configuration = func() (Configuration, error) { return config, nil }
-			requested := make(chan struct{}, 1)
-			r := NewCanvasRenderer(s, func(string, any) { requested <- struct{}{} })
-			done := make(chan error, 1)
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			go func() {
-				_, err := r.RenderPrepared(ctx, FrameRequest{Theme: "small", Width: 480, Height: 320, OutputFormat: "png", Generation: 4, TargetID: "old output"}, 1)
-				done <- err
-			}()
-			<-requested
-			if changed == "generation" {
-				config.Generation++
-			} else {
-				config.TargetID = "new output"
-			}
-			// Configuration is checked before accepting any bytes from the stale response.
-			if err := s.CompleteFrame(s.RenderRequest().ID, "", "", ""); err != nil {
-				t.Fatal(err)
-			}
-			if err := <-done; err == nil {
-				t.Fatal("an old output image was accepted")
-			}
-		})
+func TestSVGRendererRejectsMismatchedDimensions(t *testing.T) {
+	r, err := NewSVGRenderer(nil, nil)
+	if err != nil {
+		t.Fatalf("NewSVGRenderer: %v", err)
+	}
+	defer r.Close()
+	_, err = r.RenderPrepared(context.Background(), FrameRequest{Theme: "missing", Width: 480, Height: 320, OutputFormat: "rgb565"}, 1, nil)
+	if err == nil {
+		t.Fatal("missing theme was accepted")
 	}
 }

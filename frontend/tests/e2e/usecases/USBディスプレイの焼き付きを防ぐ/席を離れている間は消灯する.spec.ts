@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { startHub } from '../../support/hub';
 import { localHome, shortIntervals } from '../../support/local';
 import type { FrameRequest } from '../../../../bindings/token-monitor-turzx/internal/display/models';
 import { signal } from '../../support/presence';
-import { measure, type Frame } from '../../support/shift';
+import { measure, startFrameWatcher, type Frame } from '../../support/shift';
 
 // The server build has no TURZX output, so the test watches the frames of the resident renderer: while the
 // user is away nothing is drawn, not even for a new usage or the 1-second shift of the short intervals. What
@@ -35,12 +35,8 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
   const hub = await startHub();
   let server = await startServer(dataDir, 34151, shortIntervals);
   let frames: Frame[] = [];
-  const record = (target: Page) => target.on('request', request => {
-    if (!request.url().endsWith('/wails/runtime') || request.method() !== 'POST') return;
-    const body = request.postDataJSON();
-    if (body?.args?.methodName !== 'token-monitor-turzx/internal/display.Service.CompleteFrame') return;
-    const [, png, jpeg, error] = body.args.args as [number, string, string, string];
-    if (!error && png && jpeg) frames.push({ png, jpeg });
+  const watcher = startFrameWatcher(() => server.url, item => {
+    if (item.png && item.device) frames.push({ png: item.png, jpeg: item.device });
   });
   const away = () => page.getByRole('textbox', { name: 'Away time' });
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
@@ -64,7 +60,6 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
     const count = frames.length;
     await expect.poll(() => frames.length, { timeout: 15_000 }).toBeGreaterThan(count + 1);
   };
-  record(page);
   try {
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
@@ -148,10 +143,10 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
       await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
       server = await startServer(dataDir, 34151, shortIntervals);
+      watcher.reset();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
       page = await context.newPage();
-      record(page);
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Settings' }).click();
       await expect(away()).toHaveValue('3 min');
@@ -163,6 +158,7 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
       await drawing();
     });
   } finally {
+    watcher.stop();
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
@@ -194,20 +190,8 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
   }] });
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   const frames: { request: FrameRequest; png: string }[] = [];
-  const requests = new Map<number, FrameRequest>();
-  page.on('response', async response => {
-    if (!response.url().endsWith('/wails/runtime')) return;
-    try {
-      const call = response.request().postDataJSON()?.args;
-      if (call?.methodName?.endsWith('.RenderRequest') && response.ok()) {
-        const request = await response.json() as FrameRequest | null;
-        if (request) requests.set(request.id, request);
-      }
-      if (call?.methodName?.endsWith('.CompleteFrame') && response.ok() && call.args[1] && !call.args[3]) {
-        const request = requests.get(call.args[0]);
-        if (request) frames.push({ request, png: call.args[1] });
-      }
-    } catch { /* Ignore unrelated runtime responses. */ }
+  const watcher = startFrameWatcher(() => server?.url, item => {
+    if (item.png) frames.push({ request: item.request, png: item.png });
   });
   const preview = async () => (await page.getByRole('img', { name: 'Display preview', exact: true }).getAttribute('src')) ?? '';
   const away = () => page.getByRole('textbox', { name: 'Away time', exact: true });
@@ -217,6 +201,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
   let frozenCount = 0;
   try {
     copyFileSync(join(root, 'bin/token-monitor-turzx-server.exe'), executable);
+    copyFileSync(join(root, 'bin/resvg.dll'), join(execDir, 'resvg.dll'));
     execFileSync('go', ['test', '-c', '-o', join(execDir, 'tokscale.exe'), './internal/localusage'], { cwd: root, windowsHide: true });
     writeFileSync(join(dataDir, 'fake-tokscale'), '');
     write('clients.json', { clients: [{ client: 'claude', sessionsPath: sessions }] });
@@ -323,7 +308,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       const persisted = readFileSync(settingsFile);
       await server!.stop();
       server = await startServer(dataDir, 34153, isolated.env, executable);
-      frames.length = 0; requests.clear();
+      frames.length = 0; watcher.reset();
       await page.reload();
       await expect.poll(() => frames.find(frame => frame.request.data.service)?.request.data.service?.key, { timeout: 15_000 }).toBe(initialKey);
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -331,6 +316,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       await expect.poll(() => frames.at(-1)?.request.data.service?.key, { timeout: 7_000 }).not.toBe(initialKey);
     });
   } finally {
+    watcher.stop();
     if (existsSync(settingsFile)) chmodSync(settingsFile, 0o600);
     await page.close().catch(() => undefined);
     await server?.stop();

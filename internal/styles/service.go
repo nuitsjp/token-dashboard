@@ -66,6 +66,7 @@ type Service struct {
 	builtins    map[string]display.Theme
 	definitions map[string]definition
 	guardDelete func(string, func() error) error
+	validate    func(map[string][]byte) error
 	changed     func()
 }
 
@@ -133,11 +134,18 @@ func (s *Service) BeginImport(folder string, definedIDs []string) (draft ImportD
 		os.RemoveAll(dir)
 		return ImportDraft{}, invalid()
 	}
-	files, err := readTree(dir)
+	rawFiles, err := readRawTree(dir)
 	if err != nil {
 		os.RemoveAll(dir)
 		return ImportDraft{}, s.copyFailed(err)
 	}
+	if s.validate != nil {
+		if err := s.validate(rawFiles); err != nil {
+			os.RemoveAll(dir)
+			return ImportDraft{}, invalid()
+		}
+	}
+	files := encodeFiles(rawFiles)
 	definition, err := inspectDefinition(dir, manifest)
 	if err != nil {
 		os.RemoveAll(dir)
@@ -337,7 +345,7 @@ func readManifest(dir string) (manifest, error) {
 		return manifest{}, invalid()
 	}
 	var value manifest
-	if json.Unmarshal(data, &value) != nil || value.FormatVersion != 1 || strings.TrimSpace(value.ID) == "" || strings.TrimSpace(value.Name) == "" {
+	if json.Unmarshal(data, &value) != nil || value.FormatVersion != display.ThemeFormatVersion || strings.TrimSpace(value.ID) == "" || strings.TrimSpace(value.Name) == "" {
 		return manifest{}, invalid()
 	}
 	if value.Width == 1920 && value.Height == 462 {
@@ -356,13 +364,49 @@ func readManifest(dir string) (manifest, error) {
 	} else {
 		return manifest{}, invalid()
 	}
-	if err := directFile(dir, value.Template, ".hbs"); err != nil {
+	if err := directFileAny(dir, value.Template, ".svg", ".svg.tmpl"); err != nil {
 		return manifest{}, err
 	}
 	if err := directFile(dir, value.Stylesheet, ".css"); err != nil {
 		return manifest{}, err
 	}
 	return value, nil
+}
+
+func directFileAny(dir, value string, exts ...string) error {
+	if strings.TrimSpace(value) == "" || filepath.Base(value) != value {
+		return invalid()
+	}
+	lower := strings.ToLower(value)
+	matched := false
+	for _, ext := range exts {
+		if strings.HasSuffix(lower, ext) && len(lower) > len(ext) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return invalid()
+	}
+	path := filepath.Join(dir, value)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return invalid()
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil || !within(dir, resolved) {
+			return invalid()
+		}
+		info, err = os.Stat(resolved)
+		if err != nil {
+			return invalid()
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return invalid()
+	}
+	return nil
 }
 
 func directFile(dir, value, ext string) error {
@@ -480,8 +524,8 @@ func copyFile(src, dst string) error {
 	return closeErr
 }
 
-func readTree(dir string) (map[string]string, error) {
-	files := map[string]string{}
+func readRawTree(dir string) (map[string][]byte, error) {
+	files := map[string][]byte{}
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -497,10 +541,26 @@ func readTree(dir string) (map[string]string, error) {
 		if err != nil {
 			return err
 		}
-		files[filepath.ToSlash(rel)] = base64.StdEncoding.EncodeToString(data)
+		files[filepath.ToSlash(rel)] = data
 		return nil
 	})
 	return files, err
+}
+
+func encodeFiles(raw map[string][]byte) map[string]string {
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		out[k] = base64.StdEncoding.EncodeToString(v)
+	}
+	return out
+}
+
+func readTree(dir string) (map[string]string, error) {
+	raw, err := readRawTree(dir)
+	if err != nil {
+		return nil, err
+	}
+	return encodeFiles(raw), nil
 }
 
 func within(root, path string) bool {

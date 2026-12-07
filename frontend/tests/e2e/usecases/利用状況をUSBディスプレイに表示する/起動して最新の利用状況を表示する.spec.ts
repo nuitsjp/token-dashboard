@@ -63,17 +63,11 @@ async function preview(page: Page) {
 }
 
 async function openApp(page: Page, url: string) {
-  // Server mode connects its event WebSocket after loading the page. A periodic redraw
-  // can be missed before connection, so wait for this renderer to finish a frame afterward.
   await Promise.all([
     page.waitForEvent('console', { predicate: message => message.text() === '[Wails] Event WebSocket connected' }),
     page.goto(url),
   ]);
-  await page.waitForResponse(response => {
-    const payload = response.request().postDataJSON();
-    return response.ok() && payload?.args?.methodName === 'token-monitor-turzx/internal/display.Service.CompleteFrame'
-      && payload.args.args[3] === '';
-  }, { timeout: 20_000 });
+  await expect(page.getByRole('img', { name: 'Display preview' })).toBeVisible({ timeout: 20_000 });
 }
 
 // Counts the pixels of exactly the colour in the area, and the runs of that colour along one row.

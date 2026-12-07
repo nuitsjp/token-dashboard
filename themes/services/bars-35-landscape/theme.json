@@ -1,10 +1,10 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "bars-35-landscape",
   "name": "Bars 3.5\" Landscape",
   "width": 480,
   "height": 320,
   "dataLayout": "service-bars",
-  "template": "template.hbs",
+  "template": "template.svg.tmpl",
   "stylesheet": "style.css"
 }

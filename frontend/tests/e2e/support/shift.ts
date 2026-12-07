@@ -1,38 +1,108 @@
 import type { Page } from '@playwright/test';
-import type { FrameRequest } from '../../../bindings/token-monitor-turzx/internal/display/models';
+import type { FrameRequest, RecordedFrame } from '../../../bindings/token-monitor-turzx/internal/display/models';
 
-export type PNGFrame = { request: FrameRequest; png: string; device: string };
+export type DeviceFrame = { request: FrameRequest; png: string; device: string; outputFormat?: string };
 
-// Compare every device pixel against the shifted, upright PNG; the device applies its rotation.
+export async function fetchRecordedFrames(serverUrl: string, afterID = 0): Promise<RecordedFrame[]> {
+  const response = await fetch(`${serverUrl}/wails/runtime`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-wails-client-id': 'e2e-frames' },
+    body: JSON.stringify({
+      object: 0,
+      method: 0,
+      args: {
+        'call-id': crypto.randomUUID(),
+        methodName: 'token-monitor-turzx/internal/display.Service.RecordedFrames',
+        args: [afterID],
+      },
+    }),
+  });
+  if (!response.ok) throw new Error(`RecordedFrames failed: ${response.status} ${await response.text()}`);
+  return (await response.json()) as RecordedFrame[];
+}
+
+export function startFrameWatcher(getUrl: () => string | undefined, onFrame: (frame: RecordedFrame) => void) {
+  let lastID = 0;
+  let stopped = false;
+  let polling = false;
+  const poll = async () => {
+    if (stopped || polling) return;
+    const url = getUrl();
+    if (!url) return;
+    polling = true;
+    try {
+      const items = await fetchRecordedFrames(url, lastID);
+      for (const item of items) {
+        if (item.id > lastID) {
+          lastID = item.id;
+          onFrame(item);
+        }
+      }
+    } catch { /* Server may be restarting or stopped. */ } finally {
+      polling = false;
+    }
+  };
+  const timer = setInterval(() => { void poll(); }, 80);
+  return {
+    reset: () => { lastID = 0; },
+    sync: () => poll(),
+    stop: () => { stopped = true; clearInterval(timer); },
+  };
+}
+
+// Compare every device pixel (RGB565 LE) against the shifted, upright PNG; the device applies its rotation.
 // The preview's corner is also the expected fill for every clipped row/column.
-export async function checkPNGShift(page: Page, frames: PNGFrame[]) {
+export async function checkDeviceShift(page: Page, frames: DeviceFrame[]) {
   return page.evaluate(async frames => {
-    const decode = async (base64: string) => {
+    const decodePNG = async (base64: string) => {
       const image = new Image(); image.src = `data:image/png;base64,${base64}`;
       await image.decode();
       const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
       const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
       return { width: image.width, height: image.height, data: context.getImageData(0, 0, image.width, image.height).data };
     };
+    const decodeBase64 = (b64: string) => {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    };
     for (const frame of frames) {
-      const [preview, device] = await Promise.all([decode(frame.png), decode(frame.device)]);
+      const preview = await decodePNG(frame.png);
       const r = frame.request;
-      if (preview.width !== r.width || preview.height !== r.height || device.width !== r.width || device.height !== r.height) throw new Error('Wrong PNG dimensions');
-      for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) {
-        const sx = x - r.shiftX, sy = y - r.shiftY;
-        const source = sx < 0 || sy < 0 || sx >= r.width || sy >= r.height ? 0 : (sy * r.width + sx) * 4;
-        const target = (y * r.width + x) * 4;
-        for (let channel = 0; channel < 4; channel++) {
-          if (preview.data[source + channel] !== device.data[target + channel]) throw new Error(`Pixel mismatch: ${r.theme}, reverse=${r.reverse180}, shift=${r.shiftX},${r.shiftY}, pixel=${x},${y}`);
+      if (preview.width !== r.width || preview.height !== r.height) throw new Error('Wrong PNG dimensions');
+      if (frame.outputFormat === 'rgb565' || r.outputFormat === 'rgb565') {
+        const rgb = decodeBase64(frame.device);
+        if (rgb.length !== r.width * r.height * 2) throw new Error(`Wrong RGB565 length: ${rgb.length}`);
+        for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) {
+          const sx = x - r.shiftX, sy = y - r.shiftY;
+          const source = sx < 0 || sy < 0 || sx >= r.width || sy >= r.height ? 0 : (sy * r.width + sx) * 4;
+          const expected = ((preview.data[source] >> 3) << 11) | ((preview.data[source + 1] >> 2) << 5) | (preview.data[source + 2] >> 3);
+          const off = (y * r.width + x) * 2;
+          const actual = rgb[off] | (rgb[off + 1] << 8);
+          if (expected !== actual) throw new Error(`RGB565 mismatch: ${r.theme}, reverse=${r.reverse180}, shift=${r.shiftX},${r.shiftY}, pixel=${x},${y}`);
+        }
+      } else {
+        const device = await decodePNG(frame.device);
+        if (device.width !== r.width || device.height !== r.height) throw new Error('Wrong device PNG dimensions');
+        for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) {
+          const sx = x - r.shiftX, sy = y - r.shiftY;
+          const source = sx < 0 || sy < 0 || sx >= r.width || sy >= r.height ? 0 : (sy * r.width + sx) * 4;
+          const target = (y * r.width + x) * 4;
+          for (let channel = 0; channel < 4; channel++) {
+            if (preview.data[source + channel] !== device.data[target + channel]) throw new Error(`Pixel mismatch: ${r.theme}, shift=${r.shiftX},${r.shiftY}, pixel=${x},${y}`);
+          }
         }
       }
     }
   }, frames);
 }
 
-// The CompleteFrame arguments of the resident renderer: the PNG for the preview and the JPEG for the TURZX.
-// measure finds the shift of each JPEG against its PNG: the offset that best moves the PNG onto the JPEG
-// turned back clockwise, and the colour where the shift leaves a gap (display pixel 1,1).
+// Legacy alias kept for tests importing checkPNGShift.
+export const checkPNGShift = checkDeviceShift;
+export type PNGFrame = DeviceFrame;
+
+// The PNG for the preview and the JPEG for the TURZX.
 export type Frame = { png: string; jpeg: string };
 
 // The shift of each frame, and the colour of the JPEG where the shift leaves a gap (display pixel 1,1).

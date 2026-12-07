@@ -18,3 +18,4 @@
 /.release-test/
 
 build/windows/nsis/app.nsh
+/native/resvg/target/

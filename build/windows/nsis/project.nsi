@@ -115,6 +115,8 @@ Section "Application"
   SetOutPath "$INSTDIR"
   ClearErrors
   File "..\..\..\bin\${APP_EXE}"
+  File "..\..\..\bin\resvg.dll"
+  File "..\..\..\build\windows\nsis\resvg-LICENSE.txt"
   File "..\..\..\bin\tokscale.exe"
   File "..\..\..\build\windows\nsis\tokscale-LICENSE.txt"
   IfErrors failed
@@ -164,6 +166,8 @@ Section "Uninstall"
     MessageBox MB_ICONSTOP "アプリを終了してからアンインストールしてください。"
     Abort
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$INSTDIR\resvg.dll"
+  Delete "$INSTDIR\resvg-LICENSE.txt"
   Delete "$INSTDIR\tokscale.exe"
   Delete "$INSTDIR\tokscale-LICENSE.txt"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"

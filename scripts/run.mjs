@@ -62,6 +62,12 @@ try {
     const installed = existsSync(cli) ? spawnSync(cli, ['version'], { encoding: 'utf8' }).stdout?.trim() : '';
     if (installed !== match[1]) run('go', ['install', `github.com/wailsapp/wails/v3/cmd/wails3@${match[1]}`], root, { GOBIN: tools });
     run('go', ['mod', 'tidy']);
+    if (windows) {
+      run('cargo', ['build', '--manifest-path', resolve(root, 'native/resvg/Cargo.toml'), '--release']);
+      mkdirSync(resolve(root, 'bin'), { recursive: true });
+      const { copyFileSync } = await import('node:fs');
+      copyFileSync(resolve(root, 'native/resvg/target/release/resvg.dll'), resolve(root, 'bin/resvg.dll'));
+    }
     run('npm', [existsSync('frontend/package-lock.json') ? 'ci' : 'install', '--no-audit', '--no-fund'], resolve('frontend'));
     run(cli, ['task', 'generate']);
   } else if (command === 'tag') {

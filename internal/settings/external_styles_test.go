@@ -31,8 +31,8 @@ func externalStyles(t *testing.T) (*Service, *styles.Service, string, string) {
 	ConfigureCatalog(s, func(selected string) (map[string]display.Theme, error) { return styles.Catalog(added, selected) })
 	folder := t.TempDir()
 	for name, data := range map[string]string{
-		"theme.json":   `{"formatVersion":1,"id":"external","name":"External","width":320,"height":480,"dataLayout":"service-bars","template":"template.hbs","stylesheet":"style.css"}`,
-		"template.hbs": "<main></main>", "style.css": "body{}",
+		"theme.json":        `{"formatVersion":2,"id":"external","name":"External","width":320,"height":480,"dataLayout":"service-bars","template":"template.svg.tmpl","stylesheet":"style.css"}`,
+		"template.svg.tmpl": `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480"></svg>`, "style.css": "",
 	} {
 		if err := os.WriteFile(filepath.Join(folder, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
@@ -74,7 +74,7 @@ func TestExternalCatalogChangesLeaveGenerationAndSelectionUnchanged(t *testing.T
 		notifications++
 	})
 	folder := t.TempDir()
-	for _, name := range []string{"theme.json", "template.hbs", "style.css"} {
+	for _, name := range []string{"theme.json", "template.svg.tmpl", "style.css"} {
 		content, err := os.ReadFile(filepath.Join(store, "external", name))
 		if err != nil {
 			t.Fatal(err)

@@ -10,10 +10,10 @@ const root = resolve(import.meta.dirname, '../../../../..');
 function writeStyle(dir: string, id: string, name: string) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'theme.json'), JSON.stringify({
-    formatVersion: 1, id, name, width: 1920, height: 462, template: 'template.hbs', stylesheet: 'style.css',
+    formatVersion: 2, id, name, width: 1920, height: 462, template: 'template.svg.tmpl', stylesheet: 'style.css',
   }));
-  copyFileSync(join(root, 'themes', 'bars', 'template.hbs'), join(dir, 'template.hbs'));
-  writeFileSync(join(dir, 'style.css'), 'body { color: black; }');
+  copyFileSync(join(root, 'themes', 'bars', 'template.svg.tmpl'), join(dir, 'template.svg.tmpl'));
+  copyFileSync(join(root, 'themes', 'bars', 'style.css'), join(dir, 'style.css'));
 }
 
 const names = (page: Page) => page.getByRole('article').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));

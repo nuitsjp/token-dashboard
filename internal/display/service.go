@@ -2,6 +2,7 @@ package display
 
 import (
 	"context"
+	"encoding/base64"
 	"log/slog"
 	"strings"
 	"sync"
@@ -14,7 +15,18 @@ import (
 // Updated is emitted after a new image is available from Preview.
 const Updated = "display:updated"
 
-// Service coordinates the resident renderer and publishes its latest PNG to the preview.
+// RecordedFrame exposes a rendered frame snapshot in server E2E mode.
+type RecordedFrame struct {
+	ID           uint64       `json:"id"`
+	At           int64        `json:"at"`
+	Request      FrameRequest `json:"request"`
+	PNG          string       `json:"png"`
+	DeviceBase64 string       `json:"device"`
+	OutputFormat string       `json:"outputFormat"`
+	Error        string       `json:"error,omitempty"`
+}
+
+// Service coordinates the native resvg renderer and serves previews to the UI window on demand.
 type Service struct {
 	// State is where Limits reads the contracts from; SetShown asks it for a redraw.
 	State *usage.State
@@ -30,16 +42,21 @@ type Service struct {
 	Themes        map[string]Theme
 	Theme         func(string) (Theme, error)
 	Configuration func() (Configuration, error)
+	ConfigChanged <-chan struct{}
+	Renderer      *SVGRenderer
+	RecordFrames  bool
 
-	mu        sync.Mutex
-	preview   string
-	nextFrame uint64
-	pending   *pendingFrame
-	shiftX    int
-	shiftY    int
+	mu          sync.Mutex
+	preview     string
+	lastRequest *FrameRequest
+	nextFrame   uint64
+	pending     *pendingFrame
+	shiftX      int
+	shiftY      int
 	// away is whether the user is away, and awayCh wakes Run when it changes.
-	away   bool
-	awayCh chan struct{}
+	away     bool
+	awayCh   chan struct{}
+	recorded []RecordedFrame
 }
 
 // shiftSteps are the offsets, in pixels, that the image for the TURZX takes in turn so that no pixel
@@ -103,14 +120,111 @@ func (s *Service) cycleSetting() (bool, time.Duration) {
 }
 
 // Preview returns the latest image as a PNG data URL, or "" before the first image.
+// When background rendering skipped PNG encoding while the window was closed, this encodes it on demand.
 func (s *Service) Preview() string {
 	s.mu.Lock()
+	preview := s.preview
+	req := s.lastRequest
+	renderer := s.Renderer
+	s.mu.Unlock()
+	if preview != "" || req == nil || renderer == nil {
+		return preview
+	}
+	rendered, err := renderer.RenderPreviewPNG(req.Theme, req.Data)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.Warn("preview_render_failed", "cause", err)
+		}
+		return ""
+	}
+	s.mu.Lock()
+	if s.lastRequest == req && s.preview == "" {
+		s.preview = rendered
+	}
+	out := s.preview
+	s.mu.Unlock()
+	return out
+}
+
+// StylePreview renders an independent first-page PNG data URL for any style ID without changing the cursor.
+func (s *Service) StylePreview(id string) (dataURL string, err error) {
+	defer func() { err = fault.Boundary(s.Logger, "display.stylePreview", err) }()
+	if s.Renderer == nil {
+		return "", fault.New("RENDERER_UNAVAILABLE", "Renderer is not initialized.")
+	}
+	data, err := s.ThemePreview(id)
+	if err != nil {
+		return "", err
+	}
+	return s.Renderer.RenderPreviewPNG(id, data)
+}
+
+// RecordedFrames returns recent frames captured in server E2E mode after the given frame ID.
+func (s *Service) RecordedFrames(afterID uint64) []RecordedFrame {
+	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.preview
+	out := []RecordedFrame{}
+	for _, f := range s.recorded {
+		if f.ID > afterID {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (s *Service) recordFrame(frame Frame) {
+	if !s.RecordFrames {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextFrame++
+	id := s.nextFrame
+	pngStr := ""
+	if len(frame.PNG) > 0 {
+		pngStr = base64.StdEncoding.EncodeToString(frame.PNG)
+	}
+	devStr := ""
+	if len(frame.DeviceImage) > 0 {
+		devStr = base64.StdEncoding.EncodeToString(frame.DeviceImage)
+	}
+	req := frame.Request
+	req.ID = id
+	s.recorded = append(s.recorded, RecordedFrame{
+		ID:           id,
+		At:           time.Now().UnixMilli(),
+		Request:      req,
+		PNG:          pngStr,
+		DeviceBase64: devStr,
+		OutputFormat: frame.OutputFormat,
+	})
+	if len(s.recorded) > 64 {
+		s.recorded = s.recorded[len(s.recorded)-64:]
+	}
+}
+
+func (s *Service) recordError(req FrameRequest, err error) {
+	if !s.RecordFrames || err == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextFrame++
+	id := s.nextFrame
+	req.ID = id
+	s.recorded = append(s.recorded, RecordedFrame{
+		ID:      id,
+		At:      time.Now().UnixMilli(),
+		Request: req,
+		Error:   err.Error(),
+	})
+	if len(s.recorded) > 64 {
+		s.recorded = s.recorded[len(s.recorded)-64:]
+	}
 }
 
 // Run retains the existing large-display entry point and uses the shared scheduler.
-func Run(ctx context.Context, s *Service, renderer *CanvasRenderer, state *usage.State, redraw time.Duration, style func() Style, output func([]byte), emit func(string, any), logger *slog.Logger) {
+func Run(ctx context.Context, s *Service, renderer FrameRenderer, state *usage.State, redraw time.Duration, style func() Style, output func([]byte), emit func(string, any), logger *slog.Logger) {
 	s.State = state
 	s.Logger = logger
 	configuration := func() (Configuration, error) {

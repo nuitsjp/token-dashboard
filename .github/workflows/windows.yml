@@ -103,6 +103,12 @@ jobs:
         with:
           path: ${{ matrix.directory }}/.tools
           key: wails-cli-${{ runner.os }}-${{ hashFiles(format('{0}/go.mod', matrix.directory)) }}
+      - uses: actions/cache@v4
+        if: matrix.directory == '.'
+        with:
+          path: native/resvg/target
+          key: resvg-${{ runner.os }}-${{ hashFiles('native/resvg/Cargo.lock') }}
+          restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
         run: node scripts/run.mjs setup
       - name: Browser

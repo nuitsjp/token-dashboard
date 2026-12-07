@@ -129,6 +129,15 @@ type Service struct {
 	themes      map[string]display.Theme
 	generation  uint64
 	catalog     func(string) (map[string]display.Theme, error)
+
+	// Cached parsed settings keyed by file size/mtime to avoid repeated disk reads and DPAPI calls.
+	cacheValid    bool
+	cacheExists   bool
+	cacheSize     int64
+	cacheModTime  time.Time
+	cachedFile    file
+	cachedConn    connection
+	cachedConnSet bool
 }
 
 func New(path, appID string, list func() ([]turzx.Device, error), logger *slog.Logger) *Service {
@@ -324,11 +333,23 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 }
 
 func (s *Service) read() (file, connection, error) {
+	info, statErr := os.Stat(s.path)
+	if errors.Is(statErr, fs.ErrNotExist) {
+		s.cacheValid, s.cacheExists = true, false
+		s.cachedFile = file{Source: "Local"}
+		s.cachedConn = connection{}
+		s.cachedConnSet = true
+		return s.cachedFile, s.cachedConn, nil
+	}
+	if statErr != nil {
+		return file{}, connection{}, statErr
+	}
+	if s.cacheValid && s.cacheExists && s.cacheSize == info.Size() && s.cacheModTime.Equal(info.ModTime()) && s.cachedConnSet {
+		return cloneFile(s.cachedFile), s.cachedConn, nil
+	}
 	var saved file
 	var conn connection
-	var data []byte
-	var err error
-	data, err = os.ReadFile(s.path)
+	data, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return file{Source: "Local"}, conn, nil
 	}
@@ -353,7 +374,8 @@ func (s *Service) read() (file, connection, error) {
 		if saved.Source == "Hub" {
 			return saved, conn, unreadable
 		}
-		return saved, conn, nil
+		s.storeCache(info, saved, conn, true)
+		return cloneFile(saved), conn, nil
 	}
 	sealed, err := base64.StdEncoding.DecodeString(saved.Connection)
 	if err != nil {
@@ -366,7 +388,27 @@ func (s *Service) read() (file, connection, error) {
 	if err := json.Unmarshal(plain, &conn); err != nil {
 		return saved, conn, unreadable
 	}
-	return saved, conn, nil
+	s.storeCache(info, saved, conn, true)
+	return cloneFile(saved), conn, nil
+}
+
+func (s *Service) storeCache(info fs.FileInfo, saved file, conn connection, connSet bool) {
+	s.cacheValid = true
+	s.cacheExists = true
+	s.cacheSize = info.Size()
+	s.cacheModTime = info.ModTime()
+	s.cachedFile = cloneFile(saved)
+	s.cachedConn = conn
+	s.cachedConnSet = connSet
+}
+
+func cloneFile(in file) file {
+	out := in
+	if in.HiddenLimits != nil {
+		out.HiddenLimits = slices.Clone(in.HiddenLimits)
+	}
+	out.Presentation = display.ClonePresentation(in.Presentation)
+	return out
 }
 
 // write replaces the file only after the new content is fully on disk.
@@ -399,6 +441,7 @@ func (s *Service) write(saved file) error {
 	var renameErr error
 	for attempt := 0; attempt < 10; attempt++ {
 		if renameErr = os.Rename(tmp.Name(), s.path); renameErr == nil {
+			s.cacheValid = false
 			return nil
 		}
 		time.Sleep(30 * time.Millisecond)

@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -40,8 +42,8 @@ var webAssets embed.FS
 //go:embed build/app.json
 var configJSON []byte
 
-//go:embed themes/*/theme.json themes/services/*/theme.json
-var themeManifests embed.FS
+//go:embed themes/gauges/* themes/bars/* themes/services/*/*
+var embeddedThemes embed.FS
 
 // Fixed at build time through -ldflags -X (see scripts/build.mjs): the release CI sets
 // the version from the tag, and the desktop E2E also sets a local update source.
@@ -64,6 +66,7 @@ func main() {
 		os.Exit(1)
 	}
 }
+
 func run() error {
 	var cfg appConfig
 	if err := json.Unmarshal(configJSON, &cfg); err != nil {
@@ -112,14 +115,29 @@ func run() error {
 	}
 	state := &appstate.State{}
 	var app *application.App
+	var windowMu sync.Mutex
 	var window *application.WebviewWindow
+	var windowOpen atomic.Bool
 	emit := func(name string, data any) {
-		if app != nil {
+		if app != nil && (serverMode || windowOpen.Load()) {
 			app.Event.Emit(name, data)
 		}
 	}
 	controls := &desktop.Controls{Emit: emit}
-	settingsService := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, turzx.List, logger)
+
+	configChanged := make(chan struct{}, 1)
+	notifyConfigChanged := func() {
+		select {
+		case configChanged <- struct{}{}:
+		default:
+		}
+	}
+
+	deviceMonitor := turzx.NewMonitor(func() {
+		notifyConfigChanged()
+		emit("settings:changed", nil)
+	})
+	settingsService := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, deviceMonitor.List, logger)
 	info := desktop.Info{Name: cfg.Name, Version: cfg.Version, AppID: cfg.ID, Server: serverMode, UpdateConfigured: cfg.UpdateSource != "" && cfg.UpdatePublicKey != "", DiagnosticsAvailable: diagnosticsAvailable}
 	appService := desktop.New(info, state, controls, logger)
 	styleService := styles.New(filepath.Join(dir, "styles"), logger)
@@ -129,22 +147,47 @@ func run() error {
 	}
 	updateService := updates.New(updateConfig, state, logger, emit, updates.LaunchInstaller, controls.ApproveQuit)
 	usageState := usage.NewState()
-	displayService := &display.Service{State: usageState, Logger: logger, Cycle: func() (bool, time.Duration) {
-		on, seconds := settings.CycleSetting(settingsService)
-		return on, cycleEvery(seconds)
-	},
-		Hidden:     func() ([]string, error) { return settings.HiddenLimits(settingsService) },
-		Show:       func(keys []string, shown bool) error { return settings.SetLimitsShown(settingsService, keys, shown) },
-		ShiftEvery: shiftInterval()}
-	renderer := display.NewCanvasRenderer(displayService, emit)
-	displayService.Themes, err = display.ReadThemes(themeManifests)
+
+	themesSub, err := fs.Sub(embeddedThemes, "themes")
 	if err != nil {
 		return err
 	}
+	renderer, err := display.NewSVGRenderer(themesSub, func(id string) (map[string][]byte, error) {
+		return styles.ReadFiles(styleService, id)
+	})
+	if err != nil {
+		return fmt.Errorf("initialize resvg renderer: %w", err)
+	}
+	defer renderer.Close()
+	renderer.SetPreviewActive(func() bool { return serverMode || windowOpen.Load() })
+
+	displayService := &display.Service{
+		State:  usageState,
+		Logger: logger,
+		Cycle: func() (bool, time.Duration) {
+			on, seconds := settings.CycleSetting(settingsService)
+			return on, cycleEvery(seconds)
+		},
+		Hidden:        func() ([]string, error) { return settings.HiddenLimits(settingsService) },
+		Show:          func(keys []string, shown bool) error { return settings.SetLimitsShown(settingsService, keys, shown) },
+		ShiftEvery:    shiftInterval(),
+		ConfigChanged: configChanged,
+		Renderer:      renderer,
+		RecordFrames:  serverMode || os.Getenv("WAILS_WEBVIEW_DEBUG_PORT") != "",
+	}
+	displayService.Themes = renderer.BuiltinThemes()
 	settings.ConfigureDisplay(settingsService, displayService.Themes)
 	styles.Configure(styleService, displayService.Themes, func(id string, remove func() error) error {
 		return settings.DeleteStyle(settingsService, id, remove)
-	}, func() { emit("styles:changed", nil) })
+	}, func() {
+		renderer.InvalidateExternals()
+		notifyConfigChanged()
+		emit("styles:changed", nil)
+	})
+	styles.ConfigureValidator(styleService, func(files map[string][]byte) error {
+		_, validateErr := renderer.ValidateThemeFiles(files)
+		return validateErr
+	})
 	settings.ConfigureCatalog(settingsService, func(selected string) (map[string]display.Theme, error) {
 		return styles.Catalog(styleService, selected)
 	})
@@ -154,10 +197,45 @@ func run() error {
 		config.CycleEvery = cycleEvery(config.CycleSeconds)
 		return config, err
 	}
+
 	output := display.NewOutput(displayService.Configuration, logger)
 	output.Redraw = usageState.Touch
+	output.DeviceChanged = deviceMonitor.Changed()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+
+	openWindow := func() {
+		windowMu.Lock()
+		existing := window
+		windowMu.Unlock()
+		if existing != nil {
+			existing.Show()
+			existing.Restore()
+			existing.Focus()
+			return
+		}
+		title := cfg.Name + " v" + cfg.Version
+		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Title: title, Width: 1330, Height: 880, URL: "/",
+			Windows: application.WindowsWindow{Theme: application.Dark},
+		})
+		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			windowMu.Lock()
+			if window == w {
+				window = nil
+			}
+			windowMu.Unlock()
+			windowOpen.Store(false)
+			controls.Ready.Store(false)
+		})
+		windowMu.Lock()
+		window = w
+		windowMu.Unlock()
+		windowOpen.Store(true)
+		w.Show()
+		w.Focus()
+	}
+
 	options := application.Options{
 		Name: cfg.Name, Description: "利用状況を TURZX に表示する常駐アプリ", Logger: logger,
 		Assets:       application.AssetOptions{Handler: application.BundledAssetFileServer(root), DisableLogging: true},
@@ -170,8 +248,11 @@ func run() error {
 				output.Wait()
 			}
 		},
-		Server:  application.ServerOptions{Host: "127.0.0.1", Port: port},
-		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(dir, "webview")},
+		Server: application.ServerOptions{Host: "127.0.0.1", Port: port},
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath:           filepath.Join(dir, "webview"),
+			DisableQuitOnLastWindowClosed: true,
+		},
 	}
 	if port := os.Getenv("WAILS_WEBVIEW_DEBUG_PORT"); port != "" && !production {
 		// Development only: lets Playwright CLI attach to the WebView2 over CDP.
@@ -181,20 +262,21 @@ func run() error {
 		// A deterministic per-product key, not a secret or an updater key.
 		key := sha256.Sum256([]byte(cfg.ID + ":single-instance"))
 		options.SingleInstance = &application.SingleInstanceOptions{UniqueID: cfg.ID, EncryptionKey: key, OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-			if window != nil {
-				window.Show()
-				window.Restore()
-				window.Focus()
-			}
+			application.InvokeSync(openWindow)
 		}}
 	}
 	app = application.New(options)
 	sink := func(display.Frame) {}
 	if !serverMode {
+		go deviceMonitor.Run(ctx)
 		go output.Run(ctx)
 		sink = output.Submit
 	}
-	settingsService.OnDisplaySaved = usageState.Touch
+	settingsService.OnDisplaySaved = func() {
+		notifyConfigChanged()
+		usageState.Touch()
+		emit("settings:changed", nil)
+	}
 	// The server build is for tests, which cannot press keys, so it never counts idle time as away.
 	conditions := presence.New(func(away bool) { display.SetAway(displayService, away) })
 	idleAfter := func() int { return settings.AwayMinutesSetting(settingsService) * 60 }
@@ -204,6 +286,8 @@ func run() error {
 	go presence.Watch(ctx, conditions, idleAfter)
 	sourceChanged := make(chan struct{}, 1)
 	settingsService.OnSaved = func() {
+		notifyConfigChanged()
+		emit("settings:changed", nil)
 		select {
 		case sourceChanged <- struct{}{}:
 		default:
@@ -213,34 +297,21 @@ func run() error {
 	go runUsageSource(ctx, settingsService, usageState, logger, sourceChanged, dir)
 	updateReady := func(string) {}
 	if !serverMode {
-		// The app lives in the task tray. Closing the window only hides it.
-		// The title bar is the only place that shows the name and version.
-		title := cfg.Name + " v" + cfg.Version
-		window = app.Window.NewWithOptions(application.WebviewWindowOptions{Title: title, Width: 1330, Height: 880, URL: "/", Hidden: true,
-			Windows: application.WindowsWindow{Theme: application.Dark}})
-		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			e.Cancel()
-			window.Hide()
-		})
-		show := func() {
-			window.Show()
-			window.Restore()
-			window.Focus()
-		}
+		// The app lives in the task tray with zero WebView2 processes until the window is opened.
 		if slices.Contains(os.Args[1:], "--show") {
 			// The installer's launch option: show the window once, for the first use.
 			app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-				application.InvokeSync(show)
+				application.InvokeSync(openWindow)
 			})
 		}
 		menu := application.NewMenu()
 		update := menu.Add("").SetHidden(true)
-		menu.Add("Open").OnClick(func(*application.Context) { show() })
+		menu.Add("Open").OnClick(func(*application.Context) { application.InvokeSync(openWindow) })
 		menu.AddSeparator()
 		menu.Add("Exit").OnClick(func(*application.Context) {
 			// Exit from the tray quits without a dialogue unless work is in progress.
 			if err := state.PrepareExit(); err != nil {
-				show()
+				application.InvokeSync(openWindow)
 				emit(desktop.CloseRequested, nil)
 				return
 			}
@@ -250,7 +321,7 @@ func run() error {
 		tray := app.SystemTray.New()
 		tray.SetTooltip(cfg.Name)
 		tray.SetMenu(menu)
-		tray.OnClick(show)
+		tray.OnClick(func() { application.InvokeSync(openWindow) })
 		setUpdate := func(label string) {
 			application.InvokeSync(func() {
 				update.SetLabel(label).SetHidden(label == "")
@@ -262,7 +333,7 @@ func run() error {
 			// Same path as the window's button; a failure keeps the app running.
 			if err := updateService.Apply(); err != nil {
 				setUpdate("")
-				show()
+				application.InvokeSync(openWindow)
 				return
 			}
 			app.Quit()

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +23,21 @@ function bundleTokscale() {
   if (!existsSync(source)) throw new Error(`tokscale ${platform} がありません。node scripts/run.mjs setup を実行してください。`);
   copyFileSync(source, resolve('bin', 'tokscale.exe'));
 }
+function bundleResvg() {
+  if (!windows) return;
+  const target = resolve('bin', 'resvg.dll');
+  const built = resolve('native', 'resvg', 'target', 'release', 'resvg.dll');
+  if (!existsSync(built)) {
+    run('cargo', ['build', '--manifest-path', resolve('native', 'resvg', 'Cargo.toml'), '--release']);
+  }
+  if (!existsSync(built)) throw new Error('resvg.dll のビルドに失敗しました。Rust (cargo) がインストールされていることを確認してください。');
+  if (existsSync(target)) {
+    const srcStat = statSync(built);
+    const dstStat = statSync(target);
+    if (srcStat.size === dstStat.size && dstStat.mtimeMs >= srcStat.mtimeMs) return;
+  }
+  copyFileSync(built, target);
+}
 function run(cmd, args, extra = {}) {
   const result = spawnSync(cmd, args, { stdio: 'inherit', ...extra });
   if (result.error) throw result.error;
@@ -43,6 +58,7 @@ try {
   if (command === 'desktop' || command === 'desktop-dev') {
     if (!windows) throw new Error('Windows desktop build must be run on Windows.');
     bundleTokscale();
+    bundleResvg();
     const production = command === 'desktop';
     // Identity and version come from app.json; the manifest file is a template.
     const manifest = readFileSync('build/windows/app.manifest', 'utf8').replaceAll('__APP_ID__', app.id).replaceAll('__APP_VERSION__', app.version);
@@ -52,6 +68,7 @@ try {
     run('go', ['build', '-trimpath', ...(production ? ['-tags', 'production'] : []), '-ldflags', ldflags, '-o', target, '.'], { env: { ...process.env, GOOS: 'windows', GOARCH: arch, CGO_ENABLED: '0' } });
   } else if (command === 'server') {
     bundleTokscale();
+    bundleResvg();
     run('go', ['build', '-trimpath', '-tags', 'server,production', '-o', server, '.'], { env: { ...process.env, CGO_ENABLED: '0' } });
   } else if (command === 'run' || command === 'run-server') {
     run(command === 'run' ? target : server, []);
