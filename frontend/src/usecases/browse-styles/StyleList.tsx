@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge, Card, Group, Image, Stack, Text } from '@mantine/core';
-import { renderStylePreview, subscribeThemeData } from '../../features/display/theme-renderer';
+import { stylePreview, subscribePreview } from '../../features/display/queries';
 import { getSettings } from '../../features/settings/queries';
 import { compiledStyles, loadStyleCatalog, type StyleDefinition } from '../../features/styles/catalog';
 import { DeleteStyle } from '../delete-style/DeleteStyle';
@@ -34,27 +34,56 @@ export function StyleList() {
   const [revision, setRevision] = useState(0);
   const [images, setImages] = useState<Record<string, string>>({});
   const [failures, setFailures] = useState<Record<string, string>>({});
-  useEffect(() => subscribeThemeData(() => setRevision(value => value + 1)), []);
+  const mountedRef = useRef(true);
+  const runningRef = useRef(false);
+  const pendingRef = useRef(false);
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
   useEffect(() => {
-    let cancel = false;
-    const current = cards;
-    void (async () => {
-      const next: Record<string, string> = {};
-      const errors: Record<string, string> = {};
-      for (const card of current) {
-        try {
-          next[card.id] = await renderStylePreview(card.id);
-        } catch (error) {
-          errors[card.id] = error instanceof Error ? error.message : String(error);
-        }
-        if (cancel) return;
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  useEffect(() => subscribePreview(() => setRevision(value => value + 1)), []);
+  useEffect(() => {
+    const run = async () => {
+      if (runningRef.current) {
+        pendingRef.current = true;
+        return;
       }
-      if (!cancel) {
-        setImages(next);
-        setFailures(errors);
+      runningRef.current = true;
+      try {
+        do {
+          pendingRef.current = false;
+          const current = cardsRef.current;
+          await Promise.all(current.map(async card => {
+            try {
+              const url = await stylePreview(card.id);
+              if (!mountedRef.current) return;
+              setImages(prev => (prev[card.id] === url ? prev : { ...prev, [card.id]: url }));
+              setFailures(prev => {
+                if (!(card.id in prev)) return prev;
+                const next = { ...prev };
+                delete next[card.id];
+                return next;
+              });
+            } catch (error) {
+              if (!mountedRef.current) return;
+              const message = error instanceof Error ? error.message : String(error);
+              setFailures(prev => (prev[card.id] === message ? prev : { ...prev, [card.id]: message }));
+              setImages(prev => {
+                if (!(card.id in prev)) return prev;
+                const next = { ...prev };
+                delete next[card.id];
+                return next;
+              });
+            }
+          }));
+        } while (pendingRef.current && mountedRef.current);
+      } finally {
+        runningRef.current = false;
       }
-    })();
-    return () => { cancel = true; };
+    };
+    void run();
   }, [cards, revision]);
   const inUse = settings.data ? (settings.data.limitStyle || 'Gauges') : undefined;
   const selectedID = inUse === 'Gauges' || inUse === 'Bars' ? inUse.toLowerCase() : inUse;

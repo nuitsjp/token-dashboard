@@ -1,10 +1,10 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "sample-orbit-35-portrait",
   "name": "Orbit Gauges 3.5\" Portrait",
   "width": 320,
   "height": 480,
   "dataLayout": "service-gauges",
-  "template": "template.hbs",
+  "template": "template.svg.tmpl",
   "stylesheet": "style.css"
 }

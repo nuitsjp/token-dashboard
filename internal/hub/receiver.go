@@ -3,12 +3,14 @@ package hub
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -123,9 +125,10 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 		return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	scanner.Buffer(make([]byte, 32*1024), 16*1024*1024)
 	var event string
-	var data strings.Builder
+	var data bytes.Buffer
+	var lastStats *usage.Stats
 	for scanner.Scan() {
 		idle.Reset(idleTimeout)
 		line := scanner.Text()
@@ -135,10 +138,13 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 				var msg struct {
 					Stats *usage.Stats `json:"stats"`
 				}
-				if err := json.Unmarshal([]byte(data.String()), &msg); err != nil || msg.Stats == nil {
+				if err := json.Unmarshal(data.Bytes(), &msg); err != nil || msg.Stats == nil {
 					return received, fmt.Errorf("invalid %s event", event)
 				}
-				r.state.Set(msg.Stats)
+				if event == "snapshot" || lastStats == nil || !reflect.DeepEqual(lastStats, msg.Stats) {
+					r.state.Set(msg.Stats)
+					lastStats = msg.Stats
+				}
 				received = true
 			}
 			event = ""

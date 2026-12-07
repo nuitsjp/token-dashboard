@@ -89,14 +89,29 @@ type powerBroadcastSetting struct {
 // as idleAfter returns (seconds). It blocks until ctx ends.
 func Watch(ctx context.Context, c *Conditions, idleAfter func() int) {
 	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				c.Set(Idle, idleSeconds() >= idleAfter())
+			case <-timer.C:
+				threshold := idleAfter()
+				idle := idleSeconds()
+				isIdle := idle >= threshold
+				c.Set(Idle, isIdle)
+				next := time.Second
+				if !isIdle && threshold > idle {
+					// Sleep up to the remaining time until idle (capped at 5s so AwayMinutes edits apply promptly).
+					rem := time.Duration(threshold-idle) * time.Second
+					if rem > 5*time.Second {
+						rem = 5 * time.Second
+					}
+					if rem > time.Second {
+						next = rem
+					}
+				}
+				timer.Reset(next)
 			}
 		}
 	}()

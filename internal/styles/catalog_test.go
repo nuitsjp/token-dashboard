@@ -36,7 +36,7 @@ func TestImportedManifestSizeAndLayoutContract(t *testing.T) {
 			root := t.TempDir()
 			folder, store := filepath.Join(root, "source"), filepath.Join(root, "styles")
 			writeStyle(t, folder, "external", "External")
-			m := map[string]any{"formatVersion": 1, "id": "external", "name": "External", "width": tc.width, "height": tc.height, "template": "template.hbs", "stylesheet": "style.css"}
+			m := map[string]any{"formatVersion": 2, "id": "external", "name": "External", "width": tc.width, "height": tc.height, "template": "template.svg.tmpl", "stylesheet": "style.css"}
 			if !tc.omit {
 				m["dataLayout"] = tc.layout
 			}
@@ -149,7 +149,7 @@ func TestReadIsolatesUnavailableStoredStyle(t *testing.T) {
 	if got.ID != "healthy" || got.Name != "Healthy" || got.Width != 1920 || got.Height != 462 || got.DataLayout != "gauges" {
 		t.Fatalf("read metadata: %+v", got)
 	}
-	if got.Files["theme.json"] == "" || got.Files["template.hbs"] == "" || got.Files["style.css"] == "" || got.Files["asset.svg"] == "" || len(got.Files) != 4 {
+	if got.Files["theme.json"] == "" || got.Files["template.svg.tmpl"] == "" || got.Files["style.css"] == "" || got.Files["asset.svg"] == "" || len(got.Files) != 4 {
 		t.Fatalf("read files: %+v", got.Files)
 	}
 	if public(t, func() error { _, err := service.Read("broken"); return err }()).Code != "STYLE_UNAVAILABLE" {

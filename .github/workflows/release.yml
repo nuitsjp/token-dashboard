@@ -24,6 +24,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - uses: actions/cache@v4
+        with:
+          path: native/resvg/target
+          key: resvg-${{ runner.os }}-${{ hashFiles('native/resvg/Cargo.lock') }}
+          restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
         run: node scripts/run.mjs setup
       - name: Browser

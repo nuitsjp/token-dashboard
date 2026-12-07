@@ -7,14 +7,16 @@ import { Events } from '@wailsio/runtime';
 import '@mantine/core/styles.css';
 import { queryClient, router } from './app/router';
 import { reportFrontendError } from './features/application/queries';
-import { startThemeRenderer } from './features/display/theme-renderer';
 import './style.css';
-void startThemeRenderer().catch(reportFrontendError);
+
 const catalogChanged = Events.On('styles:changed', () => {
   void queryClient.invalidateQueries({ queryKey: ['styles', 'catalog'] });
   void queryClient.invalidateQueries({ queryKey: ['settings'] });
 });
-if (import.meta.hot) import.meta.hot.dispose(catalogChanged);
+const settingsChanged = Events.On('settings:changed', () => {
+  void queryClient.invalidateQueries({ queryKey: ['settings'] });
+});
+if (import.meta.hot) import.meta.hot.dispose(() => { catalogChanged(); settingsChanged(); });
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element is missing');
 // Dark palette shared with multi-token-monitor: 7 is the page, 6 the card surface.

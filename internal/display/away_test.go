@@ -3,14 +3,18 @@ package display
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"image/jpeg"
-	"image/png"
 	"testing"
 	"time"
 
 	"token-monitor-turzx/internal/usage"
 )
+
+type funcRenderer func(ctx context.Context, request FrameRequest, pages int, presence <-chan struct{}) (Frame, error)
+
+func (f funcRenderer) RenderPrepared(ctx context.Context, request FrameRequest, pages int, presence <-chan struct{}) (Frame, error) {
+	return f(ctx, request, pages, presence)
+}
 
 func TestBlackImageFitsTheDisplay(t *testing.T) {
 	config, err := jpeg.DecodeConfig(bytes.NewReader(black()))
@@ -31,58 +35,32 @@ func TestBlackFramesMatchEveryStyleAndRotation(t *testing.T) {
 				t.Fatal("black output must not replace the preview")
 			}
 			if size[0] == Width {
-				image, err := jpeg.DecodeConfig(bytes.NewReader(frame.DeviceImage))
-				if err != nil || image.Width != Height || image.Height != Width || frame.OutputFormat != "jpeg" {
-					t.Fatalf("large black frame: %+v, %v", image, err)
+				img, err := jpeg.DecodeConfig(bytes.NewReader(frame.DeviceImage))
+				if err != nil || img.Width != Height || img.Height != Width || frame.OutputFormat != "jpeg" {
+					t.Fatalf("large black frame: %+v, %v", img, err)
 				}
 				continue
 			}
-			image, err := png.DecodeConfig(bytes.NewReader(frame.DeviceImage))
-			if err != nil || image.Width != size[0] || image.Height != size[1] || frame.Request.Reverse180 != reverse || frame.OutputFormat != "png" {
-				t.Fatalf("small black frame: %+v, %v", image, err)
+			if frame.OutputFormat != "rgb565" || frame.Request.Reverse180 != reverse {
+				t.Fatalf("small black frame format=%s reverse=%v", frame.OutputFormat, frame.Request.Reverse180)
 			}
-			pixels, err := rgb565(frame.DeviceImage)
-			if err != nil || len(pixels) != size[0]*size[1]*2 || !bytes.Equal(pixels, make([]byte, len(pixels))) {
-				t.Fatalf("black serial pixels: %d bytes, %v", len(pixels), err)
+			expectedLen := size[0] * size[1] * 2
+			if len(frame.DeviceImage) != expectedLen || !bytes.Equal(frame.DeviceImage, make([]byte, expectedLen)) {
+				t.Fatalf("black serial pixels: %d bytes, want %d zeros", len(frame.DeviceImage), expectedLen)
 			}
 		}
 	}
 }
 
-func TestAwayCancelsCanvasAndInvalidatesQueuedFrames(t *testing.T) {
+func TestAwayInvalidatesQueuedFrames(t *testing.T) {
 	s := canvasService()
-	requested := make(chan FrameRequest, 1)
-	renderer := NewCanvasRenderer(s, func(string, any) { requested <- *s.RenderRequest() })
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := renderer.RenderPrepared(ctx, FrameRequest{Width: 480, Height: 320, OutputFormat: "png"}, 1)
-		done <- err
-	}()
-	request := <-requested
 	_, present := s.awayState()
 	queued := Frame{presence: present}
 	SetAway(s, true)
-	select {
-	case err := <-done:
-		if err != errPresenceChanged {
-			t.Fatalf("pending Canvas was not cancelled: %v", err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("away waited for the Canvas response timeout")
-	}
 	if queued.presenceCurrent() {
 		t.Fatal("a queued normal image survived the away transition")
 	}
-	// An old Canvas reply must not become the current image, even after an immediate return.
 	SetAway(s, false)
-	if err := s.CompleteFrame(request.ID, "invalid old pixels", "invalid old pixels", ""); err != nil {
-		t.Fatalf("old reply was decoded: %v", err)
-	}
-	if s.Preview() != "" || queued.presenceCurrent() {
-		t.Fatal("old frame became current after return")
-	}
 	_, current := s.awayState()
 	SetAway(s, false)
 	if !(Frame{presence: current}).presenceCurrent() {
@@ -90,14 +68,14 @@ func TestAwayCancelsCanvasAndInvalidatesQueuedFrames(t *testing.T) {
 	}
 	SetAway(s, true)
 	_, away := s.awayState()
-	black := Frame{presence: away, away: true}
+	blk := Frame{presence: away, away: true}
 	SetAway(s, false)
-	if black.presenceCurrent() {
+	if blk.presenceCurrent() {
 		t.Fatal("a queued black image survived return")
 	}
 }
 
-// While away only black goes to the display, and back the latest image does.
+// While away only black goes to the display (without redundant resends), and back the latest image does.
 func TestRunSendsBlackWhileAway(t *testing.T) {
 	frame := canvasFrame(t)
 	s := canvasService()
@@ -105,15 +83,13 @@ func TestRunSendsBlackWhileAway(t *testing.T) {
 	state := usage.NewState()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	r := NewCanvasRenderer(s, func(name string, _ any) {
-		if name != RenderRequested {
-			return
+	r := funcRenderer(func(_ context.Context, req FrameRequest, pages int, presence <-chan struct{}) (Frame, error) {
+		select {
+		case <-presence:
+			return Frame{}, errPresenceChanged
+		default:
 		}
-		go func() {
-			if req := s.RenderRequest(); req != nil {
-				_ = s.CompleteFrame(req.ID, base64.StdEncoding.EncodeToString(frame.PNG), base64.StdEncoding.EncodeToString(frame.JPEG), "")
-			}
-		}()
+		return Frame{Request: req, PNG: frame.PNG, JPEG: frame.JPEG, DeviceImage: frame.JPEG, OutputFormat: req.OutputFormat, Pages: pages, presence: presence}, nil
 	})
 	out := make(chan []byte, 64)
 	go Run(ctx, s, r, state, 100*time.Millisecond, func() Style { return Gauges }, func(j []byte) { out <- j }, func(string, any) {}, s.Logger)
@@ -133,10 +109,13 @@ func TestRunSendsBlackWhileAway(t *testing.T) {
 	for !bytes.Equal(next(), black()) {
 	}
 	state.Touch()
-	for i := 0; i < 5; i++ {
-		if !bytes.Equal(next(), black()) {
+	select {
+	case j := <-out:
+		if !bytes.Equal(j, black()) {
 			t.Fatal("an image other than black was sent while away")
 		}
+	case <-time.After(300 * time.Millisecond):
+		// Expected: redundant black resends are suppressed while away.
 	}
 	SetAway(s, false)
 	for i := 0; i < 20; i++ {

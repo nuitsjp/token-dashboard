@@ -7,6 +7,11 @@ import (
 	"time"
 )
 
+// FrameRenderer abstracts the native SVGRenderer (and test fakes) for RunPresentation.
+type FrameRenderer interface {
+	RenderPrepared(ctx context.Context, request FrameRequest, pages int, presence <-chan struct{}) (Frame, error)
+}
+
 // Services supplies the same service identities and selections used by the renderer.
 func (s *Service) Services() ([]ServiceChoice, error) {
 	stats, source := s.State.Snapshot()
@@ -53,20 +58,26 @@ func (s *Service) ThemePreview(id string) (ThemeData, error) {
 	return data, nil
 }
 
-// RunPresentation shares one page scheduler and Canvas path for every selected style.
-func RunPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, redraw time.Duration, output func(Frame), emit func(string, any)) {
+// RunPresentation shares one page scheduler and native resvg path for every selected style.
+func RunPresentation(ctx context.Context, s *Service, renderer FrameRenderer, redraw time.Duration, output func(Frame), emit func(string, any)) {
 	runPresentation(ctx, s, renderer, redraw, s.Configuration, output, emit)
 }
 
-func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, redraw time.Duration, configuration func() (Configuration, error), output func(Frame), emit func(string, any)) {
+func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, redraw time.Duration, configuration func() (Configuration, error), output func(Frame), emit func(string, any)) {
 	beat := time.NewTicker(redraw)
 	defer beat.Stop()
-	poll := time.NewTicker(2 * time.Second)
-	defer poll.Stop()
+	var pollCh <-chan time.Time
+	if s.ConfigChanged == nil {
+		poll := time.NewTicker(2 * time.Second)
+		defer poll.Stop()
+		pollCh = poll.C
+	}
 	shifter := time.NewTicker(s.shiftEvery())
 	defer shifter.Stop()
 	step := 0
 	wasAway := false
+	var lastAwayConfig Configuration
+	var lastRendered *FrameRequest
 	var previous Configuration
 	var oldPages []ServicePage
 	page := 0
@@ -74,6 +85,12 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 	initialized := false
 	hadStats := false
 	for {
+		// Drain any pending config notification before reading configuration so that
+		// a notification arriving during RenderPrepared reliably invalidates the stale frame.
+		select {
+		case <-s.ConfigChanged:
+		default:
+		}
 		config, err := configuration()
 		if err != nil {
 			s.Logger.Error("display_configuration_failed", "cause", err)
@@ -81,7 +98,8 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 			case <-ctx.Done():
 				return
 			case <-s.State.Changed():
-			case <-poll.C:
+			case <-s.ConfigChanged:
+			case <-pollCh:
 			}
 			continue
 		}
@@ -89,14 +107,19 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 		away, awayChanged := s.awayState()
 		count := 0
 		if away {
-			frame, blackErr := blackFrame(presentationRequest(config, step))
-			frame.presence = awayChanged
-			if blackErr != nil {
-				s.Logger.Error("display_black_failed", "cause", blackErr)
-			} else {
-				output(frame)
+			// Send the black frame once on away entry, or if the target/theme/generation changes.
+			if !wasAway || lastAwayConfig.Generation != config.Generation || lastAwayConfig.TargetID != config.TargetID || lastAwayConfig.Theme.ID != config.Theme.ID || lastAwayConfig.TargetConnected != config.TargetConnected {
+				frame, blackErr := blackFrame(presentationRequest(config, step))
+				frame.presence = awayChanged
+				if blackErr != nil {
+					s.Logger.Error("display_black_failed", "cause", blackErr)
+				} else {
+					output(frame)
+				}
+				lastAwayConfig = config
 			}
 			wasAway = true
+			lastRendered = nil
 		} else {
 			previousPage := page
 			stats, source := s.State.Snapshot()
@@ -106,7 +129,8 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 					return
 				case <-s.State.Changed():
 				case <-awayChanged:
-				case <-poll.C:
+				case <-s.ConfigChanged:
+				case <-pollCh:
 				}
 				continue
 			}
@@ -175,38 +199,61 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 				shifter.Reset(s.shiftEvery())
 				request.ShiftX, request.ShiftY = 0, 0
 			}
-			frame, err := renderer.RenderPrepared(ctx, request, count)
-			if ctx.Err() != nil {
-				return
-			}
-			if err == errPresenceChanged || !frame.presenceCurrent() {
-				page = previousPage
-				continue
-			}
-			if err != nil {
-				s.Logger.Error("display_render_failed", "cause", err)
+			// Skip redundant render and USB output when the rendered request is identical.
+			if !wasAway && lastRendered != nil && !s.RecordFrames && reflect.DeepEqual(*lastRendered, request) {
+				previous = config
+				oldPages = pages
+				initialized = true
+				hadStats = stats != nil
 			} else {
-				s.mu.Lock()
-				current := s.awayCh == awayChanged
-				if current {
-					s.preview = "data:image/png;base64," + base64.StdEncoding.EncodeToString(frame.PNG)
+				frame, err := renderer.RenderPrepared(ctx, request, count, awayChanged)
+				if ctx.Err() != nil {
+					return
 				}
-				s.mu.Unlock()
-				if !current {
+				if err == errPresenceChanged || !frame.presenceCurrent() {
 					page = previousPage
 					continue
 				}
-				output(frame)
-				emit(Updated, nil)
-				if wasAway {
-					deadline = time.Now().Add(interval)
+				if err != nil {
+					s.Logger.Error("display_render_failed", "cause", err)
+					s.recordError(request, err)
+				} else {
+					select {
+					case <-s.ConfigChanged:
+						page = previousPage
+						continue
+					default:
+					}
+					reqCopy := request
+					s.mu.Lock()
+					current := s.awayCh == awayChanged
+					if current {
+						s.lastRequest = &reqCopy
+						if len(frame.PNG) > 0 {
+							s.preview = "data:image/png;base64," + base64.StdEncoding.EncodeToString(frame.PNG)
+						} else {
+							s.preview = ""
+						}
+					}
+					s.mu.Unlock()
+					if !current {
+						page = previousPage
+						continue
+					}
+					s.recordFrame(frame)
+					output(frame)
+					emit(Updated, nil)
+					lastRendered = &reqCopy
+					if wasAway {
+						deadline = time.Now().Add(interval)
+					}
+					wasAway = false
 				}
-				wasAway = false
+				previous = config
+				oldPages = pages
+				initialized = true
+				hadStats = stats != nil
 			}
-			previous = config
-			oldPages = pages
-			initialized = true
-			hadStats = stats != nil
 		}
 		delay := time.Hour
 		if config.Cycle && count > 1 && !away {
@@ -222,7 +269,9 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 			case <-s.State.Changed():
 				break wait
 			case <-beat.C:
-				break wait
+				if !away {
+					break wait
+				}
 			case <-timer.C:
 				break wait
 			case <-awayChanged:
@@ -232,7 +281,9 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 					step = (step + 1) % len(shiftSteps)
 					break wait
 				}
-			case <-poll.C:
+			case <-s.ConfigChanged:
+				break wait
+			case <-pollCh:
 				next, configErr := configuration()
 				if configErr != nil || next.Generation != config.Generation || next.TargetID != config.TargetID {
 					break wait
@@ -245,7 +296,7 @@ func runPresentation(ctx context.Context, s *Service, renderer *CanvasRenderer, 
 
 // presentationRequest uses the same metadata for normal and black device images.
 func presentationRequest(config Configuration, step int) FrameRequest {
-	request := FrameRequest{TargetID: config.TargetID, Theme: config.Theme.ID, Width: config.Theme.Width, Height: config.Theme.Height, OutputFormat: "png", Reverse180: config.Presentation.Reverse180, Generation: config.Generation}
+	request := FrameRequest{TargetID: config.TargetID, Theme: config.Theme.ID, Width: config.Theme.Width, Height: config.Theme.Height, OutputFormat: "rgb565", Reverse180: config.Presentation.Reverse180, Generation: config.Generation}
 	request.ShiftX, request.ShiftY = shiftSteps[step][0], shiftSteps[step][1]
 	if config.Theme.Width == Width && config.Theme.Height == Height {
 		request.OutputFormat = "jpeg"

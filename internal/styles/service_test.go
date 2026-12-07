@@ -21,8 +21,8 @@ func writeStyle(t *testing.T, dir, id, name string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := []byte(`{"formatVersion":1,"id":"` + id + `","name":"` + name + `","width":1920,"height":462,"template":"template.hbs","stylesheet":"style.css"}`)
-	for name, body := range map[string]string{"theme.json": string(manifest), "template.hbs": "<p></p>", "style.css": "body{}"} {
+	manifest := []byte(`{"formatVersion":2,"id":"` + id + `","name":"` + name + `","width":1920,"height":462,"template":"template.svg.tmpl","stylesheet":"style.css"}`)
+	for name, body := range map[string]string{"theme.json": string(manifest), "template.svg.tmpl": `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="462"></svg>`, "style.css": ".bg{fill:#000}"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +60,7 @@ func TestImportKeepsTheCopyWhenTheSourceChanges(t *testing.T) {
 	if err := service.FinishImport(draft.Token); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(folder, "theme.json"), []byte(`{"formatVersion":1,"id":"night","name":"Changed","width":1920,"height":462,"template":"template.hbs","stylesheet":"style.css"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(folder, "theme.json"), []byte(`{"formatVersion":2,"id":"night","name":"Changed","width":1920,"height":462,"template":"template.svg.tmpl","stylesheet":"style.css"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	again := testService(t, store)
@@ -82,10 +82,10 @@ func TestImportRejectsInvalidFoldersAndDuplicates(t *testing.T) {
 		body string
 	}{
 		{"missing", ""},
-		{"version", `{"formatVersion":2,"id":"night","name":"Night","width":1920,"height":462,"template":"template.hbs","stylesheet":"style.css"}`},
-		{"name", `{"formatVersion":1,"id":"night","name":" ","width":1920,"height":462,"template":"template.hbs","stylesheet":"style.css"}`},
-		{"size", `{"formatVersion":1,"id":"night","name":"Night","width":100,"height":462,"template":"template.hbs","stylesheet":"style.css"}`},
-		{"template", `{"formatVersion":1,"id":"night","name":"Night","width":1920,"height":462,"template":"nested/template.hbs","stylesheet":"style.css"}`},
+		{"version", `{"formatVersion":1,"id":"night","name":"Night","width":1920,"height":462,"template":"template.svg.tmpl","stylesheet":"style.css"}`},
+		{"name", `{"formatVersion":2,"id":"night","name":" ","width":1920,"height":462,"template":"template.svg.tmpl","stylesheet":"style.css"}`},
+		{"size", `{"formatVersion":2,"id":"night","name":"Night","width":100,"height":462,"template":"template.svg.tmpl","stylesheet":"style.css"}`},
+		{"template", `{"formatVersion":2,"id":"night","name":"Night","width":1920,"height":462,"template":"nested/template.svg.tmpl","stylesheet":"style.css"}`},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -97,10 +97,10 @@ func TestImportRejectsInvalidFoldersAndDuplicates(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "theme.json"), []byte(item.body), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, "template.hbs"), []byte("<p></p>"), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "template.svg.tmpl"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="462"></svg>`), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, "style.css"), []byte("body{}"), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "style.css"), []byte(""), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

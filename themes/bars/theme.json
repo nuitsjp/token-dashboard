@@ -1,10 +1,10 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "bars",
   "name": "Bars",
   "width": 1920,
   "height": 462,
-  "template": "template.hbs",
-  "stylesheet": "style.css",
-  "dataLayout": "bars"
+  "dataLayout": "bars",
+  "template": "template.svg.tmpl",
+  "stylesheet": "style.css"
 }

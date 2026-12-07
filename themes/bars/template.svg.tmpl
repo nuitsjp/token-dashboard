@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{.Width}}" height="{{.Height}}" viewBox="0 0 {{.Width}} {{.Height}}" class="bars-theme">
+  <rect width="{{.Width}}" height="{{.Height}}" class="bg" />
+  {{- if .Available}}
+  <defs>
+    <clipPath id="bars-heading-clip"><rect width="353" height="54" /></clipPath>
+  </defs>
+  {{- range $i, $t := .Tokens}}
+  {{- $top := add 30 (mul $i 140)}}
+  <text x="40" y="{{add $top 28}}" class="token-label">{{xml $t.Label}}</text>
+  <text x="330" y="{{add $top 28}}" text-anchor="end" class="token-cost">{{xml $t.CostText}}</text>
+  <text x="330" y="{{add (add $top 36) $t.TokensFontSize}}" text-anchor="end" font-size="{{$t.TokensFontSize}}" class="token-value">{{xml $t.TokensText}}</text>
+  {{- end}}
+  <rect x="356" y="30" width="2" height="402" class="divider" />
+  {{- range $ci, $col := .BarColumns}}
+  {{- $colX := add 384 (mul $ci 381)}}
+  <g transform="translate({{$colX}} 26)">
+    {{- range $ki, $k := $col.Contracts}}
+    {{- $cy := barOffsetY $col.Contracts $ki}}
+    <g transform="translate(0 {{$cy}})">
+      <g clip-path="url(#bars-heading-clip)">
+        {{- $prov := truncate "Yu Gothic" 700 36 353 $k.Provider}}
+        {{- $provW := textWidth "Yu Gothic" 700 36 $prov}}
+        {{- $planMax := subf 353.0 (addf $provW 14.0)}}
+        <text x="0" y="33"><tspan class="provider">{{xml $prov}}</tspan>{{if and $k.Plan (gt $planMax 16.0)}}<tspan dx="14" class="plan">{{xml (truncate "Yu Gothic" 500 24 $planMax $k.Plan)}}</tspan>{{end}}</text>
+      </g>
+      {{- range $wi, $w := $k.Windows}}
+      {{- $wy := add 54 (mul $wi 72)}}
+      {{- $resetW := textWidth "Yu Gothic" 500 19 $w.BarResetText}}
+      {{- $labelMax := subf 263.0 (addf $resetW 10.0)}}
+      <g transform="translate(0 {{$wy}})" data-window-id="{{xml $w.ID}}">
+        <text x="0" y="25" class="window-label">{{xml (truncate "Yu Gothic" 500 21 $labelMax $w.Label)}}</text>
+        <text x="263" y="25" text-anchor="end" class="window-reset">{{xml $w.BarResetText}}</text>
+        <text x="353" y="25" text-anchor="end" class="window-percent">{{if $w.HasRemaining}}{{xml $w.PercentText}}{{else}}—{{end}}</text>
+        <rect x="0" y="37" width="353" height="14" class="bar-track" />
+        {{- if $w.HasRemaining}}
+        <rect x="0" y="37" width="{{fmt2 (mulf 3.53 (clamp (deref $w.RemainingPercent) 0 100))}}" height="14" class="bar-fill tone-{{xml $w.Tone}}" />
+        {{- end}}
+      </g>
+      {{- end}}
+    </g>
+    {{- end}}
+  </g>
+  {{- end}}
+  {{- else}}
+  <text x="960" y="253" text-anchor="middle" class="waiting">{{xml .WaitingMessage}}</text>
+  {{- end}}
+</svg>

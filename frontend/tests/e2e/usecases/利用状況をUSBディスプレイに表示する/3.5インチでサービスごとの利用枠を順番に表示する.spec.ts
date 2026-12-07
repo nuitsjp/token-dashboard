@@ -7,7 +7,7 @@ import type { View } from '../../../../bindings/token-monitor-turzx/internal/set
 import { startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { localHome } from '../../support/local';
-import { checkPNGShift } from '../../support/shift';
+import { checkPNGShift, startFrameWatcher } from '../../support/shift';
 
 // A distinct hardware suffix keeps this saved selection disconnected when the real device is plugged in.
 const smallID = 'USB\\VID_1A86&PID_5722&E2E\\USB35INCHIPSV2';
@@ -56,23 +56,11 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
   writeFileSync(settingsFile, JSON.stringify({ source: 'Local', displayID: smallID, displayName: 'TURZX 3.5"', limitStyle: 'Bars', cycle: false, cycleSeconds: 37 }));
   let server = await startServer(dataDir, 34137, env);
   let frame: FrameRequest | undefined;
-  let completed: { request: FrameRequest; png: string; device: string } | undefined;
-  const requests = new Map<number, FrameRequest>();
-  const observe = (target: Page) => target.on('response', async response => {
-    if (!response.url().endsWith('/wails/runtime')) return;
-    try {
-      const call = response.request().postDataJSON()?.args;
-      if (call?.methodName === display + 'RenderRequest' && response.ok()) {
-        const request = await response.json() as FrameRequest | null;
-        if (request) { frame = request; requests.set(request.id, request); }
-      }
-      if (call?.methodName === display + 'CompleteFrame' && response.ok() && call.args[1] && call.args[2] && !call.args[3]) {
-        const request = requests.get(call.args[0]);
-        if (request) completed = { request, png: call.args[1], device: call.args[2] };
-      }
-    } catch { /* Ignore unrelated runtime responses. */ }
+  let completed: { request: FrameRequest; png: string; device: string; outputFormat?: string } | undefined;
+  const watcher = startFrameWatcher(() => server.url, item => {
+    frame = item.request;
+    if (item.png && item.device) completed = { request: item.request, png: item.png, device: item.device, outputFormat: item.outputFormat };
   });
-  observe(page);
   const file = () => JSON.parse(readFileSync(settingsFile, 'utf8'));
   const preview = () => page.getByRole('img', { name: 'Display preview', exact: true });
   const interval = () => page.getByRole('textbox', { name: 'Page interval', exact: true });
@@ -135,7 +123,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
     await test.step('手順2', async () => {
       for (const [label, id, width, height] of styles) {
         await selectStyle(label, id, width, height);
-        expect(completed!.request.outputFormat).toBe('png');
+        expect(completed!.request.outputFormat).toBe('rgb565');
         expect(completed!.request.data.available).toBe(false);
       }
       await selectStyle(...styles[0]);
@@ -327,7 +315,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await page.close();
       expect((await context.request.get(`${server.url}/health`)).ok()).toBe(true);
       expect(hub.streams()).toBe(1);
-      page = await context.newPage(); observe(page);
+      page = await context.newPage();
       await page.goto(server.url);
       await expect(preview()).toBeVisible();
     });
@@ -336,11 +324,11 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       const savedBeforeRestart = readFileSync(settingsFile);
       await page.close(); await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
-      frame = undefined; completed = undefined; requests.clear();
+      frame = undefined; completed = undefined; watcher.reset();
       server = await startServer(dataDir, 34137, env);
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(21));
-      page = await context.newPage(); observe(page); await page.goto(server.url);
+      page = await context.newPage(); await page.goto(server.url);
       await expect.poll(() => frame?.data.service?.number).toBe(1);
       await expect(page.getByRole('textbox', { name: 'Display style' })).toHaveValue(styles[3][0]);
       await expect(page.getByRole('switch', { name: 'Rotate 180°', exact: true })).toHaveAttribute('aria-checked', 'true');
@@ -449,6 +437,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       expect(hub.requests.every(r => r.headers.authorization === 'Bearer service-e2e-token')).toBe(true);
     });
   } finally {
+    watcher.stop();
     chmodSync(settingsFile, 0o600);
     await server.stop(); await hub.close();
     rmSync(dataDir, { recursive: true, force: true });

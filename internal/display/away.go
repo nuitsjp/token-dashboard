@@ -23,17 +23,22 @@ func black() []byte {
 	return blackJPEG
 }
 
-// blackFrame bypasses Canvas and uses the selected style's device encoding.
+// blackFrame builds a device-native all-black frame without invoking the SVG renderer.
 func blackFrame(request FrameRequest) (Frame, error) {
 	frame := Frame{Request: request, OutputFormat: request.OutputFormat, away: true}
-	if request.OutputFormat == "jpeg" {
+	switch request.OutputFormat {
+	case "jpeg":
 		frame.DeviceImage, frame.JPEG = black(), black()
 		return frame, nil
+	case "rgb565":
+		frame.DeviceImage = make([]byte, request.Width*request.Height*2)
+		return frame, nil
+	default:
+		var buf bytes.Buffer
+		err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, request.Width, request.Height)))
+		frame.DeviceImage = buf.Bytes()
+		return frame, err
 	}
-	var buf bytes.Buffer
-	err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, request.Width, request.Height)))
-	frame.DeviceImage = buf.Bytes()
-	return frame, err
 }
 
 // SetAway tells that the user is away, so the TURZX is switched off, or back. It is a function, not a

@@ -15,13 +15,13 @@
 
 ```json
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "my-style",
   "name": "My style",
   "width": 480,
   "height": 320,
   "dataLayout": "service-gauges",
-  "template": "template.hbs",
+  "template": "template.svg.tmpl",
   "stylesheet": "style.css"
 }
 ```
@@ -29,8 +29,8 @@
 `id`は既存の定義と重複しないディレクトリー名にします。
 3.5インチ用の`dataLayout`は`service-gauges`または`service-bars`を明示します。
 9.2インチの1920×462では`gauges`または`bars`を使い、省略時は`gauges`です。
-テンプレートとCSSはフォルダー直下に置きます。画像はこのフォルダー内の相対パスで参照します。
-Paperは`assets/badge.svg`をHTMLの`img src`とCSSの`url()`から参照します。
+テンプレート（Go `text/template` による純粋な SVG：`.svg` または `.svg.tmpl`）と CSS（SVG の `<style>` へ注入）はフォルダー直下に置きます。画像はこのフォルダー内の相対パスで参照します。
+Paperは`assets/badge.svg`を SVG の `<image href="...">` から参照します。
 共通サービスアイコンは`/assets/agents/`から取得し、未同梱のサービスには頭文字を表示します。
 
 ## テンプレートに渡るデータ

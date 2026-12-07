@@ -17,7 +17,7 @@ func TestPresentationShiftDimensionsAndTransforms(t *testing.T) {
 			config := Configuration{Theme: Theme{ID: "selected", Width: size[0], Height: size[1]}, TargetID: "device", Generation: 7, Presentation: Presentation{Reverse180: reverse}}
 			for step, offset := range expectedShifts {
 				request := presentationRequest(config, step)
-				format, flipped := "png", reverse
+				format, flipped := "rgb565", reverse
 				if size[0] == Width {
 					format, flipped = "jpeg", false
 				}
@@ -97,12 +97,15 @@ func TestSmallShiftStopsAwayAndRestartsWithAFullInterval(t *testing.T) {
 	s.State.Set(scheduledServices("A"))
 	nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.ShiftX == 4 && f.ShiftY == 4 })
 	SetAway(s, true)
-	black := nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.Data.Service == nil })
+	_ = nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.Data.Service == nil })
 	time.Sleep(2 * interval)
 	s.State.Touch()
-	still := nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.ID == 0 })
-	if still.ShiftX != black.ShiftX || still.ShiftY != black.ShiftY {
-		t.Fatal("shift advanced while away")
+	select {
+	case frame := <-frames:
+		if frame.Data.Service != nil {
+			t.Fatalf("drew normal frame while away: %+v", frame)
+		}
+	case <-time.After(100 * time.Millisecond):
 	}
 	SetAway(s, false)
 	resumed := nextServiceFrame(t, frames, func(f FrameRequest) bool { return f.Data.Service != nil })

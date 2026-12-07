@@ -18,25 +18,24 @@ const (
 	maxImageSize = 1 << 20
 )
 
-var desKey = []byte("slv3tuzx")
+var (
+	desKey      = []byte("slv3tuzx")
+	desCipher, _ = des.NewCipher(desKey)
+)
 
 // packet builds the 512-byte control part followed by payload. The timestamp is
 // milliseconds since local midnight; the device echoes it in its response.
 func packet(command byte, payload []byte, now time.Time) ([]byte, uint32) {
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	timestamp := uint32(now.Sub(midnight).Milliseconds())
-	header := make([]byte, 504)
+	var header [504]byte
 	header[0] = command
 	header[2], header[3] = 0x1A, 0x6D
 	binary.LittleEndian.PutUint32(header[4:], timestamp)
 	binary.BigEndian.PutUint32(header[8:], uint32(len(payload)))
 
-	block, err := des.NewCipher(desKey)
-	if err != nil {
-		panic(err) // The key length is fixed.
-	}
 	p := make([]byte, 512+len(payload))
-	cipher.NewCBCEncrypter(block, desKey).CryptBlocks(p[:504], header)
+	cipher.NewCBCEncrypter(desCipher, desKey).CryptBlocks(p[:504], header[:])
 	p[510], p[511] = 0xA1, 0x1A
 	copy(p[512:], payload)
 	return p, timestamp

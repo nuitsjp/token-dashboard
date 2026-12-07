@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320" class="service-display">
+  <rect width="480" height="320" class="bg" />
+  <rect x="1" y="1" width="478" height="318" class="outer-frame" />
+  {{- if .Service}}{{$s := .Service}}
+  <g class="page-head">
+    {{- $icon := iconURL $s.Icon}}
+    {{- if $icon}}
+    <image x="12" y="12" width="26" height="26" href="{{$icon}}" />
+    {{- else}}
+    <rect x="12" y="12" width="26" height="26" class="service-initial-bg" />
+    <text x="25" y="30" text-anchor="middle" class="service-initial-text">{{xml $s.Initial}}</text>
+    {{- end}}
+    <text x="46" y="30"><tspan class="prompt">&gt; </tspan><tspan class="service-name">{{xml (truncate "Consolas" 700 16 250 $s.Provider)}}</tspan></text>
+    {{- if $s.Plan}}
+    <text x="468" y="29" text-anchor="end" class="plan">{{xml (truncate "Consolas" 500 11 144 $s.Plan)}}</text>
+    {{- end}}
+    <line x1="12" y1="44" x2="468" y2="44" class="head-rule" />
+  </g>
+  {{- if $s.ShowTokens}}
+  {{- $tw := 456}}{{- if $s.Both}}{{$tw = 192}}{{end}}
+  <g transform="translate(12 52)">
+    <rect width="{{$tw}}" height="232" class="service-tokens-bg" />
+    <text x="8" y="18" class="section-label">SERVICE TOTAL</text>
+    {{- range $i, $t := $s.Tokens}}
+    {{- $py := add 42 (mul $i 62)}}
+    {{- $costSz := minf 12.0 $t.TokensFontSize}}
+    <text x="8" y="{{$py}}" class="{{if $s.Both}}period-label{{else}}period-label-lg{{end}}">{{xml $t.Label}}</text>
+    <text x="{{sub $tw 8}}" y="{{$py}}" text-anchor="end" font-size="{{fmt1 $costSz}}" class="token-cost">{{xml $t.CostText}}</text>
+    <text x="{{sub $tw 8}}" y="{{add $py (add 8 $t.TokensFontSize)}}" text-anchor="end" font-size="{{$t.TokensFontSize}}" class="token-value">{{xml $t.TokensText}}</text>
+    {{- if lt $i 2}}
+    <line x1="8" y1="{{add $py 44}}" x2="{{sub $tw 8}}" y2="{{add $py 44}}" class="dash-rule" />
+    {{- end}}
+    {{- end}}
+  </g>
+  {{- end}}
+  {{- if $s.ShowLimits}}
+  {{- $lx := 12}}{{$lw := 456}}{{- if $s.Both}}{{$lx = 216}}{{$lw = 252}}{{end}}
+  <g transform="translate({{$lx}} 52)">
+    {{- if $s.Message}}
+    <text x="{{div $lw 2}}" y="116" text-anchor="middle" dominant-baseline="central" class="empty-limits">{{xml $s.Message}}</text>
+    {{- else}}
+    {{- $cnt := len $s.Windows}}
+    {{- $cardH := 68}}
+    {{- $gap := 8}}
+    {{- $totalH := sub (mul $cnt (add $cardH $gap)) $gap}}
+    {{- $startY := div (sub 232 $totalH) 2}}
+    {{- if lt $startY 0}}{{$startY = 0}}{{end}}
+    {{- range $wi, $w := $s.Windows}}
+    {{- $wy := add $startY (mul $wi (add $cardH $gap))}}
+    {{- $barW := sub $lw 12}}
+    <g transform="translate(0 {{$wy}})" data-window-id="{{xml $w.ID}}">
+      <text x="6" y="18" class="window-label">{{xml (truncate "Consolas" 700 13 $barW $w.Label)}}</text>
+      <text x="6" y="38" class="window-reset">◷ {{xml $w.ResetText}}</text>
+      <text x="{{sub $lw 6}}" y="38" text-anchor="end" class="window-percent">{{xml $w.PercentText}}</text>
+      <rect x="6" y="47" width="{{$barW}}" height="12" rx="4" class="bar-track" />
+      {{- if $w.HasRemaining}}
+      <rect x="6" y="47" width="{{fmt2 (divf (mulf $barW (clamp (deref $w.RemainingPercent) 0 100)) 100.0)}}" height="12" rx="4" class="bar-fill tone-{{xml $w.Tone}}" />
+      {{- end}}
+      <line x1="0" y1="67" x2="{{$lw}}" y2="67" class="dash-rule" />
+    </g>
+    {{- end}}
+    {{- end}}
+  </g>
+  {{- end}}
+  <line x1="12" y1="292" x2="468" y2="292" class="dash-rule" />
+  <text x="12" y="306" class="page-foot">TERMINAL / USAGE</text>
+  <text x="468" y="306" text-anchor="end" class="page-foot">{{$s.Number}} / {{$s.Count}}</text>
+  {{- else}}
+  <text x="240" y="160" text-anchor="middle" dominant-baseline="central" class="waiting">{{xml .ServiceMessage}}</text>
+  {{- end}}
+</svg>

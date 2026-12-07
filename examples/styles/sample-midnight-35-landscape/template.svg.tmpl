@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320" class="service-display">
+  <rect width="480" height="320" class="bg" />
+  <rect x="0" y="0" width="5" height="320" class="accent-bar" />
+  {{- if .Service}}{{$s := .Service}}
+  <g class="page-head">
+    {{- $icon := iconURL $s.Icon}}
+    {{- if $icon}}
+    <defs><clipPath id="svc-icon-clip"><rect x="17" y="13" width="26" height="26" rx="6" /></clipPath></defs>
+    <image x="17" y="13" width="26" height="26" href="{{$icon}}" clip-path="url(#svc-icon-clip)" />
+    {{- else}}
+    <rect x="17" y="13" width="26" height="26" rx="6" class="service-initial-bg" />
+    <text x="30" y="31" text-anchor="middle" class="service-initial-text">{{xml $s.Initial}}</text>
+    {{- end}}
+    <text x="51" y="31" class="service-name">{{xml (truncate "Yu Gothic" 700 16 265 $s.Provider)}}</text>
+    {{- if $s.Plan}}
+    <text x="468" y="30" text-anchor="end" class="plan">{{xml (truncate "Yu Gothic" 500 11 144 $s.Plan)}}</text>
+    {{- end}}
+    <line x1="17" y1="45" x2="468" y2="45" class="head-rule" />
+  </g>
+  {{- if $s.ShowTokens}}
+  {{- $tw := 451}}{{- if $s.Both}}{{$tw = 189}}{{end}}
+  <g transform="translate(17 53)">
+    <rect width="{{$tw}}" height="231" class="service-tokens-bg" />
+    <rect width="{{$tw}}" height="2" class="accent-bar" />
+    <text x="10" y="21" class="section-label">SERVICE TOTAL</text>
+    {{- range $i, $t := $s.Tokens}}
+    {{- $py := add 44 (mul $i 62)}}
+    {{- $costSz := minf 12.0 $t.TokensFontSize}}
+    <text x="10" y="{{$py}}" class="{{if $s.Both}}period-label{{else}}period-label-lg{{end}}">{{xml $t.Label}}</text>
+    <text x="{{sub $tw 10}}" y="{{$py}}" text-anchor="end" font-size="{{fmt1 $costSz}}" class="token-cost">{{xml $t.CostText}}</text>
+    <text x="{{sub $tw 10}}" y="{{add $py (add 8 $t.TokensFontSize)}}" text-anchor="end" font-size="{{$t.TokensFontSize}}" class="token-value">{{xml $t.TokensText}}</text>
+    {{- end}}
+  </g>
+  {{- end}}
+  {{- if $s.ShowLimits}}
+  {{- $lx := 17}}{{$lw := 451}}{{- if $s.Both}}{{$lx = 218}}{{$lw = 250}}{{end}}
+  <g transform="translate({{$lx}} 53)">
+    {{- if $s.Message}}
+    <text x="{{div $lw 2}}" y="115" text-anchor="middle" dominant-baseline="central" class="empty-limits">{{xml $s.Message}}</text>
+    {{- else}}
+    {{- $cnt := len $s.Circles}}
+    {{- if $s.Both}}
+      {{- if eq $cnt 3}}
+        {{- range $ci, $c := $s.Circles}}
+        {{- $col := 0}}{{$row := 0}}{{- if eq $ci 1}}{{$col = 1}}{{end}}{{- if eq $ci 2}}{{$row = 1}}{{end}}
+        {{- $cx := add 62 (mul $col 126)}}{{if eq $ci 2}}{{$cx = 125}}{{end}}
+        {{- $gy := add 2 (mul $row 115)}}
+        <g transform="translate({{sub $cx 36}} {{$gy}}) scale(0.36)">
+          {{- range $wi, $w := $c.Windows}}
+          {{- $rad := 90.0}}{{if ne $wi 0}}{{$rad = 72.0}}{{end}}
+          <path class="gauge-track" d="{{arcPath 100 100 $rad 100}}" />
+          {{- if $w.HasRemaining}}<path class="gauge-fill tone-{{xml $w.Tone}}" d="{{arcPath 100 100 $rad (deref $w.RemainingPercent)}}" />{{end}}
+          {{- $py := 112}}{{if $c.Double}}{{if eq $wi 0}}{{$py = 94}}{{else}}{{$py = 132}}{{end}}{{end}}
+          <text x="100" y="{{$py}}" text-anchor="middle"><tspan class="pct-strong">{{xml $w.PercentText}}</tspan><tspan dx="4" class="pct-unit">{{xml $w.DurationLabel}}</tspan></text>
+          {{- end}}
+        </g>
+        {{- $my := add $gy 82}}
+        {{- if $c.ShowName}}<text x="{{$cx}}" y="{{$my}}" text-anchor="middle" class="group-name-sm">{{xml (truncate "Yu Gothic" 700 10 118 $c.Name)}}</text>{{$my = add $my 11}}{{end}}
+        {{- range $wi, $w := $c.Windows}}
+        <text x="{{$cx}}" y="{{add $my (mul $wi 11)}}" text-anchor="middle" class="reset-row-sm">{{xml $w.DurationLabel}} ◷ {{xml $w.ResetText}}</text>
+        {{- end}}
+        {{- end}}
+      {{- else}}
+        {{- range $ci, $c := $s.Circles}}
+        {{- $cy := 115}}{{if eq $cnt 2}}{{$cy = add 58 (mul $ci 115)}}{{end}}
+        <g transform="translate(0 {{sub $cy 46}}) scale(0.46)">
+          {{- range $wi, $w := $c.Windows}}
+          {{- $rad := 90.0}}{{if ne $wi 0}}{{$rad = 72.0}}{{end}}
+          <path class="gauge-track" d="{{arcPath 100 100 $rad 100}}" />
+          {{- if $w.HasRemaining}}<path class="gauge-fill tone-{{xml $w.Tone}}" d="{{arcPath 100 100 $rad (deref $w.RemainingPercent)}}" />{{end}}
+          {{- $py := 112}}{{if $c.Double}}{{if eq $wi 0}}{{$py = 94}}{{else}}{{$py = 132}}{{end}}{{end}}
+          <text x="100" y="{{$py}}" text-anchor="middle"><tspan class="pct-strong">{{xml $w.PercentText}}</tspan><tspan dx="4" class="pct-unit">{{xml $w.DurationLabel}}</tspan></text>
+          {{- end}}
+        </g>
+        {{- $mcx := 174}}
+        {{- $my := sub $cy 4}}{{if $c.Double}}{{$my = sub $cy 10}}{{end}}{{if $c.ShowName}}{{$my = sub $my 7}}{{end}}
+        {{- if $c.ShowName}}<text x="{{$mcx}}" y="{{$my}}" text-anchor="middle" class="group-name">{{xml (truncate "Yu Gothic" 700 11 146 $c.Name)}}</text>{{$my = add $my 14}}{{end}}
+        {{- range $wi, $w := $c.Windows}}
+        <text x="{{$mcx}}" y="{{add $my (mul $wi 14)}}" text-anchor="middle" class="reset-row">{{xml $w.DurationLabel}} ◷ {{xml $w.ResetText}}</text>
+        {{- end}}
+        {{- end}}
+      {{- end}}
+    {{- else}}
+      {{- $slot := div $lw $cnt}}
+      {{- range $ci, $c := $s.Circles}}
+      {{- $cx := add (mul $ci $slot) (div $slot 2)}}
+      <g transform="translate({{sub $cx 62}} 30) scale(0.62)">
+        {{- range $wi, $w := $c.Windows}}
+        {{- $rad := 90.0}}{{if ne $wi 0}}{{$rad = 72.0}}{{end}}
+        <path class="gauge-track" d="{{arcPath 100 100 $rad 100}}" />
+        {{- if $w.HasRemaining}}<path class="gauge-fill tone-{{xml $w.Tone}}" d="{{arcPath 100 100 $rad (deref $w.RemainingPercent)}}" />{{end}}
+        {{- $py := 112}}{{if $c.Double}}{{if eq $wi 0}}{{$py = 94}}{{else}}{{$py = 132}}{{end}}{{end}}
+        <text x="100" y="{{$py}}" text-anchor="middle"><tspan class="pct-strong">{{xml $w.PercentText}}</tspan><tspan dx="4" class="pct-unit">{{xml $w.DurationLabel}}</tspan></text>
+        {{- end}}
+      </g>
+      {{- $my := 170}}
+      {{- if $c.ShowName}}<text x="{{$cx}}" y="{{$my}}" text-anchor="middle" class="group-name">{{xml (truncate "Yu Gothic" 700 11 (sub $slot 8) $c.Name)}}</text>{{$my = add $my 15}}{{end}}
+      {{- range $wi, $w := $c.Windows}}
+      <text x="{{$cx}}" y="{{add $my (mul $wi 15)}}" text-anchor="middle" class="reset-row">{{xml $w.DurationLabel}} ◷ {{xml $w.ResetText}}</text>
+      {{- end}}
+      {{- end}}
+    {{- end}}
+    {{- end}}
+  </g>
+  {{- end}}
+  <line x1="17" y1="292" x2="468" y2="292" class="foot-rule" />
+  <text x="17" y="307" class="page-foot">MIDNIGHT / USAGE</text>
+  <text x="468" y="307" text-anchor="end" class="page-foot">{{$s.Number}} / {{$s.Count}}</text>
+  {{- else}}
+  <text x="242" y="160" text-anchor="middle" dominant-baseline="central" class="waiting">{{xml .ServiceMessage}}</text>
+  {{- end}}
+</svg>

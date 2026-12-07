@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
+import { fetchRecordedFrames } from '../../support/shift';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening
 // the window. The image sent towards TURZX is the PNG of CompleteFrame, and the Display preview
@@ -93,16 +94,12 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
   const hub = await startHub();
   const server = await startServer(dataDir, 34130, shortIntervals);
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
-  let official = '';
+  const latestOfficial = async () => {
+    const frames = await fetchRecordedFrames(server.url, 0);
+    const last = [...frames].reverse().find(f => f.png);
+    return last ? `data:image/png;base64,${last.png}` : '';
+  };
   let saved: ReturnType<typeof file>;
-  page.on('request', request => {
-    if (!request.url().endsWith('/wails/runtime') || request.method() !== 'POST') return;
-    const body = request.postDataJSON();
-    if (body?.args?.methodName !== 'token-monitor-turzx/internal/display.Service.CompleteFrame') return;
-    const [, png, , error] = body.args.args as [number, string, string, string];
-    if (error || !png) return;
-    official = `data:image/png;base64,${png}`;
-  });
   try {
     await test.step('開始条件', async () => {
       await page.goto(server.url);
@@ -161,7 +158,7 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       const redrawn = await colours(page, await preview(page, 'Bars preview'));
       expect(redrawn.divider).toEqual(line);
       expect(redrawn.alphaBarStart).toEqual(normal);
-      await expect.poll(async () => official ? (await colours(page, official)).divider : []).not.toEqual(line);
+      await expect.poll(async () => { const off = await latestOfficial(); return off ? (await colours(page, off)).divider : []; }).not.toEqual(line);
     });
     await test.step('手順3', async () => {
       // The list is the manifests compiled into the app. Gauges and Bars stay built-in.
@@ -187,6 +184,7 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       const bars = await colours(page, await preview(page, 'Bars preview'));
       expect(bars.divider).toEqual(line);
       expect(gauges.divider).not.toEqual(line);
+      const official = await latestOfficial();
       expect((await colours(page, official)).divider).toEqual(gauges.divider);
       expect((await colours(page, official)).size).toEqual([1920, 462]);
       const update = page.getByRole('heading', { name: 'Update' });

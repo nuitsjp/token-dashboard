@@ -103,48 +103,38 @@ func convertGraph(g graph, now time.Time) usage.Periods {
 	today := now.Format("2006-01-02")
 	month := today[:len("2006-01-")]
 	var periods usage.Periods
-	for _, c := range g.Contributions {
+	addContribution := func(total *usage.Period, c *contribution) {
 		b := c.TokenBreakdown
-		day := usage.Period{TotalTokens: b.Input + b.Output + b.CacheRead + b.CacheWrite, CostUSD: c.Totals.Cost}
+		total.TotalTokens += b.Input + b.Output + b.CacheRead + b.CacheWrite
+		total.CostUSD += c.Totals.Cost
 		if len(c.Clients) > 0 {
-			day.ClientBreakdown = &usage.ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
+			if total.ClientBreakdown == nil {
+				total.ClientBreakdown = &usage.ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
+			}
 			for _, client := range c.Clients {
 				if client.Client == "" {
 					continue
 				}
 				if t := client.Tokens; t != nil {
-					day.Clients[client.Client] += t.Input + t.Output + t.CacheRead + t.CacheWrite
+					total.Clients[client.Client] += t.Input + t.Output + t.CacheRead + t.CacheWrite
 				}
 				if client.Cost != nil {
-					day.ClientCosts[client.Client] += *client.Cost
+					total.ClientCosts[client.Client] += *client.Cost
 				}
 			}
 		}
-		add(&periods.AllTime, day)
+	}
+	for i := range g.Contributions {
+		c := &g.Contributions[i]
+		addContribution(&periods.AllTime, c)
 		if strings.HasPrefix(c.Date, month) {
-			add(&periods.Month, day)
+			addContribution(&periods.Month, c)
 		}
 		if c.Date == today {
-			add(&periods.Today, day)
+			addContribution(&periods.Today, c)
 		}
 	}
 	return periods
-}
-
-func add(total *usage.Period, day usage.Period) {
-	total.TotalTokens += day.TotalTokens
-	total.CostUSD += day.CostUSD
-	if day.ClientBreakdown != nil {
-		if total.ClientBreakdown == nil {
-			total.ClientBreakdown = &usage.ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
-		}
-		for id, tokens := range day.Clients {
-			total.Clients[id] += tokens
-		}
-		for id, cost := range day.ClientCosts {
-			total.ClientCosts[id] += cost
-		}
-	}
 }
 
 func (r *Reader) readLimits(ctx context.Context) (usage.Limits, error) {
