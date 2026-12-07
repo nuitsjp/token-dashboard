@@ -37,6 +37,13 @@ type RenderContext struct {
 // ThemeLoader returns the raw files of an external style by ID.
 type ThemeLoader func(id string) (map[string][]byte, error)
 
+type measureKey struct {
+	family string
+	weight int
+	size   int
+	text   string
+}
+
 // SVGRenderer renders display frames natively in Go using resvg without WebView2.
 type SVGRenderer struct {
 	ctx        *resvg.Context
@@ -45,10 +52,14 @@ type SVGRenderer struct {
 	builtins   map[string]*CompiledTheme
 	loadExt    ThemeLoader
 
+	measureMu    sync.Mutex
+	measureCache map[measureKey]float64
+
 	mu            sync.Mutex
 	externals     map[string]*CompiledTheme
 	cacheKey      string
 	cacheRGBA     *image.RGBA
+	cachePNG      []byte
 	cacheWidth    int
 	cacheHeight   int
 	shiftBuf      *image.RGBA
@@ -71,10 +82,11 @@ func NewSVGRenderer(builtinFS fs.FS, loadExt ThemeLoader) (*SVGRenderer, error) 
 		return nil, err
 	}
 	r := &SVGRenderer{
-		ctx:        ctx,
-		agentIcons: icons,
-		loadExt:    loadExt,
-		externals:  map[string]*CompiledTheme{},
+		ctx:          ctx,
+		agentIcons:   icons,
+		loadExt:      loadExt,
+		measureCache: map[measureKey]float64{},
+		externals:    map[string]*CompiledTheme{},
 	}
 	r.funcs = r.buildFuncMap()
 	if builtinFS != nil {
@@ -111,6 +123,7 @@ func (r *SVGRenderer) InvalidateExternals() {
 	defer r.mu.Unlock()
 	clear(r.externals)
 	r.cacheKey = ""
+	r.cachePNG = nil
 }
 
 // ValidateThemeFiles checks whether raw files form a valid, compilable SVG theme that renders cleanly.
@@ -214,9 +227,11 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 		}
 		if err := r.ctx.RenderInto(svgBytes, request.Width, request.Height, r.cacheRGBA); err != nil {
 			r.cacheKey = ""
+			r.cachePNG = nil
 			return Frame{}, err
 		}
 		r.cacheKey = svgKey
+		r.cachePNG = nil
 		upright = r.cacheRGBA
 	}
 
@@ -233,6 +248,7 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 		deviceUpright = r.applyShift(upright, request.ShiftX, request.ShiftY)
 	}
 
+	fastPNG := png.Encoder{CompressionLevel: png.BestSpeed}
 	switch request.OutputFormat {
 	case "jpeg":
 		rot := r.rotate90CW(deviceUpright)
@@ -247,7 +263,7 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 		frame.DeviceImage = append([]byte(nil), rgb...)
 	case "png":
 		r.pngBuf.Reset()
-		if err := png.Encode(&r.pngBuf, deviceUpright); err != nil {
+		if err := fastPNG.Encode(&r.pngBuf, deviceUpright); err != nil {
 			return Frame{}, fmt.Errorf("encode device png: %w", err)
 		}
 		frame.DeviceImage = append([]byte(nil), r.pngBuf.Bytes()...)
@@ -256,11 +272,14 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 	// Only encode preview PNG when UI preview is active (or in server mode).
 	needPreview := r.previewActive == nil || r.previewActive()
 	if needPreview {
-		r.pngBuf.Reset()
-		if err := png.Encode(&r.pngBuf, upright); err != nil {
-			return Frame{}, fmt.Errorf("encode preview png: %w", err)
+		if len(r.cachePNG) == 0 {
+			r.pngBuf.Reset()
+			if err := fastPNG.Encode(&r.pngBuf, upright); err != nil {
+				return Frame{}, fmt.Errorf("encode preview png: %w", err)
+			}
+			r.cachePNG = append([]byte(nil), r.pngBuf.Bytes()...)
 		}
-		frame.PNG = append([]byte(nil), r.pngBuf.Bytes()...)
+		frame.PNG = append([]byte(nil), r.cachePNG...)
 	}
 
 	return frame, nil
@@ -284,7 +303,8 @@ func (r *SVGRenderer) RenderPreviewPNG(themeID string, data ThemeData) (string, 
 		return "", err
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	fastPNG := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := fastPNG.Encode(&buf, img); err != nil {
 		return "", err
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
@@ -346,10 +366,10 @@ func (r *SVGRenderer) prepareContext(ct *CompiledTheme, data ThemeData) RenderCo
 				step = 1
 			}
 			for size > minSize {
-				tw := r.ctx.MeasureText("Yu Gothic", 700, float64(size), list[i].TokensText)
+				tw := r.measureText("Yu Gothic", 700, float64(size), list[i].TokensText)
 				cw := 0.0
 				if svc != nil {
-					cw = r.ctx.MeasureText("Yu Gothic", 500, float64(size), list[i].CostText)
+					cw = r.measureText("Yu Gothic", 500, float64(size), list[i].CostText)
 				}
 				if math.Max(tw, cw) <= available {
 					break
@@ -507,12 +527,12 @@ func (r *SVGRenderer) buildFuncMap() template.FuncMap {
 			return r.agentIcons[path]
 		},
 		"textWidth": func(family string, weight int, size any, text string) float64 {
-			return r.ctx.MeasureText(family, weight, toFloat(size), text)
+			return r.measureText(family, weight, toFloat(size), text)
 		},
 		"truncate": func(family string, weight int, size, maxWidth any, text string) string {
 			mw := toFloat(maxWidth)
 			sz := toFloat(size)
-			if mw <= 0 || r.ctx.MeasureText(family, weight, sz, text) <= mw {
+			if mw <= 0 || r.measureText(family, weight, sz, text) <= mw {
 				return text
 			}
 			runes := []rune(text)
@@ -520,7 +540,7 @@ func (r *SVGRenderer) buildFuncMap() template.FuncMap {
 			lo, hi := 0, len(runes)
 			for lo < hi {
 				mid := (lo + hi + 1) / 2
-				if r.ctx.MeasureText(family, weight, sz, string(runes[:mid])+ell) <= mw {
+				if r.measureText(family, weight, sz, string(runes[:mid])+ell) <= mw {
 					lo = mid
 				} else {
 					hi = mid - 1
@@ -549,6 +569,27 @@ func (r *SVGRenderer) buildFuncMap() template.FuncMap {
 			return span*272 - 14
 		},
 	}
+}
+
+func (r *SVGRenderer) measureText(family string, weight int, size float64, text string) float64 {
+	if text == "" {
+		return 0
+	}
+	key := measureKey{family: family, weight: weight, size: int(math.Round(size * 10)), text: text}
+	r.measureMu.Lock()
+	if w, ok := r.measureCache[key]; ok {
+		r.measureMu.Unlock()
+		return w
+	}
+	r.measureMu.Unlock()
+	w := r.ctx.MeasureText(family, weight, size, text)
+	r.measureMu.Lock()
+	if len(r.measureCache) >= 2048 {
+		clear(r.measureCache)
+	}
+	r.measureCache[key] = w
+	r.measureMu.Unlock()
+	return w
 }
 
 func loadAgentIconDataURLs() (map[string]string, error) {
