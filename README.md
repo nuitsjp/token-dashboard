@@ -73,6 +73,8 @@ TURZX スマートディスプレイは、一般的な HDMI/DisplayPort 接続�
 
 集計できるツールと利用枠は各端末のログと tokscale の設定によって異なります。
 
+**Antigravity** は Local と Collector のどちらでも自動で集計します。IDE の言語サーバーに接続できると、tokscale が端末内のキャッシュを更新します。IDE を後から起動した場合も再検出します。Antigravity CLI と IDE 拡張機能が保存する対応形式のデータベースは、IDE との同期に関係なく直接集計します。
+
 #### パターン B: Hub モード（複数の端末をまとめる）
 
 v1.0.0 では独自の Hub を使います。従来の Token Monitor Hub には接続できません。
@@ -80,7 +82,7 @@ v1.0.0 では独自の Hub を使います。従来の Token Monitor Hub には�
 ##### ① Hub と収集端末の設定
 
 1. 集約先で [Hub の起動手順](docs/project.md#agent) に従い、`token-dashboard-agent` を起動します。デスクトップアプリの **Built-in Hub** でも受信できます。
-2. 収集端末では **Collector** と **Upstream Link** を有効にし、集約先の URL と送信用トークンを設定します。画面のない端末ではデーモンの設定ファイルを使います。収集には OS に対応した `tokscale` が必要です。
+2. 収集端末では **Collector** と **Upstream Link** を有効にし、集約先の URL と送信用トークンを設定します。画面のない端末ではデーモンの設定ファイルを使います。収集には OS に対応した `tokscale` 4.25.0 を使います。
 3. 表示する PC には、集約先の URL と読み取り用トークンを用意します。
 
 ##### ② Token Dashboard 側の設定

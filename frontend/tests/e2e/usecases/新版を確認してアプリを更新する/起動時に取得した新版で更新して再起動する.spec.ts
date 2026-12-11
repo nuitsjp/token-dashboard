@@ -132,7 +132,8 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
     });
   } finally {
     uninstall();
-    rmSync(work, { recursive: true, force: true });
+    // WebView2 may still be releasing its profile after the app exits.
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
   expect(existsSync(installedExe)).toBe(false);
   expect(runKey()).toBe('');

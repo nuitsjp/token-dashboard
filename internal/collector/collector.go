@@ -12,8 +12,10 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
+	"token-monitor-turzx/internal/antigravity"
 	"token-monitor-turzx/internal/hubstore"
 )
 
@@ -36,6 +38,8 @@ type Config struct {
 	LimitsInterval time.Duration
 	CommandTimeout time.Duration
 	Env            []string
+	// The desktop Local reader syncs Antigravity when it shares this cache.
+	LocalReaderActive bool
 }
 
 // Collector runs tokscale periodically to build hubstore.NodeSnapshot records and passes them to a sink.
@@ -99,6 +103,15 @@ func (c *Collector) Run(ctx context.Context) {
 	if err := os.MkdirAll(c.configDir, 0o700); err != nil {
 		c.logger.Warn("collector_config_dir_failed", "cause", err)
 		return
+	}
+	if !c.cfg.LocalReaderActive {
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			// Exporting the entire IDE history can exceed the graph timeout.
+			// Killing an export mid-write leaves tokscale's sync.lock behind.
+			antigravity.Run(ctx, c.cfg.PollInterval, c.runTokscale, c.logger, nil)
+		})
+		defer wg.Wait()
 	}
 
 	var (
@@ -222,7 +235,11 @@ func (c *Collector) Run(ctx context.Context) {
 func (c *Collector) runCmd(ctx context.Context, args ...string) ([]byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, c.cfg.CommandTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, c.executable, args...)
+	return c.runTokscale(cmdCtx, args...)
+}
+
+func (c *Collector) runTokscale(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, c.executable, args...)
 	baseEnv := c.cfg.Env
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()

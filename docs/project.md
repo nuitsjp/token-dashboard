@@ -51,7 +51,8 @@
 
 ### tokscale
 
-- 情報源は [junhoyeo/tokscale v4.17.0](https://github.com/junhoyeo/tokscale/tree/v4.17.0) です。npm のプラットフォーム別パッケージとして Windows 用（`@tokscale/cli-win32-x64-msvc` 等）と Linux 用ネイティブ実行ファイルが配布されており、`clients --json`・`graph --no-spinner`・`models --json`・`usage --json`・`cursor sync --json` を呼び出せます。
+- 情報源は [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/v4.25.0) です。npm のプラットフォーム別パッケージとして Windows 用（`@tokscale/cli-win32-x64-msvc` 等）と Linux 用（`@tokscale/cli-linux-x64-gnu` 等）のネイティブ実行ファイルが配布されています。
+- [Antigravity の CLI 実装](https://github.com/junhoyeo/tokscale/blob/v4.25.0/crates/tokscale-cli/src/antigravity.rs) では、`antigravity status --json` の `detectedConnections` で稼働中の接続数を取得できます。`antigravity sync` は一部のセッションを保存してもエラーを返すことがあります。
 - `graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた期間集計が `--today --json`・`--month --json`・`--json` の合計と一致し、日別の `clients[]` がツールごとの `tokens`（`reasoning` を含む5種）と `cost` を持つことを確認済みです。
 - 利用枠（`usage --json`）はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ち、`cursor sync --json` は終了コード0の JSON（`synced`・`error`）で同期結果を返します。
 
@@ -205,7 +206,7 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 
 環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`（送信用）と `TOKEN_DASHBOARD_READ_TOKEN`（表示用）に別々の秘密値を設定し、Windows では `.\token-dashboard-agent.exe --config agent.json`、Linux では `./token-dashboard-agent --config agent.json` を実行します。別の端末から接続する場合は `hub.listen` のホストをその端末から到達できるプライベートネットワーク上のアドレスに変更します。
 
-この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。[デーモンの設定項目](design/data.md)も参照してください。
+この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` 4.25.0 を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。[デーモンの設定項目](design/data.md)も参照してください。
 
 1. `GET http://127.0.0.1:17321/healthz` が `200 OK` と `hubId` を返すことを確認します。
 2. `Authorization: Bearer <readToken>` で `GET /api/v1/stream` へ接続し、空の `snapshot` イベントを受信します。
@@ -215,3 +216,20 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と SSE 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `409` で拒否されても後続の正常転送が継続することを確認します。
 
 Headless 収集転送を確認する場合は、`hub.enabled: false`、`collector.enabled: true`、`nodeId`、`upstream.enabled: true` を設定した `token-dashboard-agent` を起動し、`tokscale` で収集した日別の5種トークン・クライアント別・モデル別内訳が上位 Hub へ転送・保存されることを確認します。
+
+### WSL で Linux 版の収集と転送を検証する
+
+Linux 側の作業ディレクトリで `go test -race ./internal/antigravity ./internal/collector ./internal/agentconfig ./internal/hubstore ./internal/hubserver ./internal/hubupstream` を実行します。競合検出には GCC が必要です。配布用のビルドは `CGO_ENABLED=0 go build -trimpath -o token-dashboard-agent ./cmd/token-dashboard-agent` で行い、Linux 版の tokscale と同じディレクトリに置きます。
+
+収集だけを担当する端末では、次の例の `upstream.url` を到達可能な独自 Hub のアドレスに変更し、Hub の送信用トークンを環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` に設定します。設定ファイルに秘密値を直接書く場合は Linux のファイルシステム上に置き、`chmod 600 agent.json` で所有者だけにアクセスを許可します。
+
+```json
+{
+  "nodeId": "linux-wsl",
+  "dataDir": "./data",
+  "collector": { "enabled": true },
+  "upstream": { "enabled": true, "url": "http://127.0.0.1:17321" }
+}
+```
+
+この例では同じ Linux 環境で別のデータディレクトリを使って Hub を起動します。WSL の NAT モードで Windows 側の Hub へ送信する場合は、Windows 側の待ち受けアドレスと受信許可を確認します。WSL の Collector が調べる対象は Linux ユーザーの履歴と Linux 側の IDE です。Windows 側の履歴は Windows の Collector で収集します。

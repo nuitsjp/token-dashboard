@@ -48,7 +48,7 @@
     "vitest": "4.1.0"
   },
   "optionalDependencies": {
-    "@tokscale/cli-win32-arm64-msvc": "4.17.0",
-    "@tokscale/cli-win32-x64-msvc": "4.17.0"
+    "@tokscale/cli-win32-arm64-msvc": "4.25.0",
+    "@tokscale/cli-win32-x64-msvc": "4.25.0"
   }
 }

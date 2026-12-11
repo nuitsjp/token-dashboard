@@ -633,13 +633,14 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					pollInt, limitsInt = time.Second, time.Second
 				}
 				if col, colErr := collector.New(collector.Config{
-					NodeID:         roles.NodeID,
-					NodeName:       roles.NodeName,
-					DataDir:        dataDir,
-					TokscalePath:   tokPath,
-					CollectLimits:  roles.CollectLimits,
-					PollInterval:   pollInt,
-					LimitsInterval: limitsInt,
+					NodeID:            roles.NodeID,
+					NodeName:          roles.NodeName,
+					DataDir:           dataDir,
+					TokscalePath:      tokPath,
+					CollectLimits:     roles.CollectLimits,
+					LocalReaderActive: source != "Hub" && !roles.HubEnabled,
+					PollInterval:      pollInt,
+					LimitsInterval:    limitsInt,
 				}, func(snap hubstore.NodeSnapshot) error {
 					_, ingestErr := store.Ingest(hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{snap}})
 					return ingestErr

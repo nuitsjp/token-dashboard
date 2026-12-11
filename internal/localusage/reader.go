@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"token-monitor-turzx/internal/antigravity"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/usage"
 )
@@ -24,7 +25,7 @@ type Intervals struct {
 	Settle time.Duration
 	// Graph is the least time between the starts of two graph runs.
 	Graph time.Duration
-	// Poll is the period of Cursor syncs and the wait before a failed graph runs again.
+	// Poll is the Cursor and Antigravity sync interval and the graph retry delay.
 	Poll time.Duration
 	// Limits is the period of usage limits, and the least time between two reads of them. The
 	// providers rate-limit these reads, so changes of the logs do not read them.
@@ -118,7 +119,7 @@ type loop struct {
 	syncTick  <-chan time.Time
 }
 
-// Run watches the local logs, syncs Cursor and reads usage until ctx is canceled.
+// Run watches local logs, syncs Cursor and Antigravity and reads usage until ctx is canceled.
 // It returns after every watcher and tokscale process has stopped.
 func (r *Reader) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -140,6 +141,10 @@ func (r *Reader) Run(ctx context.Context) {
 		}
 		l.scanWanted = true
 	}
+
+	l.wg.Go(func() {
+		antigravity.Run(ctx, r.intervals.Poll, r.run, r.logger, l.changed)
+	})
 
 	// At start, the Cursor sync decides whether to keep syncing, and the graph follows it.
 	l.syncWanted, l.graphWanted = true, true

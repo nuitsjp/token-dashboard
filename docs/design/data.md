@@ -79,7 +79,7 @@
 
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
-| `paths` | 文字列の配列 | 必須 | 監視する探索先の絶対パス。`clients --json` が返した Cursor 以外の探索先のうち、取得時にフォルダーとして存在したもの |
+| `paths` | 文字列の配列 | 必須 | 監視する探索先の絶対パス。`clients --json` が返した既存フォルダーのうち、同期処理が更新を通知する `cursor` と `antigravity` のキャッシュを除く。`antigravity-cli` と `antigravity-extension` のデータベースのフォルダーは監視する |
 | `clients` | 文字列の配列 | 必須 | 既知のツールの識別子。保存時点で `graph --no-spinner` の `summary.clients` に現れていたもの |
 
 - 取得元が `Local` で起動したとき、ファイルがあれば `paths` を監視し、`clients --json` は実行しません。ファイルがないとき、または読めないときは `clients --json` を実行します。

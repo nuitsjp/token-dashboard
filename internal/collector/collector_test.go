@@ -94,6 +94,12 @@ func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
 	// Build a tiny fake tokscale helper binary from this test's helper process.
 	fakeExe := buildFakeTokscale(t)
 	logFile := filepath.Join(t.TempDir(), "invocations.log")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-ide"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	var mu sync.Mutex
 	var snapshots []hubstore.NodeSnapshot
@@ -128,7 +134,8 @@ func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
 		mu.Lock()
 		n := len(snapshots)
 		mu.Unlock()
-		if n >= 2 {
+		log, _ := os.ReadFile(logFile)
+		if n >= 2 && containsLine(string(log), "antigravity sync --no-spinner") {
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -154,12 +161,38 @@ func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read invocations: %v", err)
 	}
-	if string(invocations) == "" {
-		t.Fatalf("expected tokscale invocations to be logged")
+	if !containsLine(string(invocations), "antigravity sync --no-spinner") {
+		t.Fatalf("expected Antigravity sync with limits disabled and no Cursor account: %s", invocations)
 	}
 	if containsLine(string(invocations), "usage --json") {
 		t.Fatalf("usage --json must not be called when collectLimits=false: %s", string(invocations))
 	}
+
+	// The desktop can also display Local while forwarding this collector.
+	// Only the reader should synchronize their shared Antigravity cache.
+	t.Run("shared Local cache", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		logFile := filepath.Join(t.TempDir(), "shared.log")
+		cfg := col.cfg
+		cfg.LocalReaderActive = true
+		cfg.Env = append(os.Environ(), "FAKE_TOKSCALE_LOG="+logFile)
+		shared, err := New(cfg, func(hubstore.NodeSnapshot) error {
+			cancel()
+			return nil
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared.Run(ctx)
+		log, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !containsLine(string(log), "graph --no-spinner") || containsLine(string(log), "antigravity status --json") {
+			t.Fatalf("expected graph without a second IDE sync worker: %s", log)
+		}
+	})
 }
 
 func containsLine(text, want string) bool {
@@ -216,6 +249,14 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "cursor" {
 		fmt.Println("{\"synced\":false,\"error\":\"Not authenticated\"}")
 		return
+	}
+	if len(os.Args) >= 3 && os.Args[1] == "antigravity" {
+		if os.Args[2] == "status" {
+			fmt.Println("{\"detectedConnections\":1}")
+			return
+		}
+		// A failed IDE sync must not stop graph collection.
+		os.Exit(1)
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "graph" {
 		fmt.Println("{\"summary\":{\"clients\":[\"claude\"]},\"contributions\":[{\"date\":\"2026-12-11\",\"totals\":{\"cost\":0.1},\"tokenBreakdown\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"clients\":[{\"client\":\"claude\",\"modelId\":\"claude-sonnet-4-5\",\"tokens\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.1}]}]}")

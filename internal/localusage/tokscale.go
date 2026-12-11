@@ -253,8 +253,8 @@ func (r *Reader) syncCursor(ctx context.Context) (cursorOutcome, error) {
 	}
 }
 
-// watchPaths returns the existing scan locations of every client but Cursor,
-// whose cache only changes through the sync.
+// Sync jobs signal their own cache changes. Keep watching the directly read
+// antigravity-cli and antigravity-extension databases.
 func (r *Reader) watchPaths(ctx context.Context) ([]string, error) {
 	output, err := r.run(ctx, "clients", "--json")
 	if err != nil {
@@ -267,7 +267,7 @@ func (r *Reader) watchPaths(ctx context.Context) ([]string, error) {
 	var paths []string
 	seen := map[string]bool{}
 	for _, client := range c.Clients {
-		if client.Client == "cursor" {
+		if client.Client == "cursor" || client.Client == "antigravity" {
 			continue
 		}
 		candidates := []string{client.SessionsPath}

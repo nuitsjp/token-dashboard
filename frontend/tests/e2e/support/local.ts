@@ -19,7 +19,12 @@ export function localHome() {
   mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(shortIntervals)) {
-    if (!/(_HOME|_DIR|_PATH)$|^(XDG_|CODEX|CLAUDE|TOKSCALE)/i.test(name)) env[name] = value;
+    // Keep installed CLIs out of the fixture. For example, tokscale usage can
+    // start agy, whose background updater keeps the temporary home locked.
+    if (/^PATH$/i.test(name) && process.platform === 'win32') {
+      const system = join(process.env.SystemRoot!, 'System32');
+      env[name] = [system, join(system, 'WindowsPowerShell', 'v1.0')].join(';');
+    } else if (!/(_HOME|_DIR|_PATH)$|^(XDG_|CODEX|CLAUDE|TOKSCALE)/i.test(name)) env[name] = value;
   }
   Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') });
   return { home, env };
