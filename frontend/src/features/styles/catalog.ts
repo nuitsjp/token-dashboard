@@ -1,7 +1,7 @@
 import * as Application from '@bindings/token-monitor-turzx/internal/desktop/service';
 import * as Styles from '@bindings/token-monitor-turzx/internal/styles/service';
 
-export type StyleDefinition = { id: string; name: string };
+export type StyleDefinition = { id: string; name: string; unavailable?: boolean };
 
 type Manifest = { id?: string; name?: string };
 
@@ -22,7 +22,8 @@ function definitions(value: unknown): StyleDefinition[] {
     const name = 'name' in item && typeof item.name === 'string' ? item.name.trim() : '';
     if (!id || !name || seen.has(id)) continue;
     seen.add(id);
-    list.push({ id, name });
+    const unavailable = 'unavailable' in item && item.unavailable === true;
+    list.push(unavailable ? { id, name, unavailable } : { id, name });
   }
   return list;
 }
@@ -53,7 +54,7 @@ async function readStyleCatalog(current: number): Promise<StyleDefinition[]> {
   const stored = (await Styles.List()) ?? [];
   if (current !== revision) return loadStyleCatalog();
   const seen = new Set(compiled.map(style => style.id));
-  return [...compiled, ...stored.filter(style => !seen.has(style.id)).map(({ id, name }) => ({ id, name }))];
+  return [...compiled, ...definitions(stored).filter(style => !seen.has(style.id))];
 }
 
 export async function importStyleFolder(): Promise<void> {

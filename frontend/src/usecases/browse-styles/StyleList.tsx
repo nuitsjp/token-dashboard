@@ -7,7 +7,7 @@ import { compiledStyles, loadStyleCatalog, type StyleDefinition } from '../../fe
 import { DeleteStyle } from '../delete-style/DeleteStyle';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 
-const legacyBuiltins = [
+const legacyBuiltins: (StyleDefinition & { builtin: boolean })[] = [
   { id: 'gauges', name: 'Gauges', builtin: true },
   { id: 'bars', name: 'Bars', builtin: true },
 ];
@@ -55,7 +55,7 @@ export function StyleList() {
         do {
           pendingRef.current = false;
           const current = cardsRef.current;
-          const results = await Promise.all(current.map(async (card): Promise<{ id: string; url?: string; error?: string }> => {
+          const results = await Promise.all(current.filter(card => !card.unavailable).map(async (card): Promise<{ id: string; url?: string; error?: string }> => {
             try {
               return { id: card.id, url: await stylePreview(card.id) };
             } catch (error) {
@@ -99,7 +99,9 @@ export function StyleList() {
         </Group>
         {!card.builtin && <DeleteStyle style={card} active={card.id === selectedID} />}
       </Group>
-      {images[card.id]
+      {card.unavailable
+        ? <Text size="sm" c="dimmed">Style unavailable</Text>
+        : images[card.id]
         ? <Image src={images[card.id]} alt={`${card.name} preview`} radius="sm" fit="contain" style={{ width: '100%', maxHeight: 360, objectFit: 'contain' }} />
         : <Text size="sm" c={failures[card.id] ? 'red' : 'dimmed'}>{failures[card.id] ?? 'No image yet.'}</Text>}
     </Card>)}

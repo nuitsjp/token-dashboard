@@ -187,6 +187,8 @@ CycleがOFFでも3.5インチは複数ページを巡回すること、1ペー�
 
 ### 外部スタイルの取り込みと実機確認
 
+読み込めないスタイルの削除を確認するモックは、ルートで `$env:WAILS_VITE_PORT='9352'; npm --prefix frontend run dev -- --config vite.unavailable-styles.config.ts` を実行し、`http://127.0.0.1:9352/#/styles` を開きます。モックではアプリの一覧取得と削除の応答を固定データに差し替えます。サーバーを Ctrl+C で停止して同じコマンドで起動すると、初期の2件に戻ります。通常起動の `node scripts/run.mjs dev` は実サービスを使います。
+
 [サンプル4種](../examples/styles/README.md)は組み込みではなく、取り込み元のフォルダーです。
 開発版は`node scripts/run.mjs dev`で起動します。既に同じアプリが動いている場合は先に終了します。
 `Styles`の`Add style`で各サンプルフォルダーを指定し、名前と縦横比に合うプレビューを確認します。
