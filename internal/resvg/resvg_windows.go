@@ -174,6 +174,9 @@ func (c *Context) RenderInto(svg []byte, width, height int, dst *image.RGBA) err
 		uintptr(unsafe.Pointer(&errBuf[0])),
 		uintptr(len(errBuf)),
 	)
+	if int32(code) == 3 {
+		return fmt.Errorf("%w: %s", ErrInvalidSVG, cString(errBuf))
+	}
 	if int32(code) != 0 {
 		return fmt.Errorf("resvg render (%d): %s", int32(code), cString(errBuf))
 	}

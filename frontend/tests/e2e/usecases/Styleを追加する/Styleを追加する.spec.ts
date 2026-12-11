@@ -425,16 +425,10 @@ for (const small of [true, false]) test(`未選択スタイルの画像欠損が
 
     if (small) {
       await page.getByRole('textbox', { name: 'Display style', exact: true }).click();
-      await page.getByRole('option', { name: broken.name, exact: true }).click();
-      await expect.poll(() => renderError).toContain('badge.svg');
-      expect(completed!.theme).toBe(healthy.id);
-      const file = join(dataDir, 'settings.json');
-      expect(JSON.parse(readFileSync(file, 'utf8')).limitStyle).toBe(broken.id);
-      // Failed loads are retried: repairing the asset resumes the selected style, without a fallback.
-      copyFileSync(join(root, 'examples/styles', broken.id, 'assets/badge.svg'), missingImage);
-      hub.send('stats', stats(70));
-      await waitForFrame(broken.id, broken.width, broken.height);
-      expect(JSON.parse(readFileSync(file, 'utf8')).limitStyle).toBe(broken.id);
+      await expect(page.getByRole('option', { name: healthy.name, exact: true })).toBeVisible();
+      await expect(page.getByRole('option', { name: broken.name, exact: true })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('textbox', { name: 'Display style', exact: true })).toHaveValue(healthy.name);
     }
   } finally {
     stopObserving?.();

@@ -121,14 +121,19 @@ type Service struct {
 	OnSaved func()
 	// OnDisplaySaved tells the display that the style or the cycling changed. It must not block.
 	OnDisplaySaved func()
+	// OnStyleNotice refreshes the UI when recovery fails without a settings change. It must not block.
+	OnStyleNotice func()
 
 	// awayMinutes is the saved value once it is known, so the presence watcher need not read the file
 	// every second.
-	awayKnown   bool
-	awayMinutes int
-	themes      map[string]display.Theme
-	generation  uint64
-	catalog     func(string) (map[string]display.Theme, error)
+	awayKnown      bool
+	awayMinutes    int
+	themes         map[string]display.Theme
+	builtins       map[string]display.Theme
+	styleNotice    string
+	styleRecovered bool
+	generation     uint64
+	catalog        func(string) (map[string]display.Theme, error)
 
 	// Cached parsed settings keyed by file size/mtime to avoid repeated disk reads and DPAPI calls.
 	cacheValid    bool
@@ -316,6 +321,10 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	}
 	if err := s.write(next); err != nil {
 		return View{}, err
+	}
+	if next.LimitStyle != saved.LimitStyle {
+		s.styleNotice = ""
+		s.styleRecovered = false
 	}
 	presentationChanged := !reflect.DeepEqual(next.Presentation, saved.Presentation)
 	s.generation++

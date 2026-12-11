@@ -94,6 +94,6 @@ test('追加した表示スタイルを1つアプリの定義から取り除く'
     });
   } finally {
     await server.stop();
-    rmSync(work, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 5 });
   }
 });

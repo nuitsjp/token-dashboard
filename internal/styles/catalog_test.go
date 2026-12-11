@@ -139,8 +139,14 @@ func TestReadIsolatesUnavailableStoredStyle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.List(); public(t, err).Code != "STYLE_UNAVAILABLE" {
-		t.Fatal("listing should fail when one stored style is unavailable")
+	list, err := service.List()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list with one unavailable style: %+v, %v", list, err)
+	}
+	for _, style := range list {
+		if style.Unavailable != (style.ID == "broken") {
+			t.Fatalf("unexpected availability: %+v", style)
+		}
 	}
 	got, err := service.Read("healthy")
 	if err != nil {
@@ -167,7 +173,7 @@ func TestReadIsolatesUnavailableStoredStyle(t *testing.T) {
 	}
 }
 
-func TestLegacyFormatV1StoredStyleIsSkippedWithoutBreakingCatalog(t *testing.T) {
+func TestLegacyFormatV1StoredStyleRemainsListedWithoutBreakingCatalog(t *testing.T) {
 	root := t.TempDir()
 	store := filepath.Join(root, "styles")
 	service := testService(t, store)
@@ -215,8 +221,13 @@ func TestLegacyFormatV1StoredStyleIsSkippedWithoutBreakingCatalog(t *testing.T) 
 		t.Fatal("legacy v1 style should not be published in catalog")
 	}
 	list, err := restarted.List()
-	if err != nil || len(list) != 1 || list[0].ID != "healthy" {
+	if err != nil || len(list) != 2 {
 		t.Fatalf("list with legacy v1 leftover: %+v, %v", list, err)
+	}
+	for _, style := range list {
+		if style.Unavailable != (style.ID == "night") || style.ID == "night" && style.Name != "Night" {
+			t.Fatalf("unexpected legacy availability: %+v", style)
+		}
 	}
 	if _, err := Catalog(restarted, "night"); public(t, err).Code != "STYLE_UNAVAILABLE" {
 		t.Fatalf("selecting skipped legacy v1 style should report STYLE_UNAVAILABLE, got %v", err)
