@@ -1,0 +1,368 @@
+package hubstore
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const tempPrefix = ".tmp-"
+
+// Store owns the persisted and in-memory state of all nodes in a Hub.
+type Store struct {
+	mu       sync.Mutex
+	hubID    string
+	nodesDir string
+	nodes    map[string]NodeSnapshot
+	now      func() time.Time
+	subs     map[chan StreamUpdate]struct{}
+}
+
+// Open initializes the Hub store and restores every saved node file from <dataDir>/hub/nodes/*.json.
+// Any leftover temp file is removed; any corrupted node JSON file fails startup.
+func Open(dataDir, hubID string) (*Store, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, fmt.Errorf("dataDir is required")
+	}
+	if err := ValidateID(hubID); err != nil {
+		return nil, fmt.Errorf("invalid hubId: %w", err)
+	}
+	nodesDir := filepath.Join(dataDir, "hub", "nodes")
+	if err := os.MkdirAll(nodesDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create hub nodes directory: %w", err)
+	}
+	entries, err := os.ReadDir(nodesDir)
+	if err != nil {
+		return nil, fmt.Errorf("read hub nodes directory: %w", err)
+	}
+	nodes := make(map[string]NodeSnapshot)
+	for _, entry := range entries {
+		name := entry.Name()
+		fullPath := filepath.Join(nodesDir, name)
+		if strings.HasPrefix(name, tempPrefix) {
+			_ = os.Remove(fullPath)
+			continue
+		}
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		expectedID := strings.TrimSuffix(name, ".json")
+		snap, err := readNodeFile(fullPath, expectedID)
+		if err != nil {
+			return nil, fmt.Errorf("restore node file %s: %w", name, err)
+		}
+		nodes[snap.NodeID] = snap
+	}
+	return &Store{
+		hubID:    hubID,
+		nodesDir: nodesDir,
+		nodes:    nodes,
+		now:      func() time.Time { return time.Now().UTC() },
+		subs:     make(map[chan StreamUpdate]struct{}),
+	}, nil
+}
+
+// HubID returns the Hub's identifier.
+func (s *Store) HubID() string { return s.hubID }
+
+// Snapshot returns a full copy of all stored nodes and merged limits.
+func (s *Store) Snapshot() StreamSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked()
+}
+
+// Subscribe atomically registers a subscriber and returns the current snapshot without missing updates.
+func (s *Store) Subscribe() (StreamSnapshot, <-chan StreamUpdate, func()) {
+	s.mu.Lock()
+	ch := make(chan StreamUpdate, 64)
+	s.subs[ch] = struct{}{}
+	snap := s.snapshotLocked()
+	s.mu.Unlock()
+
+	unsubscribe := func() {
+		s.mu.Lock()
+		if _, ok := s.subs[ch]; ok {
+			delete(s.subs, ch)
+			close(ch)
+		}
+		s.mu.Unlock()
+	}
+	return snap, ch, unsubscribe
+}
+
+// Ingest validates, cumulatively merges, atomically persists each node JSON file, and notifies subscribers.
+func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
+	if err := ValidateIngest(s.hubID, req); err != nil {
+		return StreamUpdate{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now().UTC()
+	type stagedNode struct {
+		merged NodeSnapshot
+		delta  NodeSnapshot
+		data   []byte
+	}
+	staged := make([]stagedNode, 0, len(req.Nodes))
+	for _, in := range req.Nodes {
+		existing, hasExisting := s.nodes[in.NodeID]
+		merged, delta := mergeNode(existing, hasExisting, in, now)
+		encoded, err := json.MarshalIndent(merged, "", "  ")
+		if err != nil {
+			return StreamUpdate{}, fmt.Errorf("marshal node %s: %w", in.NodeID, err)
+		}
+		encoded = append(encoded, '\n')
+		staged = append(staged, stagedNode{merged: merged, delta: delta, data: encoded})
+	}
+
+	// Write and sync all temp files before renaming so write errors leave existing files and memory untouched.
+	tempPaths := make([]string, len(staged))
+	cleanupTemps := func() {
+		for _, p := range tempPaths {
+			if p != "" {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	for i, item := range staged {
+		tmpPath, err := writeTempFile(s.nodesDir, item.merged.NodeID, item.data)
+		if err != nil {
+			cleanupTemps()
+			return StreamUpdate{}, err
+		}
+		tempPaths[i] = tmpPath
+	}
+
+	committedDeltas := make([]NodeSnapshot, 0, len(staged))
+	for i, item := range staged {
+		finalPath := filepath.Join(s.nodesDir, item.merged.NodeID+".json")
+		if err := os.Rename(tempPaths[i], finalPath); err != nil {
+			cleanupTemps()
+			return StreamUpdate{}, fmt.Errorf("commit node file %s: %w", item.merged.NodeID, err)
+		}
+		tempPaths[i] = ""
+		s.nodes[item.merged.NodeID] = item.merged
+		committedDeltas = append(committedDeltas, item.delta)
+	}
+
+	update := StreamUpdate{
+		HubID:       s.hubID,
+		GeneratedAt: now,
+		Nodes:       committedDeltas,
+		Limits:      mergeLimits(s.nodes),
+	}
+	for ch := range s.subs {
+		select {
+		case ch <- update:
+		default:
+			// Never block ingest or other subscribers on a slow stream reader.
+		}
+	}
+	return update, nil
+}
+
+func (s *Store) snapshotLocked() StreamSnapshot {
+	ids := sortedKeys(s.nodes)
+	nodes := make([]NodeSnapshot, 0, len(ids))
+	for _, id := range ids {
+		nodes = append(nodes, s.nodes[id].clone())
+	}
+	return StreamSnapshot{
+		HubID:       s.hubID,
+		GeneratedAt: s.now().UTC(),
+		Nodes:       nodes,
+		Limits:      mergeLimits(s.nodes),
+	}
+}
+
+func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now time.Time) (merged NodeSnapshot, delta NodeSnapshot) {
+	merged = NodeSnapshot{
+		SchemaVersion: SchemaVersion,
+		NodeID:        in.NodeID,
+		NodeName:      in.NodeName,
+		Timezone:      in.Timezone,
+		UpdatedAt:     in.UpdatedAt.UTC(),
+		LastSeenAt:    now,
+		Days:          make(map[string]DailyUsage),
+	}
+	if len(in.Via) > 0 {
+		merged.Via = append([]string(nil), in.Via...)
+	}
+	if hasExisting {
+		if merged.NodeName == "" {
+			merged.NodeName = existing.NodeName
+		}
+		if merged.Timezone == "" {
+			merged.Timezone = existing.Timezone
+		}
+		for date, day := range existing.Days {
+			merged.Days[date] = day.clone()
+		}
+		merged.Limits = existing.Limits.clone()
+		if existing.LimitsUpdatedAt != nil {
+			t := existing.LimitsUpdatedAt.UTC()
+			merged.LimitsUpdatedAt = &t
+		}
+		merged.BurnRate = existing.BurnRate.clone()
+	}
+
+	deltaDays := make(map[string]DailyUsage, len(in.Days))
+	for date, day := range in.Days {
+		cloned := day.clone()
+		merged.Days[date] = cloned
+		deltaDays[date] = cloned.clone()
+	}
+
+	if in.Limits != nil && in.LimitsUpdatedAt != nil {
+		inTime := in.LimitsUpdatedAt.UTC()
+		if merged.LimitsUpdatedAt == nil || !inTime.Before(*merged.LimitsUpdatedAt) {
+			merged.Limits = in.Limits.clone()
+			t := inTime
+			merged.LimitsUpdatedAt = &t
+		}
+	}
+	if in.BurnRate != nil {
+		merged.BurnRate = in.BurnRate.clone()
+	}
+
+	delta = NodeSnapshot{
+		SchemaVersion:   SchemaVersion,
+		NodeID:          merged.NodeID,
+		NodeName:        merged.NodeName,
+		Timezone:        merged.Timezone,
+		UpdatedAt:       merged.UpdatedAt,
+		LastSeenAt:      merged.LastSeenAt,
+		Days:            deltaDays,
+		LimitsUpdatedAt: merged.LimitsUpdatedAt,
+		Limits:          merged.Limits.clone(),
+		BurnRate:        merged.BurnRate.clone(),
+	}
+	if len(merged.Via) > 0 {
+		delta.Via = append([]string(nil), merged.Via...)
+	}
+	return merged, delta
+}
+
+// mergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel),
+// breaking ties deterministically by ascending nodeId.
+func mergeLimits(nodes map[string]NodeSnapshot) Limits {
+	type limitKey struct {
+		provider     string
+		accountLabel string
+	}
+	type candidate struct {
+		updatedAt time.Time
+		limit     ProviderLimit
+	}
+	best := make(map[limitKey]candidate)
+	for _, id := range sortedKeys(nodes) {
+		node := nodes[id]
+		if node.Limits == nil || node.LimitsUpdatedAt == nil {
+			continue
+		}
+		ts := node.LimitsUpdatedAt.UTC()
+		for _, provider := range node.Limits.Providers {
+			key := limitKey{provider: provider.Provider, accountLabel: provider.AccountLabel}
+			cur, exists := best[key]
+			if !exists || ts.After(cur.updatedAt) {
+				best[key] = candidate{updatedAt: ts, limit: provider.clone()}
+			}
+		}
+	}
+	keys := make([]limitKey, 0, len(best))
+	for k := range best {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b limitKey) int {
+		if c := strings.Compare(a.provider, b.provider); c != 0 {
+			return c
+		}
+		return strings.Compare(a.accountLabel, b.accountLabel)
+	})
+	providers := make([]ProviderLimit, 0, len(keys))
+	for _, k := range keys {
+		providers = append(providers, best[k].limit)
+	}
+	return Limits{Providers: providers}
+}
+
+func sortedKeys(nodes map[string]NodeSnapshot) []string {
+	keys := make([]string, 0, len(nodes))
+	for id := range nodes {
+		keys = append(keys, id)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func readNodeFile(path, expectedID string) (NodeSnapshot, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return NodeSnapshot{}, err
+	}
+	var snap NodeSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return NodeSnapshot{}, err
+	}
+	if snap.SchemaVersion != SchemaVersion {
+		return NodeSnapshot{}, fmt.Errorf("unsupported schemaVersion %d", snap.SchemaVersion)
+	}
+	if err := ValidateID(snap.NodeID); err != nil {
+		return NodeSnapshot{}, err
+	}
+	if snap.NodeID != expectedID {
+		return NodeSnapshot{}, fmt.Errorf("nodeId %q does not match filename %q", snap.NodeID, expectedID)
+	}
+	if snap.UpdatedAt.IsZero() {
+		return NodeSnapshot{}, fmt.Errorf("updatedAt is required")
+	}
+	if snap.Days == nil {
+		snap.Days = make(map[string]DailyUsage)
+	}
+	for date, day := range snap.Days {
+		if err := validateDateKey(date); err != nil {
+			return NodeSnapshot{}, err
+		}
+		if err := day.validate(); err != nil {
+			return NodeSnapshot{}, err
+		}
+	}
+	return snap, nil
+}
+
+func writeTempFile(dir, nodeID string, data []byte) (string, error) {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", fmt.Errorf("generate temp suffix: %w", err)
+	}
+	tmpPath := filepath.Join(dir, fmt.Sprintf("%s%s-%s.json", tempPrefix, nodeID, hex.EncodeToString(suffix[:])))
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("create temp node file: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("write temp node file: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("sync temp node file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("close temp node file: %w", err)
+	}
+	return tmpPath, nil
+}

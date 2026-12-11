@@ -1,0 +1,98 @@
+// Package agentconfig loads and validates configuration for token-dashboard-agent.
+package agentconfig
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"token-monitor-turzx/internal/hubstore"
+)
+
+const (
+	EnvIngestToken = "TOKEN_DASHBOARD_INGEST_TOKEN"
+	EnvReadToken   = "TOKEN_DASHBOARD_READ_TOKEN"
+)
+
+// Config represents the JSON configuration file of token-dashboard-agent.
+type Config struct {
+	HubID     string          `json:"hubId"`
+	DataDir   string          `json:"dataDir"`
+	Hub       HubConfig       `json:"hub"`
+	Collector CollectorConfig `json:"collector"`
+}
+
+// HubConfig controls the Hub HTTP/SSE server role.
+type HubConfig struct {
+	Enabled     bool   `json:"enabled"`
+	Listen      string `json:"listen"`
+	IngestToken string `json:"ingestToken"`
+	ReadToken   string `json:"readToken"`
+}
+
+// CollectorConfig controls local usage collection.
+type CollectorConfig struct {
+	Enabled bool `json:"enabled"`
+}
+
+// Load reads, validates, and resolves environment overrides for the agent config file.
+// Error messages never contain token values.
+func Load(path string) (Config, error) {
+	if strings.TrimSpace(path) == "" {
+		return Config{}, errors.New("config path is required")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("stat config file: %w", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config file: %w", err)
+	}
+	var cfg Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return Config{}, errors.New("parse config file: invalid json")
+	}
+
+	// Enforce 0600 on Unix/Linux when any token is stored directly in the config file.
+	if cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" {
+		if err := checkSecretFilePermissions(info); err != nil {
+			return Config{}, err
+		}
+	}
+
+	if v := os.Getenv(EnvIngestToken); v != "" {
+		cfg.Hub.IngestToken = v
+	}
+	if v := os.Getenv(EnvReadToken); v != "" {
+		cfg.Hub.ReadToken = v
+	}
+
+	if err := validate(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func validate(cfg Config) error {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return errors.New("config: dataDir is required")
+	}
+	if !cfg.Hub.Enabled && !cfg.Collector.Enabled {
+		return errors.New("config: at least one role (hub or collector) must be enabled")
+	}
+	if cfg.Hub.Enabled {
+		if err := hubstore.ValidateID(cfg.HubID); err != nil {
+			return errors.New("config: hubId must match ^[a-z0-9][a-z0-9._-]{0,63}$")
+		}
+		if strings.TrimSpace(cfg.Hub.Listen) == "" {
+			return errors.New("config: hub.listen is required when hub.enabled is true")
+		}
+		if cfg.Hub.IngestToken == "" || cfg.Hub.ReadToken == "" {
+			return errors.New("config: hub.ingestToken and hub.readToken are required when hub.enabled is true")
+		}
+	}
+	return nil
+}

@@ -4,11 +4,11 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
-| デーモン構成読込 | 設定ファイルと環境変数から自身のロール（Collector・Hub・Upstream Link）、`hubId`・`nodeId`、データ保存先、認証トークンを読み込み、必須項目とファイル権限（Linux `0600`）を検証して対象ロールを起動する | 未記入 |
+| デーモン構成読込 | 設定ファイルと環境変数から自身のロール（Collector・Hub・Upstream Link）、`hubId`・`nodeId`、データ保存先、認証トークンを読み込み、必須項目とファイル権限（Linux `0600`）を検証して対象ロールを起動する | `internal/agentconfig/config.go`、`internal/agentconfig/perm_unix.go`、`internal/agentconfig/perm_other.go`、`cmd/token-dashboard-agent/main.go` |
 | Collector 収集 | 自端末の `tokscale` から日別のトークン5種内訳、ツール別・モデル別内訳、推定コスト、利用枠（有効時）、直近消費速度を収集し、自ノードのスナップショットを生成する | 未記入 |
-| Hub 受信 API | `GET /healthz` と `POST /api/v1/ingest` を提供する。Ingest Bearer トークン、入力形式、`via` による循環有無を検査し、受理したノードスナップショット群を Hub ストアへ渡す | 未記入 |
-| Hub ストア | `nodeId` ごとの状態をメモリとデータディレクトリ配下のノード別 JSON ファイルで管理する。書き込みはロック下で日別レコードを累積マージ（受信日の上書き＋未送信過去日の保持）し、一時ファイルへの書き込みと置換成功をもって確定する。全ノードの利用枠から同一 `provider`＋`accountLabel` を最新取得時刻で統合し、確定差分を SSE 配信と Upstream Link へ通知する | 未記入 |
-| Hub SSE 配信 | `GET /api/v1/stream` で Read Bearer トークンを検証し、接続時に Hub ストアの全ノード全履歴スナップショットを送る。以後、確定した更新差分と30秒ごとの `: hb` を各購読接続へ非ブロッキングで送出する | 未記入 |
+| Hub 受信 API | `GET /healthz` と `POST /api/v1/ingest` を提供する。Ingest Bearer トークン、入力形式、`via` による循環有無を検査し、受理したノードスナップショット群を Hub ストアへ渡す | `internal/hubserver/server.go`、`internal/hubstore/model.go` |
+| Hub ストア | `nodeId` ごとの状態をメモリとデータディレクトリ配下のノード別 JSON ファイルで管理する。書き込みはロック下で日別レコードを累積マージ（受信日の上書き＋未送信過去日の保持）し、一時ファイルへの書き込みと置換成功をもって確定する。全ノードの利用枠から同一 `provider`＋`accountLabel` を最新取得時刻で統合し、確定差分を SSE 配信と Upstream Link へ通知する | `internal/hubstore/store.go`、`internal/hubstore/model.go` |
+| Hub SSE 配信 | `GET /api/v1/stream` で Read Bearer トークンを検証し、接続時に Hub ストアの全ノード全履歴スナップショットを送る。以後、確定した更新差分と30秒ごとの `: hb` を各購読接続へ非ブロッキングで送出する | `internal/hubserver/server.go`、`internal/hubstore/store.go` |
 | Upstream Link 送信 | 自ノードの収集結果または Hub ストアの更新を受け、自身の `hubId` を `via` に追記して上位 Hub の `POST /api/v1/ingest` へ Outbound Push する。失敗時はローカル状態を保ち指数バックオフで再試行し、再接続時に未同期の日別履歴を含めて送信する | 未記入 |
 
 ```mermaid

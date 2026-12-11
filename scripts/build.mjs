@@ -66,6 +66,14 @@ try {
     run(cli, ['generate', 'syso', '-manifest', 'bin/app.manifest', '-icon', 'build/windows/app.ico', '-arch', arch, '-out', `rsrc_windows_${arch}.syso`]);
     const ldflags = ['-H windowsgui', ...overrides.map(([name, value]) => `-X 'main.${name}=${value}'`)].join(' ');
     run('go', ['build', '-trimpath', ...(production ? ['-tags', 'production'] : []), '-ldflags', ldflags, '-o', target, '.'], { env: { ...process.env, GOOS: 'windows', GOARCH: arch, CGO_ENABLED: '0' } });
+  } else if (command === 'agent') {
+    const goos = process.env.GOOS || (windows ? 'windows' : process.platform);
+    const ext = goos === 'windows' ? '.exe' : '';
+    const agentTarget = resolve('bin', `token-dashboard-agent${ext}`);
+    const ldflags = [`-X 'main.buildVersion=${app.version}'`].join(' ');
+    run('go', ['build', '-trimpath', '-ldflags', ldflags, '-o', agentTarget, './cmd/token-dashboard-agent'], {
+      env: { ...process.env, GOOS: goos, GOARCH: arch, CGO_ENABLED: '0' },
+    });
   } else if (command === 'server') {
     bundleTokscale();
     bundleResvg();
