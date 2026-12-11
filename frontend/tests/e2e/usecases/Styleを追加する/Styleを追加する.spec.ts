@@ -145,6 +145,8 @@ async function addStyle(page: Page, pid: number, action: 'ok' | 'cancel', folder
   const dialog = finished(chooseFolder(pid, action, folder));
   const clicked = page.getByRole('button', { name: 'Add style' }).click({ timeout: 90_000 });
   await Promise.all([clicked, dialog]);
+  // The native dialog can return before copying and catalog refresh have completed.
+  await expect(page.getByRole('button', { name: 'Add style' })).toBeEnabled({ timeout: 30_000 });
 }
 
 async function openStyles(page: Page) {
@@ -328,7 +330,10 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       await expect(page.getByRole('alert', { name: 'INVALID' })).toContainText('This folder is not a valid style.');
       await addStyle(page, pid, 'ok', join(work, 'bad-image'));
       await expect(page.getByRole('alert', { name: 'INVALID' })).toContainText('This folder is not a valid style.');
-      await addStyle(page, pid, 'ok', join(dataDir, 'styles', selected[0].id));
+      // Re-import a separate folder with the same ID, as a user would.
+      const duplicate = join(work, 'duplicate');
+      cpSync(join(dataDir, 'styles', selected[0].id), duplicate, { recursive: true });
+      await addStyle(page, pid, 'ok', duplicate);
       await expect(page.getByRole('alert', { name: 'DUPLICATE' })).toContainText('This style id is already defined.');
       expect(stored()).toEqual(ids);
       expect(saved()).toEqual(before);

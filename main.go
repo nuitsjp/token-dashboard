@@ -459,33 +459,37 @@ func run() error {
 			app.Quit()
 		})
 		sysTray := app.SystemTray.New()
-		sysTray.SetTooltip(cfg.Name)
+		initial := tray.Summarize(usageState.Latest())
+		sysTray.SetTooltip(initial.Tooltip)
+		sysTray.SetIcon(tray.RenderIconICO(initial))
 		sysTray.SetMenu(menu)
 		sysTray.OnClick(func() { application.InvokeSync(openWindow) })
 
-		// Dynamically update tray icon and tooltip as usage state changes.
-		go func() {
+		// Wait for tray registration before changing the native icon.
+		watchTray := func() {
 			ch, unsub := usageState.Subscribe()
 			defer unsub()
-			var lastTooltip, lastSeverity string
+			last := initial
 			for {
+				sum := tray.Summarize(usageState.Latest())
+				if sum.Tooltip != last.Tooltip || sum.Severity != last.Severity {
+					last = sum
+					iconBytes := tray.RenderIconICO(sum)
+					application.InvokeAsync(func() {
+						sysTray.SetTooltip(sum.Tooltip)
+						sysTray.SetIcon(iconBytes)
+					})
+				}
 				select {
 				case <-ctx.Done():
 					return
 				case <-ch:
-					sum := tray.Summarize(usageState.Latest())
-					if sum.Tooltip != lastTooltip || sum.Severity != lastSeverity {
-						lastTooltip, lastSeverity = sum.Tooltip, sum.Severity
-						iconBytes := tray.RenderIconICO(sum)
-						tip := sum.Tooltip
-						application.InvokeAsync(func() {
-							sysTray.SetTooltip(tip)
-							sysTray.SetIcon(iconBytes)
-						})
-					}
 				}
 			}
-		}()
+		}
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			go watchTray()
+		})
 
 		setUpdate := func(label string) {
 			application.InvokeSync(func() {

@@ -3,6 +3,8 @@
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
+!include "Win\COM.nsh"
+!include "Win\Propkey.nsh"
 !include "app.nsh"
 
 Name "${APP_NAME}"
@@ -130,6 +132,25 @@ Section "Application"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "NoRepair" 1
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   IfErrors failed
+  ; Use the same identity for the Start menu shortcut and Windows toast notifications.
+  System::Call 'shell32::SHGetPropertyStoreFromParsingName(w "$SMPROGRAMS\${APP_NAME}.lnk", p 0, i 2, g "${IID_IPropertyStore}", *p .r0)i.r1'
+  ${If} $1 != 0
+    Goto failed
+  ${EndIf}
+  System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r2'
+  System::Call '*(&w${NSIS_MAX_STRLEN} "${APP_ID}")p.r3'
+  System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_LPWSTR},,p r3)p.r4'
+  ${IPropertyStore::SetValue} $0 '($2,$4).r1'
+  ${If} $1 = 0
+    ${IPropertyStore::Commit} $0 '().r1'
+  ${EndIf}
+  ${IUnknown::Release} $0 ""
+  System::Free $2
+  System::Free $3
+  System::Free $4
+  ${If} $1 != 0
+    Goto failed
+  ${EndIf}
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}" '$\"$INSTDIR\${APP_EXE}$\"'
   IfErrors failed
   Goto done

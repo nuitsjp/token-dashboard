@@ -17,6 +17,7 @@ const installedExe = join(installDir, 'token-dashboard.exe');
 const installer = (version: string) => `token-dashboard-${version}-amd64-setup.exe`;
 const hubURL = 'http://127.0.0.1:9';
 const registry = (key: string, value: string) => powershell(`(Get-ItemProperty -Path 'HKCU:\\${key}' -ErrorAction SilentlyContinue).'${value}'`);
+const shortcutID = () => powershell(`(New-Object -ComObject Shell.Application).Namespace([Environment]::GetFolderPath('Programs')).ParseName('Token Dashboard.lnk').ExtendedProperty('System.AppUserModel.ID')`);
 const runKey = () => registry('Software\\Microsoft\\Windows\\CurrentVersion\\Run', appID);
 const installedVersion = () => registry(`Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${appID}`, 'DisplayVersion');
 
@@ -78,6 +79,7 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       saveSettings(dataDir);
       expect(spawnSync(current, ['/S']).status).toBe(0);
       expect(installedVersion()).toBe('0.1.0');
+      expect(shortcutID()).toBe(appID);
       expect(runKey()).toBe(`"${installedExe}"`);
       launch(installedExe, env);
       oldPid = (await waitFor('the app to start', () => appProcesses(installedExe)))[0];
@@ -103,7 +105,7 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       expect(window.title).toBe('Token Dashboard v0.1.0');
       expect(window.text).toContain('Version 0.2.0 is ready to install.');
       expect(window.names).toContain('Update and restart');
-      expect(window.names.indexOf('Update and restart')).toBeLessThan(window.names.indexOf('Style'));
+      expect(window.names.indexOf('Update and restart')).toBeLessThan(window.names.indexOf('Output device'));
     });
     await test.step('手順4', async () => {
       pressButton(oldPid, 'Update and restart');
@@ -112,18 +114,19 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
     await test.step('手順5', async () => {
       await waitFor('the new version to start', () => appProcesses(installedExe).length > 0);
       expect(installedVersion()).toBe('0.2.0');
+      expect(shortcutID()).toBe(appID);
       expect(runKey()).toBe(`"${installedExe}"`);
     });
     await test.step('手順6', async () => {
       launch(installedExe, env);
       const window = windowState(appProcesses(installedExe)[0]);
       expect(window.title).toBe('Token Dashboard v0.2.0');
-      expect(window.names).toContain('Style');
+      expect(window.names).toContain('Output device');
       expect(window.names).not.toContain('Update and restart');
     });
     await test.step('受け入れ条件', async () => {
       // The update kept the saved connection, and the same version is not staged again.
-      expect(windowState(appProcesses(installedExe)[0]).hubURL).toBe(hubURL);
+      expect(windowState(appProcesses(installedExe)[0], true).hubURL).toBe(hubURL);
       const updates = join(dataDir, 'updates');
       expect(existsSync(updates) ? readdirSync(updates) : []).toEqual([]);
     });
