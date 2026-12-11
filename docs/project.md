@@ -97,7 +97,7 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 | Styleを追加する E2E | `node scripts/run.mjs test:styles` | Windows上でサーバー版・開発版をビルドし、ネイティブのフォルダー選択、4サンプルと9.2インチ旧形式の取り込み・適用・再起動を検証します。一時データフォルダーと切断済みの機器識別子を使います。動いている Token Dashboard を止めてから実行します。`verify`には含めません |
 | インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-dashboard-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
 | リリース | `mise run release:tag`（版を指定するときは `mise run release:tag 1.2.0`） | 最新のタグ（タグがなければ `build/app.json` の `version`）の patch を1つ上げた `v<版>` のタグを、指定したときはその版のタグを push します。コミットしていない変更がない状態で、`origin/main` に含まれるコミットで実行します。push したタグで CI が検証、インストーラーの作成、`update.json` の署名、GitHub Releases の最新リリースへの公開を行い、各 PC のアプリが次の起動時に新版として取得します |
-| デーモンビルド | `node scripts/build.mjs agent`（Linux 向けは `GOOS=linux GOARCH=amd64` を指定） | `bin/token-dashboard-agent`（Windows は `.exe`）を `CGO_ENABLED=0` の Pure Go 単体バイナリとしてビルドします |
+| デーモンビルド | `node scripts/build.mjs agent`（Linux 向けは `GOOS=linux GOARCH=amd64` を指定） | `bin/token-dashboard-agent`（Windows は `.exe`）を `CGO_ENABLED=0` の Pure Go 単体バイナリとしてビルドします。リリース時は Linux・Windows の amd64・arm64 向けにそれぞれ `token-dashboard-agent-<版>-<OS>-<アーキテクチャ>.zip` を公開します。Linux では展開後に `chmod +x token-dashboard-agent` を実行します |
 
 3.5インチの実処理確認では、保存済みの実Hub接続設定を監査用ディレクトリへ複製し、`WAILS_DATA_DIR`に指定してデスクトップアプリを起動します。`Output`で対応機器を、`Style`で4種類の3.5インチ標準スタイルを手動で選択します。反転、Service content、個別枠、Page intervalを操作し、実機と正立したプレビューを比較します。再起動後は設定が復元され、先頭ページから再開することを確認します。監査の自動操作は前述のPlaywright CLIでWebView2へ接続して行います。接続失敗でも実データ取得を維持し、固定データへの切り替えは行いません。通常起動では設定のファイル保存と実取得元を使います。
 
@@ -190,9 +190,22 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 9.2インチ用スタイルではスイッチを表示しません。
 保存失敗時は元の選択を保持し、エラーを表示します。配置確認用の固定状態と環境変数は使いません。
 
+<a id="agent"></a>
 ### Hub デーモンの保存と配信を確認する
 
-`node scripts/build.mjs agent` で `bin/token-dashboard-agent.exe`（Linux では `GOOS=linux GOARCH=amd64 node scripts/build.mjs agent` で `bin/token-dashboard-agent`）をビルドします。`collector.enabled: false`、`hub.enabled: true`、`hubId`、`dataDir`、`hub.listen`（例: `127.0.0.1:17321`）を記載した設定ファイルと環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`・`TOKEN_DASHBOARD_READ_TOKEN` を用意し、`bin/token-dashboard-agent.exe --config <設定パス>` を起動します。
+配布 ZIP から展開した実行ファイル、または[ビルドしたデーモン](#commands)を使います。次は同じ PC からだけ接続できる Hub の `agent.json` の例です。
+
+```json
+{
+  "hubId": "home",
+  "dataDir": "./data",
+  "hub": { "enabled": true, "listen": "127.0.0.1:17321" }
+}
+```
+
+環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`（送信用）と `TOKEN_DASHBOARD_READ_TOKEN`（表示用）に別々の秘密値を設定し、Windows では `.\token-dashboard-agent.exe --config agent.json`、Linux では `./token-dashboard-agent --config agent.json` を実行します。別の端末から接続する場合は `hub.listen` のホストをその端末から到達できるプライベートネットワーク上のアドレスに変更します。
+
+この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。[デーモンの設定項目](design/data.md)も参照してください。
 
 1. `GET http://127.0.0.1:17321/healthz` が `200 OK` と `hubId` を返すことを確認します。
 2. `Authorization: Bearer <readToken>` で `GET /api/v1/stream` へ接続し、空の `snapshot` イベントを受信します。

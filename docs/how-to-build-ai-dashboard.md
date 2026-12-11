@@ -10,7 +10,7 @@
 
 アプリとしてそのまま使いたい場合は、本リポジトリの [README](../README.md) を参照してください。
 
-インストーラーを実行してディスプレイを USB に接続するだけで、ローカル集計や [Token Monitor](https://github.com/Javis603/token-monitor) との連携ですぐに使い始められます。
+インストーラーを実行してディスプレイを USB に接続するだけで、ローカル集計や独自 Hub（`token-dashboard-agent`）との連携ですぐに使い始められます。Hub の設定と起動は [プロジェクトの実行・配布手順](project.md#agent) を参照してください。
 
 ---
 

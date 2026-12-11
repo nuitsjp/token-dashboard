@@ -59,7 +59,7 @@
           <li>Grok</li>
           <li>OpenCode</li>
         </ul>
-        <p>Token Monitor と連携すると、40 種類以上の AI ツールの利用状況を表示できます。</p>
+        <p><code>token-dashboard-agent</code> の Hub と連携すると、複数端末の AI ツール利用状況を集約できます。</p>
       </div>
     </section>
 
@@ -314,9 +314,9 @@
               <tr><th scope="col"><span class="visually-hidden">項目</span></th><th scope="col">Local（最初の設定）</th><th scope="col">Hub</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">準備</th><td>要りません。集計ツールの tokscale を同梱しています</td><td><a href="https://github.com/Javis603/token-monitor">Token Monitor</a> で Hub をホストします</td></tr>
+              <tr><th scope="row">準備</th><td>要りません。集計ツールの tokscale を同梱しています</td><td><a href="https://github.com/nuitsjp/token-dashboard/blob/main/docs/project.md#agent">token-dashboard-agent</a> の Hub ロールを起動します</td></tr>
               <tr><th scope="row">集計する範囲</th><td>この PC のログ</td><td>Hub に集まるすべての端末</td></tr>
-              <tr><th scope="row">主なツール</th><td>Claude Code、Codex など、この PC にログが残るツール</td><td>Cursor と Antigravity を含む 40 種類以上</td></tr>
+              <tr><th scope="row">主なツール</th><td>Claude Code、Codex など、この PC にログが残るツール</td><td>各端末の tokscale が収集したツール</td></tr>
               <tr><th scope="row">複数アカウント</th><td>合算できません</td><td>合算できます</td></tr>
               <tr><th scope="row">利用枠の更新</th><td>2 分ごと</td><td>Hub から変化を受け取るたび</td></tr>
             </tbody>
@@ -326,11 +326,10 @@
           <summary>Hub モードの設定手順</summary>
           <ol>
             <li>
-              <p>Token Monitor の設定画面で、「マルチデバイス同期」の「このデバイスで Hub をホスト」を選びます。表示される接続先 URL（例: http://192.168.0.17:17321）と共有シークレットを控えます。</p>
-              <img src="images/token-monitor-hub-settings.png" loading="lazy" alt="Token Monitor の設定画面。マルチデバイス同期で「このデバイスで Hub をホスト」が選ばれ、ポートと共有シークレット、他のデバイスの接続先が表示されている">
+              <p><a href="https://github.com/nuitsjp/token-dashboard/blob/main/docs/project.md#agent">token-dashboard-agent</a> を Hub ロールで起動し、<code>hub.listen</code> の接続先 URL（例: http://192.168.0.17:17321）と <code>TOKEN_DASHBOARD_READ_TOKEN</code> の値を用意します。</p>
             </li>
             <li>
-              <p>Token Dashboard の Connection 画面で Data source を Hub にし、Hub URL と Access token（共有シークレット）を入力して Save を押します。</p>
+              <p>Token Dashboard の Connection 画面で Data source を Hub にし、Hub URL と Access token（読み取り用トークン）を入力して Save を押します。</p>
               <img src="images/dashboard-connection-hub.png" loading="lazy" alt="Token Dashboard の Connection 画面。Data source に Hub が選ばれ、Hub URL と Access token の入力欄がある">
             </li>
           </ol>
@@ -348,7 +347,7 @@
           </details>
           <details>
             <summary>利用状況のデータはどこに保存されますか</summary>
-            <p>Token Dashboard は、受け取った利用状況をメモリ上だけで持ち、履歴を残しません。Local モードでは、同梱の tokscale がログ解析用のキャッシュをアプリ専用のフォルダーに置きます。Hub の URL とアクセストークンは Windows の DPAPI でユーザーごとに暗号化して保存し、アクセストークンは画面にもログにも表示しません。</p>
+            <p>Hub モードでは、<code>token-dashboard-agent</code>（またはデスクトップの Hub ロール）が配下ノードごとの日別利用履歴と最新の利用枠をデータディレクトリへ無期限に保存します。Local モードでは、同梱の tokscale がログ解析用のキャッシュを専用フォルダーに置きます。デスクトップに保存する Hub の URL とアクセストークンは Windows の DPAPI でユーザーごとに暗号化します。保存したアクセストークンは画面やログに表示しません。</p>
           </details>
           <details>
             <summary>インストール時に警告が出ました</summary>
@@ -359,16 +358,16 @@
             <p>アプリは起動するたびに、GitHub Releases の新版をバックグラウンドで確認します。見つかった新版は、Ed25519 の署名とインストーラーのハッシュを検証してから取得しておきます。ウィンドウ上部の通知に出る「Update and restart」を押すと、更新して再起動します。</p>
           </details>
           <details>
-            <summary>Windows 10 や Mac で使えますか</summary>
-            <p>使えません。対応しているのは Windows 11 (x64) だけです。</p>
+            <summary>Linux や Mac で使えますか</summary>
+            <p>GUI デスクトップアプリは Windows 11 (x64) のみ対応です。Linux と Windows の x64 / arm64 では、描画を行わない <code>token-dashboard-agent</code> を使えます。各版は <code>token-dashboard-agent-&lt;version&gt;-&lt;linux|windows&gt;-&lt;amd64|arm64&gt;.zip</code> として公開し、Linux では展開後に <code>chmod +x token-dashboard-agent</code> を実行します。</p>
           </details>
           <details>
             <summary>ほかのサイズの TURZX でも使えますか</summary>
-            <p>いまは 9.2 インチ（1920 × 462）だけに対応しています。</p>
+            <p>9.2 インチ（1920 × 462）と対応する 3.5 インチ USB シリアル機種を利用できます。</p>
           </details>
           <details>
-            <summary>Token Monitor は必要ですか</summary>
-            <p>Local モードで使うなら不要です。複数の PC の利用量をまとめたいときや、Cursor と Antigravity の利用枠を表示したいときに、Token Monitor と連携する Hub モードを使います。</p>
+            <summary>Hub は必要ですか</summary>
+            <p>Local モードで使うなら不要です。複数の PC の利用量をまとめたいときは、<code>token-dashboard-agent</code> の Hub ロールを使います。設定と起動の手順は <a href="https://github.com/nuitsjp/token-dashboard/blob/main/docs/project.md#agent">プロジェクトの実行・配布手順</a> を参照してください。</p>
           </details>
           <details>
             <summary>TURZX のメーカー製ソフトと一緒に使えますか</summary>
