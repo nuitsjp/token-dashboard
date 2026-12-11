@@ -6,80 +6,59 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 解決する問題・達成したい結果 | ローカルまたは Token Monitor Hub から取得した AI ツールのトークン利用量・推定コストと利用枠の残量を、ブラウザーやアプリの画面を開かずに、PC に接続した TURZX の USB ディスプレイで常時確認できるようにする |
-| 利用者・利用場面 | 自分の Windows PC に対応するTURZXを接続し、作業中に横目で利用状況を確認する |
-| 今回の対象 | ローカルと1つの Hub から取得元を選ぶ設定（既定はローカル）と、Hub 選択時のリアルタイム受信。9.2インチへのTokensのToday・Month・Allのトークン数と推定コスト、Usage Limitsの表示。3.5インチへの[サービス別の表示](usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)。サインイン時の自動起動とタスクトレイ常駐。対応機器から表示先を1台選ぶ設定（選んでいない場合は最初の1台）と、スタイルの手動選択と不適合時の既定スタイルへの補正。Display、Connection、Settingsに分けたウィンドウ。インストーラーによる導入。GitHub Releases を使った新版の確認と自動更新 |
-| 今回の対象外 | 複数 Hub の同時受信と合算。利用状況の保存と履歴。Hub への書き込み。端末別の内訳表示と、トークン数・コストのモデル別表示。対応する9.2インチ・3.5インチ以外の機種と、複数台への同時表示。動画（H.264）の送信。WinUSB ドライバーの導入。Windows 以外の OS。インストーラーのコード署名（Authenticode） |
+| 解決する問題・達成したい結果 | 自宅や会社など複数の Windows・Linux 端末における AI ツールのトークン利用量・推定コスト・モデル内訳と利用枠の残量を、`tokscale` を基盤として独自 Hub（階層的な Nest Hub を含む）へ集約・無期限保管し、TURZX USB ディスプレイおよび Windows デスクトップ（ウィジェット、トレイ、分析ダッシュボード、通知）で常時把握・分析できるようにする |
+| 利用者・利用場面 | 複数の Windows PC や Linux サーバー（Ubuntu、WSL2 等）を併用して開発し、拠点内の中継 Hub や Tailscale 越しの最終 Hub に利用状況を集約して、手元の Windows PC と TURZX で確認する |
+| 今回の対象 | `tokscale` を用いた独自収集（Collector）、収集を行わない純粋 Hub を含む独自 Hub（ノード別・日別全日数データの無期限 JSON 保存と SSE 配信）、上位 Hub への転送と階層中継（Upstream Link / Nest Hub）、描画を行わない Headless / Hub デーモン（`token-dashboard-agent`）の Linux・Windows 対応。Windows デスクトップアプリ（`token-dashboard.exe`、アプリ ID `io.github.nuitsjp.token-dashboard`）での内蔵ロール実行、リモート Hub 購読、TURZX 9.2インチ・3.5インチ表示（スタイル管理・焼き付き防止を含む）、分析ダッシュボード画面（日別ヒートマップ・推移、ノード別・モデル別・キャッシュ効率、消費速度）、デスクトップ常駐ウィジェット、タスクトレイの動的概要表示、利用枠・コスト・ノード途絶の Windows 通知、NSIS インストーラーと GitHub Releases による自動更新 |
+| 今回の対象外 | `Javis603/token-monitor` Hub との接続互換性（v1.0.0 で廃止）。プロンプト本文や会話生ログの収集・転送。対応する9.2インチ・3.5インチ以外の USB ディスプレイ機種と複数台への同時 USB 送信。Linux・macOS 向けの GUI デスクトップ画面。インストーラーの Authenticode コード署名 |
 
 ## 2. 制約・品質要求・受け入れ条件
 
-- **動作環境**: Windows 11（x64）と WebView2 Runtime が必要です。表示先はTURZX 9.2インチ（USB `1CBE:0092`、WinUSBドライバー設定済み）、または[対象シナリオ](usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md#表示先と向き)のUSBシリアル機種です。表示中はメーカーのソフトを終了しておきます。
-- **受信**: Hub は1つだけです。`GET /api/stats/stream` に SSE で接続し、Bearer 認証と `x-token-monitor-stream: 2` を付けます。受信が止まったときは、待ち時間を1秒から倍にしながら（上限60秒）再接続を続けます。
-- **ローカル取得**: アプリに同梱する tokscale 4.17.0 の Windows 用実行ファイルから、この端末の Today・Month・All のトークン数と推定コスト、利用枠を取得します。起動時に取得し、その後は利用記録の変更、2分ごとの利用枠の取得、Cursor の同期（起動時に同期できた場合だけ）、日付・月の切り替わりを契機に取得し直します。取得に失敗しても前回の表示値を保ち、選択した取得元を維持します。tokscale の設定・解析キャッシュはアプリ専用のディレクトリに置きます。利用者による tokscale の別途インストールは不要です。
-- **保存しないもの**: 受信した利用状況はメモリにだけ持ち、ファイルや DB には保存しません。起動後に最初の snapshot を受信するまでは、利用状況の値を表示しません。
-- **保存するもの**: Hub の接続先 URL と認証トークンは1組にまとめ、Windows の DPAPI でユーザー単位に暗号化して、ユーザーごとの設定領域に保存します。認証トークンはログにも画面表示にも出しません。
-- **Usage Limits の表示**: 取得元が報告した枠のうち、メーターを表示する指定（`showMeter`）が付いたものを表示します。利用者が表示しないと選んだ枠（`Display`画面の`Usage Limits`）は、報告されなかったものとして扱います。表示対象の選び方、配置、巡回は[表示ユースケース](usecases/利用状況をUSBディスプレイに表示する/README.md)の各シナリオに従います。
-- **障害の独立**: 受信の失敗と USB の切断・抜き差しは、互いにもう一方を止めません。アプリ自体も終了しません。USB ディスプレイがつながったら、その時点の最新表示を送ります。
-- **表示の同一性**: [表示ユースケースの共通条件](usecases/利用状況をUSBディスプレイに表示する/README.md#共通の受け入れ条件)に従います。
-- **配布と更新**: インストーラーは NSIS で作り、Windows へのサインイン時の自動起動を登録します。公開する GitHub Releases に、インストーラーと、自作の Ed25519 鍵で署名した更新情報（`update.json`）を置きます。アプリは起動のたびに、起動処理とは別にバックグラウンドで新版を確認し、見つかった新版の取得と、更新情報の署名・インストーラーのハッシュの検証までを自動で行います。適用（インストールと再起動）は、利用者がタスクトレイまたはウィンドウから実行したときだけ行います。リリースはタグの push で CI（`.github/workflows/release.yml`）が作成します。署名用の秘密鍵はリポジトリの外で保管し、CI 用に GitHub の Secrets（`UPDATE_SIGNING_KEY`）に登録します。インストーラーにはコード署名をしないため、初回のインストールでは SmartScreen の警告が出ます。
-- **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とします。USB 実機への表示は、自動テストとは別に実機で確認します。
+- **動作環境**: デスクトップアプリは Windows 11（x64）と WebView2 Runtime、TURZX 9.2インチ（USB `1CBE:0092`、WinUSB）または対応3.5インチ USB シリアル機種を対象とします。Headless / Hub デーモンは Linux（x64 / arm64）および Windows（x64 / arm64）を対象とし、GUI ランタイムや USB ドライバーを要求しません。
+- **独自収集（Collector）**: 対象 OS 用の `tokscale` 実行ファイルから日別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）、ツール別・モデル別のトークン数と推定コスト、および利用枠を取得します。利用枠ポーリングの有効・無効はノードごとに切り替えられます。
+- **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は SSE で行い、切断時は1秒から倍（上限60秒）で再接続します。
+- **秘密情報の保護**: Hub の接続先 URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
+- **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
+- **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
+- **配布と更新**: デスクトップ版は NSIS インストーラーと Ed25519 署名付き `update.json` による GitHub Releases 自動確認・手動適用を維持します。Headless / Hub デーモンは Linux・Windows 向けの単体アーカイブとして GitHub Releases に公開します。
+- **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とし、USB 実機表示や実 Hub 接続は実環境で確認します。
 
 <a id="usecases"></a>
 ## 3. ユースケース一覧
 
-ユースケースの共通事項は `usecases/<名称>/README.md`、シナリオと固有の受け入れ条件は同じディレクトリの `scenarios/<名称>.md` に記載します。案の検討・保存は [提示と保存の手順](standards/mock-driven-development.md#discussion) に従います（未着手のユースケースは下表に名称だけを置き、本文とリンクは作りません）。
-
-ユースケースの単位・系列の分割・モック適用は [モック標準のユースケース分割](standards/mock-driven-development.md#discussion) に従います。
+ユースケースの共通事項は `usecases/<名称>/README.md`、シナリオと固有の受け入れ条件は `scenarios/<名称>.md` に記載します。案の検討・保存は [提示と保存の手順](standards/mock-driven-development.md#discussion) に従います（未着手のユースケースは名称だけを置き、本文とリンクは作りません）。
 
 | ユースケース | 主アクター | 目的 | 実装順序 | 実現パターン | モック適用 |
 | --- | --- | --- | --- | --- | --- |
-| [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | 利用状況の取得元と、表示先の TURZX を設定する | 1 | [UCP-2](design/UCP-2.md) | 対象 |
-| [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 選択した取得元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 2 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、利用者の確認後にアプリを更新する | 3 | [UCP-3](design/UCP-3.md) | 対象 |
-| [Style一覧を閲覧する](usecases/Style一覧を閲覧する/README.md) | 利用者 | アプリに定義された表示スタイルを、現在の表示を変えずに見比べる | 4 | [UCP-1](design/UCP-1.md) | 対象 |
-| [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 5 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 6 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [USBディスプレイの焼き付きを防ぐ](usecases/USBディスプレイの焼き付きを防ぐ/README.md) | 利用者 | TURZX の表示位置を少しずつずらし、席を離れている間は消灯して、焼き付き・残像を防ぐ | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替えや、機種共通の離席の判定を、Settings画面で編集して保存する | 8 | [UCP-2](design/UCP-2.md) | 対象 |
+| [Hubで配下ノードの利用状況を集約して配信する](usecases/Hubで配下ノードの利用状況を集約して配信する/README.md) | 運用者 | 配下の Collector や下位 Hub から受けたノード別の利用状況を全日数保存・合算し、SSE 配信と上位 Hub への Nest 中継を行う | 1 | [UCP-4](design/UCP-4.md) | 対象外 |
+| Headlessで利用状況を収集して上位Hubへ転送する | 運用者 | Linux または Windows の Headless 環境で自端末の利用量・利用枠を収集し、上位 Hub へ送信し続ける | 2 | [UCP-4](design/UCP-4.md) | 対象外 |
+| [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | デスクトップアプリのローカル収集・内蔵 Hub・上位転送・表示購読元と、表示先の TURZX を設定する | 3 | [UCP-2](design/UCP-2.md) | 対象 |
+| [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 表示購読元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 4 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| ダッシュボードで利用状況とノード構成を分析する | 利用者 | 日別全履歴のヒートマップ・推移、ノード別の稼働状態と内訳、モデル別・キャッシュ効率、消費速度を画面で分析する | 5 | [UCP-1](design/UCP-1.md) | 対象 |
+| タスクトレイで利用状況の概要を確認する | 利用者 | メインウィンドウを開かずにタスクトレイのアイコン状態・ツールチップ・ポップオーバーで主要指標を確認する | 6 | [UCP-1](design/UCP-1.md) | 対象 |
+| デスクトップウィジェットで利用状況を常時表示する | 利用者 | デスクトップ上の常駐ミニウィジェットで最新の利用状況・消費速度・利用枠残量を常時確認する | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| 利用枠とコストの通知を受け取る | 利用者 | 利用枠の残量低下・100%リセット回復・コスト上限超過・ノード途絶を Windows 通知で受け取る | 8 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、利用者の確認後にアプリを更新する | 9 | [UCP-3](design/UCP-3.md) | 対象 |
+| [Style一覧を閲覧する](usecases/Style一覧を閲覧する/README.md) | 利用者 | アプリに定義された表示スタイルを、現在の表示を変えずに見比べる | 10 | [UCP-1](design/UCP-1.md) | 対象 |
+| [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 11 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 12 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [USBディスプレイの焼き付きを防ぐ](usecases/USBディスプレイの焼き付きを防ぐ/README.md) | 利用者 | TURZX の表示位置を少しずつずらし、席を離れている間は消灯して、焼き付き・残像を防ぐ | 13 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替えや、機種共通の離席の判定を、Settings画面で編集して保存する | 14 | [UCP-2](design/UCP-2.md) | 対象 |
 
-常駐（タスクトレイ、ウィンドウの表示・非表示、終了）は独立したユースケースにせず、「利用状況をUSBディスプレイに表示する」の操作の一部として扱います。
+常駐（タスクトレイの基本操作、ウィンドウ開閉、終了）は独立したユースケースにせず、デスクトップ表示ユースケースの操作の一部として扱います。
 
 <a id="design"></a>
 ## 4. 確認した事実
 
-### Token Monitor Hub
-
-- 仕様の情報源は [Javis603/token-monitor](https://github.com/Javis603/token-monitor) の `docs/API.md` です。`cdab5686d2711efea2c961f26d1e2e8c3c211b40`（v0.63.0 以降、2026-09-27 に確認）を対象とし、`GET /api/stats/stream` の節は `8b6cee22eabb7bf7ce0226655b46907300e14a04` から変わっていません。
-- 認証は `Authorization: Bearer <secret>` ヘッダーで行います。
-- `GET /api/stats/stream` は SSE です。接続ごとに最初に全体状態の `snapshot` を送り、30秒ごとに `: hb` のコメント行を送ります。利用量・利用枠・期間の区切りなどが変わると全体状態の `stats` を送ります。要求ヘッダー `x-token-monitor-stream: 2` を付けた場合、時刻だけの変化は `limits.updatedAt` と端末ごとの時刻・鮮度切れだけを含む `freshness` で送ります。通知本文は `type`・`reason`・`stats`・`at` を持つ JSON です。
-- 全体状態の `stats.periods.today`・`month`・`allTime` は Hub 全体の集計値で、`totalTokens`（整数）と `costUsd`（数値）を持ちます。Hub は期間が終わった端末の `today`・`month` を自身の集計から除き、期間の区切りが変わると `stats` を送ります。
-- 同じ固定版の[API文書](https://github.com/Javis603/token-monitor/blob/cdab5686d2711efea2c961f26d1e2e8c3c211b40/docs/API.md)で、期間ごとの`clients`（ツールIDごとのトークン数）と`clientCosts`（推定コスト）を2026-10-14に確認しました。この確認は文書の型と契約を対象とし、利用者の実Hubがこれらを報告していることの実測ではありません。
-- 利用枠は `stats.limits.providers[]` にアカウントごとに並び、各要素が `provider`・`accountLabel`・`planLabel` と `windows[]` を持ちます。`windows[]` の各要素は `kind`（`session`・`daily`・`weekly`・`billing`）、`showMeter`、`remainingPercent`、`usedPercent`、`resetsAt`、`label` を持ちます。`showMeter` が偽の枠は残量の割合を表示に使いません。
-- 2026-09-27 に利用者の Hub へ接続し、最初の `snapshot` のキー名と型だけを確認しました（値は記録していません）。`periods` の3期間すべてに `totalTokens` と `costUsd` があり、`limits.providers` は21件、そのうち `showMeter` が真の枠を持つのは6件で、枠は合計14件でした。
-
 ### tokscale
 
-- 情報源は [junhoyeo/tokscale v4.17.0](https://github.com/junhoyeo/tokscale/tree/v4.17.0) です。Windows 用のネイティブ実行ファイルを同梱し、`clients --json`・`graph --no-spinner`・`usage --json`・`cursor sync --json` を呼び出します。
-- 2026-09-29 にこの PC で、`graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた Today・Month・All が、`--today --json`・`--month --json`・`--json` の合計と一致することを確認しました。日別の `totals.tokens` は reasoning を含むため使いません。`cursor sync --json` は失敗時も終了コード0で、`synced` と `error`（認証情報がなければ `Not authenticated`）で結果を返します。
-- v4.17.0の[JSON型定義](https://github.com/junhoyeo/tokscale/blob/v4.17.0/packages/frontend/src/lib/types.ts)で、日別の`clients[]`が`client`、`tokens`、`cost`を持つことを2026-10-14に確認しました。`tokens`は`input`、`output`、`cacheRead`、`cacheWrite`、`reasoning`を持ちます。サービス別の集計も同じ`graph`の内訳から求め、トークン数にreasoningを加えません。
-- 2026-09-27 にこの PC で v4.17.0 の JSON 出力を確認しました。期間集計は `totalInput`・`totalOutput`・`totalCacheRead`・`totalCacheWrite`・`totalCost` を持ち、利用枠はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ちました。
+- 情報源は [junhoyeo/tokscale v4.17.0](https://github.com/junhoyeo/tokscale/tree/v4.17.0) です。npm のプラットフォーム別パッケージとして Windows 用（`@tokscale/cli-win32-x64-msvc` 等）と Linux 用ネイティブ実行ファイルが配布されており、`clients --json`・`graph --no-spinner`・`models --json`・`usage --json`・`cursor sync --json` を呼び出せます。
+- `graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた期間集計が `--today --json`・`--month --json`・`--json` の合計と一致し、日別の `clients[]` がツールごとの `tokens`（`reasoning` を含む5種）と `cost` を持つことを確認済みです。
+- 利用枠（`usage --json`）はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ち、`cursor sync --json` は終了コード0の JSON（`synced`・`error`）で同期結果を返します。
 
-### TURZX 9.2インチ
+### TURZX 9.2インチ・Wails とフォント
 
-- 情報源は [nuitsjp/Turzx.Net](https://github.com/nuitsjp/Turzx.Net) の `7f164ba89a229db900171bc02f608c47bdbeed5e` のソースと `docs/technical-notes.md`（2026-09-27 に実機で検証済み）です。
-- USB `1CBE:0092` の WinUSB デバイスです。bulk IN/OUT の各1本で通信し、読み書きのタイムアウトは2秒です。
-- 1回の送信は、504バイトのヘッダーを DES-CBC（鍵と IV は `slv3tuzx`、パディングなし）で暗号化し、末尾2バイトを `A1 1A` とした512バイトの制御部に、画像のバイト列を続けたものです。ヘッダーは、先頭にコマンド、2・3バイト目に `1A 6D`、4〜7バイト目にタイムスタンプ（ミリ秒、リトルエンディアン）、8〜11バイト目に画像の長さ（ビッグエンディアン）を置きます。コマンドは同期が10、JPEG が101、PNG が102です。応答の先頭がコマンドと `C8` で、2〜5バイト目が送ったタイムスタンプと一致すれば成功です。
-- 画像は 1920×462 で描き、時計回りに90度回転した 462×1920 の Baseline JPEG または PNG を1MiB以下で送ります。JPEG 品質85で毎回描画・圧縮しても約58fps、CPU 負荷は PC 全体の約0.9% でした。静止画像は送信を止めても表示が残ります。
-- 抜き差しは `CM_Register_Notification` で通知を受け、`CM_Get_Device_Interface_ListW` で再列挙して検出できます。対象の列挙には、Turzx.Net の開発 PC の WinUSB ドライバーが公開するインターフェース GUID `dee824ef-729b-4a0e-9c14-b7117d33a817` を使います。このインターフェース GUID はドライバーの導入時に決まる値で、ほかの PC で同じになるかは確認していません。
-- 2026-09-27 に、[turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) の `library/lcd/lcd_comm_turing_usb.py` にある再起動コマンド（11）を送ったところ、約3秒後に機器がいったん列挙から消え、約1.5秒後に再び列挙されました。再起動後の画面の表示は目視で確認していません。
-- 2026-09-27 にこの PC で、すべての USB デバイスが公開する標準のインターフェース GUID `a5dcbf10-6530-11d2-901f-00c04fb951ed`（`GUID_DEVINTERFACE_USB_DEVICE`）から `vid_1cbe&pid_0092` のパスを列挙し、WinUSB で開いて同期コマンドの正常応答を得ました。上記のドライバー固有の GUID で開いた場合も同じ結果でした。
-
-### Wails とフォント
-
-- `go.mod` の `github.com/wailsapp/wails/v3 v3.0.0-beta.23` は、Windows のタスクトレイ（`SystemTray` のアイコン、メニュー、クリック、ウィンドウの関連付け）と多重起動の防止（`SingleInstanceOptions`）を提供します（2026-09-27 にモジュールのソースで確認）。
-- この PC の Windows 11 には、日本語と英数字の両方を含む游ゴシック（Windows のフォントフォルダーの `YuGothM.ttc`、`YuGothB.ttc`）があります（2026-09-27 に確認）。
-
-テーマの描画方式と画像生成速度の比較は、[テーマ描画方式の調査結果](research/theme-rendering.md)を参照します。
+- TURZX 9.2インチ（USB `1CBE:0092`、WinUSB bulk IN/OUT、DES-CBC 鍵 `slv3tuzx` による512バイト制御ヘッダー、462×1920 JPEG/PNG 送信、再起動コマンド `11`、`GUID_DEVINTERFACE_USB_DEVICE` による列挙）の確認済み仕様は [TURZX 操作アーキテクチャ](turzx-architecture.md) と一致しています。
+- `github.com/wailsapp/wails/v3 v3.0.0-beta.23` は Windows のタスクトレイ（`SystemTray`）と多重起動防止（`SingleInstanceOptions`）を提供し、Windows 11 標準の游ゴシック（`YuGothM.ttc`・`YuGothB.ttc`）を描画に使用できます（[テーマ描画方式の調査結果](research/theme-rendering.md) 参照）。
 
 <a id="commands"></a>
 <a id="execution"></a>
