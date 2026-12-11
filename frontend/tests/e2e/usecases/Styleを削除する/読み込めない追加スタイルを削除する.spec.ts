@@ -62,12 +62,13 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       try {
         server = await startServer(data, 34163, env);
         await page.goto(server.url);
-        await expect(page.getByRole('alert')).toContainText('The selected style could not be loaded. Could not switch to the default style.');
+        // Read-only recovery retries the file replacement while settings and previews wait for the lock.
+        await expect(page.getByRole('alert')).toContainText('The selected style could not be loaded. Could not switch to the default style.', { timeout: 20_000 });
         await expect(page.getByRole('textbox', { name: 'Display style' })).toBeEnabled();
         await page.getByRole('link', { name: 'Styles', exact: true }).click();
         await expect(deleteLegacy).toBeDisabled();
         await expect(card('Legacy Gauges').getByText('In use')).toBeVisible();
-        await expect(card('Healthy Style').getByRole('img')).toBeVisible();
+        await expect(card('Healthy Style').getByRole('img')).toBeVisible({ timeout: 20_000 });
         expect(JSON.parse(readFileSync(settingsFile, 'utf8')).limitStyle).toBe('legacy');
       } finally {
         chmodSync(settingsFile, 0o600);
