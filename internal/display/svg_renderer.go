@@ -200,10 +200,10 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 
 	ct, err := r.resolveTheme(request.Theme)
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, &StyleFailure{Loading: true, Cause: err}
 	}
 	if ct.Meta.Width != request.Width || ct.Meta.Height != request.Height {
-		return Frame{}, fmt.Errorf("theme %s size %dx%d does not match request %dx%d", request.Theme, ct.Meta.Width, ct.Meta.Height, request.Width, request.Height)
+		return Frame{}, &StyleFailure{Loading: true, Cause: fmt.Errorf("theme %s size %dx%d does not match request %dx%d", request.Theme, ct.Meta.Width, ct.Meta.Height, request.Width, request.Height)}
 	}
 
 	r.mu.Lock()
@@ -212,7 +212,7 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 	rc := r.prepareContext(ct, request.Data)
 	svgBytes, err := executeTheme(ct, rc)
 	if err != nil {
-		return Frame{}, err
+		return Frame{}, &StyleFailure{Cause: err}
 	}
 
 	// Reuse the upright RGBA raster when only shiftX/shiftY changed (e.g., 3-minute burn-in shift).
@@ -228,6 +228,9 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 		if err := r.ctx.RenderInto(svgBytes, request.Width, request.Height, r.cacheRGBA); err != nil {
 			r.cacheKey = ""
 			r.cachePNG = nil
+			if errors.Is(err, resvg.ErrInvalidSVG) {
+				return Frame{}, &StyleFailure{Cause: err}
+			}
 			return Frame{}, err
 		}
 		r.cacheKey = svgKey
@@ -503,17 +506,33 @@ func (r *SVGRenderer) buildFuncMap() template.FuncMap {
 		"add":   func(a, b int) int { return a + b },
 		"sub":   func(a, b int) int { return a - b },
 		"mul":   func(a, b int) int { return a * b },
-		"div":   func(a, b int) int { if b == 0 { return 0 }; return a / b },
-		"addf":  func(a, b any) float64 { return toFloat(a) + toFloat(b) },
-		"subf":  func(a, b any) float64 { return toFloat(a) - toFloat(b) },
-		"mulf":  func(a, b any) float64 { return toFloat(a) * toFloat(b) },
-		"divf":  func(a, b any) float64 { d := toFloat(b); if d == 0 { return 0 }; return toFloat(a) / d },
+		"div": func(a, b int) int {
+			if b == 0 {
+				return 0
+			}
+			return a / b
+		},
+		"addf": func(a, b any) float64 { return toFloat(a) + toFloat(b) },
+		"subf": func(a, b any) float64 { return toFloat(a) - toFloat(b) },
+		"mulf": func(a, b any) float64 { return toFloat(a) * toFloat(b) },
+		"divf": func(a, b any) float64 {
+			d := toFloat(b)
+			if d == 0 {
+				return 0
+			}
+			return toFloat(a) / d
+		},
 		"minf":  func(a, b any) float64 { return math.Min(toFloat(a), toFloat(b)) },
 		"maxf":  func(a, b any) float64 { return math.Max(toFloat(a), toFloat(b)) },
 		"clamp": func(v, lo, hi any) float64 { return math.Max(toFloat(lo), math.Min(toFloat(hi), toFloat(v))) },
 		"fmt1":  func(v any) string { return fmt.Sprintf("%.1f", toFloat(v)) },
 		"fmt2":  func(v any) string { return fmt.Sprintf("%.2f", toFloat(v)) },
-		"deref": func(p *float64) float64 { if p == nil { return 0 }; return *p },
+		"deref": func(p *float64) float64 {
+			if p == nil {
+				return 0
+			}
+			return *p
+		},
 		"arcPath": func(cx, cy, radius, percent any) string {
 			return ArcPath(toFloat(cx), toFloat(cy), toFloat(radius), toFloat(percent))
 		},

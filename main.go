@@ -199,9 +199,9 @@ func run() error {
 		Renderer:      renderer,
 		RecordFrames:  serverMode || os.Getenv("WAILS_WEBVIEW_DEBUG_PORT") != "",
 	}
-	displayService.Themes = renderer.BuiltinThemes()
-	settings.ConfigureDisplay(settingsService, displayService.Themes)
-	styles.Configure(styleService, displayService.Themes, func(id string, remove func() error) error {
+	builtins := renderer.BuiltinThemes()
+	settings.ConfigureDisplay(settingsService, builtins)
+	styles.Configure(styleService, builtins, func(id string, remove func() error) error {
 		return settings.DeleteStyle(settingsService, id, remove)
 	}, func() {
 		renderer.InvalidateExternals()
@@ -215,11 +215,20 @@ func run() error {
 	settings.ConfigureCatalog(settingsService, func(selected string) (map[string]display.Theme, error) {
 		return styles.Catalog(styleService, selected)
 	})
-	displayService.Theme = func(id string) (display.Theme, error) { return settings.DisplayTheme(settingsService, id) }
+	displayService.PreviewConfiguration = func(id string) (display.Configuration, error) {
+		return settings.PreviewConfiguration(settingsService, id)
+	}
 	displayService.Configuration = func() (display.Configuration, error) {
 		config, err := settings.DisplayConfiguration(settingsService)
 		config.CycleEvery = cycleEvery(config.CycleSeconds)
 		return config, err
+	}
+	displayService.RecoverStyle = func(failed display.Configuration, failure *display.StyleFailure, validate func(display.Configuration) error) (bool, error) {
+		changed, err := settings.RecoverStyle(settingsService, failed, failure, validate)
+		if changed && failure.Loading {
+			emit("styles:changed", nil)
+		}
+		return changed, err
 	}
 
 	output := display.NewOutput(displayService.Configuration, logger)
@@ -381,6 +390,8 @@ func run() error {
 		usageState.Touch()
 		emit("settings:changed", nil)
 	}
+	settingsService.OnStyleNotice = func() { emit("styles:changed", nil) }
+	// The server build is for tests, which cannot press keys, so it never counts idle time as away.
 	conditions := presence.New(func(away bool) { display.SetAway(displayService, away) })
 	idleAfter := func() int { return settings.AwayMinutesSetting(settingsService) * 60 }
 	if serverMode {

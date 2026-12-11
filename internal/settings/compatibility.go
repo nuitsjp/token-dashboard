@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"token-monitor-turzx/internal/display"
 	"token-monitor-turzx/internal/fault"
 	"token-monitor-turzx/internal/turzx"
 )
@@ -13,16 +14,71 @@ func (s *Service) compatibleStyle(saved file, devices []turzx.Device) (file, err
 	if !known || !exists || profile.Supports(current.Width, current.Height) {
 		return saved, nil
 	}
-	id := "gauges"
-	if profile.Model == "turzx-35-reva" {
-		id = "gauges-35-landscape"
-	}
+	id := defaultStyle(target)
 	theme, exists := s.themes[id]
 	if !exists || !profile.Supports(theme.Width, theme.Height) {
 		return saved, fault.New("STYLE_UNAVAILABLE", "The default style for this output is unavailable.")
 	}
 	saved.LimitStyle = id
 	return saved, nil
+}
+
+func defaultStyle(target string) string {
+	if profile, known := turzx.ProfileForID(target); known && profile.Model == "turzx-35-reva" {
+		return "gauges-35-landscape"
+	}
+	return "gauges"
+}
+
+// RecoverStyle validates the replacement before saving it. The settings lock keeps
+// a conflicting save or removal from taking effect while recovery is in progress.
+func RecoverStyle(s *Service, failed display.Configuration, failure *display.StyleFailure, validate func(display.Configuration) error) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := failed.Theme.ID
+	if id == "" || s.catalog == nil || s.builtins[id].ID != "" || failed.Generation != s.generation {
+		return false, nil
+	}
+	saved, _, err := s.read()
+	if err != nil || themeID(saved.LimitStyle) != id {
+		return false, err
+	}
+	devices, err := s.list()
+	if err != nil || targetID(saved, devices) != failed.TargetID {
+		return false, err
+	}
+	theme := s.builtins[defaultStyle(failed.TargetID)]
+	reason := "The selected style could not be rendered"
+	if failure.Loading {
+		reason = "The selected style could not be loaded"
+	}
+	if theme.ID == "" {
+		err = fault.New("STYLE_UNAVAILABLE", "The default style is unavailable.")
+	} else {
+		err = validate(s.configuration(saved, devices, theme))
+	}
+	if err == nil {
+		saved.LimitStyle = theme.ID
+		err = s.write(saved)
+	}
+	if err != nil {
+		notice := reason + ". Could not switch to the default style."
+		if s.styleNotice != notice {
+			s.styleNotice = notice
+			s.styleRecovered = false
+			if s.OnStyleNotice != nil {
+				s.OnStyleNotice()
+			}
+		}
+		return false, err
+	}
+	s.styleNotice = reason
+	s.styleRecovered = true
+	s.generation++
+	if s.OnDisplaySaved != nil {
+		s.OnDisplaySaved()
+	}
+	return true, nil
 }
 
 // reconcileStyle commits a correction before changing the generation or notifying rendering.

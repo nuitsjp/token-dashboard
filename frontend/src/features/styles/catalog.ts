@@ -1,7 +1,7 @@
 import * as Application from '@bindings/token-monitor-turzx/internal/desktop/service';
 import * as Styles from '@bindings/token-monitor-turzx/internal/styles/service';
 
-export type StyleDefinition = { id: string; name: string };
+export type StyleDefinition = { id: string; name: string; unavailable?: boolean };
 
 type Manifest = { id?: string; name?: string };
 
@@ -43,7 +43,7 @@ export async function deleteStyle(id: string): Promise<void> {
 export function loadStyleCatalog(): Promise<StyleDefinition[]> {
   if (!loading) {
     const current = revision;
-    loading = readStyleCatalog(current).catch(error => { if (current === revision) loading = undefined; throw error; });
+    loading = readStyleCatalog(current).finally(() => { if (current === revision) loading = undefined; });
   }
   return loading;
 }
@@ -53,7 +53,8 @@ async function readStyleCatalog(current: number): Promise<StyleDefinition[]> {
   const stored = (await Styles.List()) ?? [];
   if (current !== revision) return loadStyleCatalog();
   const seen = new Set(compiled.map(style => style.id));
-  return [...compiled, ...stored.filter(style => !seen.has(style.id)).map(({ id, name }) => ({ id, name }))];
+  const external = stored.filter(style => !seen.has(style.id)).map(({ id, name, unavailable }) => ({ id, name, unavailable }));
+  return [...compiled, ...external];
 }
 
 export async function importStyleFolder(): Promise<void> {

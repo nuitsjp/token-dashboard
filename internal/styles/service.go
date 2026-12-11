@@ -44,12 +44,13 @@ type ImportDraft struct {
 
 // StoredStyle is one style already in the app.
 type StoredStyle struct {
-	Width      int               `json:"width"`
-	Height     int               `json:"height"`
-	DataLayout string            `json:"dataLayout"`
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	Files      map[string]string `json:"files"`
+	Width       int               `json:"width"`
+	Height      int               `json:"height"`
+	DataLayout  string            `json:"dataLayout"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Files       map[string]string `json:"files"`
+	Unavailable bool              `json:"unavailable,omitempty"`
 }
 
 type staged struct {
@@ -227,17 +228,17 @@ func (s *Service) Delete(id string) error {
 func (s *Service) delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !oneDirectoryName(id) || id == incomingDir {
-		return s.deleteFailed(os.ErrInvalid)
-	}
-	if _, builtin := s.builtins[id]; builtin {
+	if !oneDirectoryName(id) || s.builtinID(id) {
 		return s.deleteFailed(os.ErrInvalid)
 	}
 	if err := s.loadDefinitions(); err != nil {
 		return err
 	}
+	if _, exists := s.definitions[id]; !exists {
+		return s.deleteFailed(os.ErrNotExist)
+	}
 	src := filepath.Join(s.dir, id)
-	if info, err := os.Stat(src); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(src); err != nil || !info.IsDir() {
 		return s.deleteFailed(os.ErrNotExist)
 	}
 	token, err := newToken()
@@ -273,9 +274,12 @@ func (s *Service) List() ([]StoredStyle, error) {
 	}
 	list := []StoredStyle{}
 	for id, definition := range s.definitions {
+		if info, err := os.Lstat(filepath.Join(s.dir, id)); os.IsNotExist(err) || err == nil && !info.IsDir() {
+			continue
+		}
 		stored, err := s.readStored(id, definition)
 		if err != nil {
-			return nil, err
+			stored = StoredStyle{ID: id, Name: definition.manifest.Name, Unavailable: true}
 		}
 		list = append(list, stored)
 	}
@@ -345,30 +349,33 @@ func readManifest(dir string) (manifest, error) {
 		return manifest{}, invalid()
 	}
 	var value manifest
-	if json.Unmarshal(data, &value) != nil || value.FormatVersion != display.ThemeFormatVersion || strings.TrimSpace(value.ID) == "" || strings.TrimSpace(value.Name) == "" {
+	if json.Unmarshal(data, &value) != nil {
 		return manifest{}, invalid()
+	}
+	if value.FormatVersion != display.ThemeFormatVersion || strings.TrimSpace(value.ID) == "" || strings.TrimSpace(value.Name) == "" {
+		return value, invalid()
 	}
 	if value.Width == 1920 && value.Height == 462 {
 		if value.DataLayout == "" {
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(data, &fields) != nil || fields["dataLayout"] != nil {
-				return manifest{}, invalid()
+				return value, invalid()
 			}
 			value.DataLayout = "gauges"
 		}
 		if value.DataLayout != "gauges" && value.DataLayout != "bars" {
-			return manifest{}, invalid()
+			return value, invalid()
 		}
 	} else if (value.Width == 480 && value.Height == 320 || value.Width == 320 && value.Height == 480) && (value.DataLayout == "service-gauges" || value.DataLayout == "service-bars") {
 		// Service layouts have their own dimensions and pagination contract.
 	} else {
-		return manifest{}, invalid()
+		return value, invalid()
 	}
 	if err := directFileAny(dir, value.Template, ".svg", ".svg.tmpl"); err != nil {
-		return manifest{}, err
+		return value, err
 	}
 	if err := directFile(dir, value.Stylesheet, ".css"); err != nil {
-		return manifest{}, err
+		return value, err
 	}
 	return value, nil
 }

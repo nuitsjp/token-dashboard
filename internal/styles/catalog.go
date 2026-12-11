@@ -18,8 +18,9 @@ type stamp struct {
 }
 
 type definition struct {
-	manifest manifest
-	files    map[string]stamp
+	manifest    manifest
+	files       map[string]stamp
+	unavailable bool
 }
 
 // Configure wires the immutable built-ins, selection lock, and post-commit notification.
@@ -28,7 +29,7 @@ func Configure(s *Service, builtins map[string]display.Theme, guard func(string,
 	s.builtins, s.guardDelete, s.changed = maps.Clone(builtins), guard, changed
 }
 
-// ConfigureValidator registers a Go-side theme validator called during BeginImport.
+// ConfigureValidator registers validation for imported and restored themes.
 func ConfigureValidator(s *Service, validate func(map[string][]byte) error) {
 	s.validate = validate
 }
@@ -55,29 +56,27 @@ func unavailable() error {
 	return fault.New("STYLE_UNAVAILABLE", "The selected style is unavailable. USB output is paused.")
 }
 
-// Catalog snapshots committed metadata. Only the selected external copy is stat-checked;
-// no image, template, or stylesheet bytes are reread on the two-second configuration poll.
+// Catalog snapshots usable metadata. Cached internal copies are checked by file
+// metadata without rereading their contents during configuration polling.
 func Catalog(s *Service, selected string) (map[string]display.Theme, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadDefinitions(); err != nil {
 		return nil, err
 	}
-	if selected != "" {
-		if _, builtin := s.builtins[selected]; !builtin {
-			item, exists := s.definitions[selected]
-			if !exists || item.check(filepath.Join(s.dir, selected)) != nil {
-				return nil, unavailable()
-			}
-		}
-	}
 	themes := maps.Clone(s.builtins)
 	if themes == nil {
 		themes = map[string]display.Theme{}
 	}
 	for id, item := range s.definitions {
+		if item.check(filepath.Join(s.dir, id)) != nil {
+			continue
+		}
 		m := item.manifest
 		themes[id] = display.Theme{ID: id, Name: m.Name, Width: m.Width, Height: m.Height, DataLayout: m.DataLayout}
+	}
+	if _, exists := themes[selected]; selected != "" && !exists {
+		return nil, unavailable()
 	}
 	return themes, nil
 }
@@ -96,41 +95,62 @@ func (s *Service) loadDefinitions() error {
 	}
 	next := map[string]definition{}
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == incomingDir {
+		id := entry.Name()
+		if !entry.IsDir() || !oneDirectoryName(id) || s.builtinID(id) {
 			continue
 		}
-		dir := filepath.Join(s.dir, entry.Name())
-		m, err := readManifest(dir)
-		if err != nil || m.ID != entry.Name() || !oneDirectoryName(m.ID) {
-			if s.logger != nil {
-				s.logger.Warn("stored_style_skipped", "dir", entry.Name(), "reason", "invalid_manifest")
-			}
-			continue
-		}
-		duplicateBuiltin := false
-		for id := range s.builtins {
-			if strings.EqualFold(id, m.ID) {
-				duplicateBuiltin = true
-				break
-			}
-		}
-		if duplicateBuiltin {
-			if s.logger != nil {
-				s.logger.Warn("stored_style_skipped", "dir", entry.Name(), "reason", "duplicate_builtin")
-			}
-			continue
-		}
-		item, err := inspectDefinition(dir, m)
+		dir := filepath.Join(s.dir, id)
+		item, err := s.restoreDefinition(dir, id)
 		if err != nil {
 			if s.logger != nil {
-				s.logger.Warn("stored_style_skipped", "dir", entry.Name(), "reason", "inspect_failed")
+				s.logger.Warn("stored_style_unavailable", "id", id, "cause", err)
 			}
-			continue
 		}
-		next[m.ID] = item
+		next[id] = item
 	}
 	s.definitions = next
 	return nil
+}
+
+func (s *Service) builtinID(id string) bool {
+	for builtin := range s.builtins {
+		if strings.EqualFold(builtin, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) restoreDefinition(dir, id string) (definition, error) {
+	m, err := readManifest(dir)
+	name := strings.TrimSpace(m.Name)
+	if name == "" {
+		name = id
+	}
+	unreadable := definition{manifest: manifest{ID: id, Name: name}, unavailable: true}
+	if err != nil {
+		return unreadable, err
+	}
+	if m.ID != id {
+		return unreadable, invalid()
+	}
+	item, err := inspectDefinition(dir, m)
+	if err != nil {
+		return unreadable, err
+	}
+	if s.validate != nil {
+		files, err := readRawTree(dir)
+		if err != nil {
+			return unreadable, err
+		}
+		if err := s.validate(files); err != nil {
+			return unreadable, err
+		}
+		if err := item.check(dir); err != nil {
+			return unreadable, err
+		}
+	}
+	return item, nil
 }
 
 func inspectDefinition(dir string, m manifest) (definition, error) {
@@ -160,6 +180,9 @@ func inspectDefinition(dir string, m manifest) (definition, error) {
 }
 
 func (d definition) check(dir string) error {
+	if d.unavailable {
+		return os.ErrInvalid
+	}
 	for relative, before := range d.files {
 		info, err := os.Stat(filepath.Join(dir, relative))
 		if err != nil {

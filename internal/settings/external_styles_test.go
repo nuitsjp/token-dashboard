@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -167,8 +168,9 @@ func TestUnavailableSelectedExternalStylePreservesSettingsAndCanRecover(t *testi
 				ConfigureCatalog(s, func(selected string) (map[string]display.Theme, error) { return styles.Catalog(added, selected) })
 			}
 			for range 3 {
-				if _, err := s.Get(); err == nil {
-					t.Fatal("unavailable selection was silently replaced")
+				view, err := s.Get()
+				if err != nil || view.LimitStyle != "external" || slices.Contains(view.CompatibleThemeIDs, "external") || !slices.Contains(view.CompatibleThemeIDs, "gauges-35-landscape") {
+					t.Fatalf("unavailable selection blocked usable choices: %+v, %v", view, err)
 				}
 				if _, err := DisplayConfiguration(s); err == nil {
 					t.Fatal("unavailable style was allowed to render")
@@ -212,5 +214,42 @@ func TestExternalSelectionSaveFailureDoesNotAdvanceGeneration(t *testing.T) {
 	}
 	if s.generation != before.Generation {
 		t.Fatal("unselected deletion restarted rendering")
+	}
+}
+
+func TestStyleRecoveryPreservesSelectionWhenReplacementCannotRender(t *testing.T) {
+	s, _, path, _ := externalStyles(t)
+	_, err := s.Save(SaveRequest{Source: "Local", DisplayID: smallDisplay, LimitStyle: "external"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := DisplayConfiguration(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("replacement could not render")
+	changed, err := RecoverStyle(s, failed, &display.StyleFailure{Cause: errors.New("external style failed")}, func(candidate display.Configuration) error {
+		if candidate.Theme.ID != "gauges-35-landscape" {
+			t.Errorf("unexpected replacement: %s", candidate.Theme.ID)
+		}
+		return cause
+	})
+	if changed || !errors.Is(err, cause) {
+		t.Fatalf("recovery returned changed=%v, err=%v", changed, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Get()
+	if err != nil || view.Generation != failed.Generation || view.LimitStyle != "external" || !bytes.Equal(before, after) {
+		t.Fatalf("failed recovery changed settings: %+v, %v", view, err)
+	}
+	if view.OutputWarning != "The selected style could not be rendered. Could not switch to the default style." {
+		t.Fatalf("missing recovery error: %q", view.OutputWarning)
 	}
 }

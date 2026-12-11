@@ -152,7 +152,7 @@ func New(loadSystemFonts bool) (*Context, error) {
 // RenderInto rasterizes svg into dst (which must match width x height).
 func (c *Context) RenderInto(svg []byte, width, height int, dst *image.RGBA) error {
 	if len(svg) == 0 {
-		return errors.New("empty SVG document")
+		return fmt.Errorf("%w: empty SVG document", ErrInvalidSVG)
 	}
 	if dst == nil || dst.Bounds().Dx() != width || dst.Bounds().Dy() != height || len(dst.Pix) != width*height*4 {
 		return fmt.Errorf("invalid destination buffer for %dx%d", width, height)
@@ -174,6 +174,9 @@ func (c *Context) RenderInto(svg []byte, width, height int, dst *image.RGBA) err
 		uintptr(unsafe.Pointer(&errBuf[0])),
 		uintptr(len(errBuf)),
 	)
+	if int32(code) == 3 {
+		return fmt.Errorf("%w: %s", ErrInvalidSVG, cString(errBuf))
+	}
 	if int32(code) != 0 {
 		return fmt.Errorf("resvg render (%d): %s", int32(code), cString(errBuf))
 	}

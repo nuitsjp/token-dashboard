@@ -137,14 +137,19 @@ type Service struct {
 	OnWidgetSaved func()
 	// OnNotificationsSaved tells the alert engine that notification rules changed.
 	OnNotificationsSaved func()
+	// OnStyleNotice refreshes the UI when recovery fails without a settings change. It must not block.
+	OnStyleNotice func()
 
 	// awayMinutes is the saved value once it is known, so the presence watcher need not read the file
 	// every second.
-	awayKnown   bool
-	awayMinutes int
-	themes      map[string]display.Theme
-	generation  uint64
-	catalog     func(string) (map[string]display.Theme, error)
+	awayKnown      bool
+	awayMinutes    int
+	themes         map[string]display.Theme
+	builtins       map[string]display.Theme
+	styleNotice    string
+	styleRecovered bool
+	generation     uint64
+	catalog        func(string) (map[string]display.Theme, error)
 
 	// Cached parsed settings keyed by file size/mtime to avoid repeated disk reads and DPAPI calls.
 	cacheValid    bool
@@ -168,7 +173,8 @@ func (s *Service) Get() (view View, err error) {
 	if err != nil {
 		return View{}, err
 	}
-	if err := s.loadThemes(themeID(saved.LimitStyle)); err != nil {
+	// Keep the saved ID and usable choices visible even if recovery could not be saved.
+	if err := s.loadThemes(""); err != nil {
 		return View{}, err
 	}
 	devices, err := s.list()
@@ -374,6 +380,10 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	}
 	if err := s.write(next); err != nil {
 		return View{}, err
+	}
+	if next.LimitStyle != saved.LimitStyle {
+		s.styleNotice = ""
+		s.styleRecovered = false
 	}
 	presentationChanged := !reflect.DeepEqual(next.Presentation, saved.Presentation)
 	rolesChanged := !reflect.DeepEqual(next.Roles, saved.Roles) || nextRolesSec != prevRolesSec

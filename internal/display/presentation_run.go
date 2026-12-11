@@ -3,6 +3,7 @@ package display
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"reflect"
 	"time"
 )
@@ -10,6 +11,52 @@ import (
 // FrameRenderer abstracts the native SVGRenderer (and test fakes) for RunPresentation.
 type FrameRenderer interface {
 	RenderPrepared(ctx context.Context, request FrameRequest, pages int, presence <-chan struct{}) (Frame, error)
+}
+
+// StyleFailure marks a failure caused by resolving or rendering one theme.
+type StyleFailure struct {
+	Loading bool
+	Cause   error
+}
+
+func (e *StyleFailure) Error() string { return e.Cause.Error() }
+func (e *StyleFailure) Unwrap() error { return e.Cause }
+
+func recoverStyle(ctx context.Context, s *Service, renderer FrameRenderer, config Configuration, cause error) bool {
+	var failure *StyleFailure
+	if s.RecoverStyle == nil || !errors.As(cause, &failure) {
+		return false
+	}
+	stats, source := s.State.Snapshot()
+	if source != config.Source {
+		stats = nil
+	}
+	hidden, err := s.hiddenSet()
+	if err != nil {
+		s.Logger.Warn("hidden_limits_unavailable", "cause", err)
+	}
+	changed, err := s.RecoverStyle(config, failure, func(fallback Configuration) error {
+		now := time.Now()
+		request := presentationRequest(fallback, 0)
+		request.Data = themeData(withoutHidden(stats, hidden), now, fallback.Source, 0)
+		count := request.Data.GaugePages
+		if fallback.Theme.ServiceLayout() {
+			pages, message := ServicePages(stats, now, fallback, hidden)
+			count, request.Data.ServiceMessage = len(pages), message
+			if count > 0 {
+				request.Data.Service = &pages[0]
+			}
+		}
+		_, err := renderer.RenderPrepared(ctx, request, count, nil)
+		if err != nil {
+			return err
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		s.Logger.Error("display_style_fallback_failed", "cause", err)
+	}
+	return changed
 }
 
 // Services supplies the same service identities and selections used by the renderer.
@@ -33,20 +80,11 @@ func (s *Service) ThemePreview(id string) (ThemeData, error) {
 	if err != nil {
 		return ThemeData{}, err
 	}
-	config := Configuration{Source: source, Theme: s.Themes[id]}
-	if s.Theme != nil {
-		config.Theme, err = s.Theme(id)
-		if err != nil {
-			return ThemeData{}, err
-		}
+	config, err := s.PreviewConfiguration(id)
+	if err != nil {
+		return ThemeData{}, err
 	}
-	if s.Configuration != nil {
-		selected, err := s.Configuration()
-		if err != nil {
-			return ThemeData{}, err
-		}
-		config.Presentation = selected.Presentation
-	}
+	config.Source = source
 	data := themeData(withoutHidden(stats, hidden), time.Now(), source, 0)
 	if config.Theme.ServiceLayout() {
 		pages, message := ServicePages(stats, time.Now(), config, hidden)
@@ -94,11 +132,16 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 		config, err := configuration()
 		if err != nil {
 			s.Logger.Error("display_configuration_failed", "cause", err)
+			if recoverStyle(ctx, s, renderer, config, err) {
+				page, initialized, lastRendered = 0, false, nil
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-s.State.Changed():
 			case <-s.ConfigChanged:
+			case <-beat.C:
 			case <-pollCh:
 			}
 			continue
@@ -217,6 +260,10 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 				if err != nil {
 					s.Logger.Error("display_render_failed", "cause", err)
 					s.recordError(request, err)
+					if recoverStyle(ctx, s, renderer, config, err) {
+						page, initialized, lastRendered = 0, false, nil
+						continue
+					}
 				} else {
 					select {
 					case <-s.ConfigChanged:
