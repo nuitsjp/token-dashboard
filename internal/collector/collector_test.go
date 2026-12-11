@@ -128,7 +128,7 @@ func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
 		mu.Lock()
 		n := len(snapshots)
 		mu.Unlock()
-		if n > 0 {
+		if n >= 2 {
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -138,8 +138,11 @@ func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(snapshots) == 0 {
-		t.Fatalf("expected at least one collected snapshot")
+	if len(snapshots) < 2 {
+		t.Fatalf("expected a new snapshot after an unchanged poll, got %d", len(snapshots))
+	}
+	if !snapshots[1].LastSeenAt.After(snapshots[0].LastSeenAt) || len(snapshots[1].Days) != 0 {
+		t.Fatal("an idle collector must renew lastSeenAt without resending unchanged days")
 	}
 	if snapshots[0].Limits != nil {
 		t.Fatalf("expected nil limits when collectLimits=false, got %+v", snapshots[0].Limits)

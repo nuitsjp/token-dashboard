@@ -105,12 +105,12 @@ func (c *Collector) Run(ctx context.Context) {
 		lastDays      map[string]hubstore.DailyUsage
 		lastLimits    *hubstore.Limits
 		lastLimitsAt  *time.Time
-		lastPublished *hubstore.NodeSnapshot
+		publishedDays map[string]hubstore.DailyUsage
 		samples       []burnSample
 		cursorEnabled = true
 	)
 
-	publish := func(force bool) {
+	publish := func() {
 		if lastDays == nil {
 			return
 		}
@@ -128,15 +128,15 @@ func (c *Collector) Run(ctx context.Context) {
 			Limits:          lastLimits,
 			BurnRate:        burn,
 		}
-		if !force && lastPublished != nil && sameContent(*lastPublished, snap) {
-			return
+		// The Hub advances lastSeenAt on ingest even when daily usage is unchanged.
+		if reflect.DeepEqual(publishedDays, lastDays) {
+			snap.Days = map[string]hubstore.DailyUsage{}
 		}
 		if err := c.sink(snap); err != nil {
 			c.logger.Warn("collector_publish_failed", "cause", err)
 			return
 		}
-		cp := snap
-		lastPublished = &cp
+		publishedDays = lastDays
 	}
 
 	readGraph := func() {
@@ -165,7 +165,7 @@ func (c *Collector) Run(ctx context.Context) {
 		}
 		lastDays = days
 		samples = recordBurnSample(samples, c.now().UTC(), days)
-		publish(false)
+		publish()
 	}
 
 	readLimits := func() {
@@ -188,7 +188,7 @@ func (c *Collector) Run(ctx context.Context) {
 		now := c.now().UTC()
 		lastLimits = &merged
 		lastLimitsAt = &now
-		publish(false)
+		publish()
 	}
 
 	// Initial collection on startup.
@@ -340,11 +340,4 @@ func mergeCollectorLimits(prev *hubstore.Limits, next hubstore.Limits) hubstore.
 		}
 	}
 	return merged
-}
-
-func sameContent(a, b hubstore.NodeSnapshot) bool {
-	return a.NodeID == b.NodeID &&
-		a.NodeName == b.NodeName &&
-		reflect.DeepEqual(a.Days, b.Days) &&
-		reflect.DeepEqual(a.Limits, b.Limits)
 }
