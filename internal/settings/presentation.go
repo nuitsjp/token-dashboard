@@ -40,7 +40,7 @@ func DeleteStyle(s *Service, id string, remove func() error) error {
 	if err != nil {
 		return err
 	}
-	if themeID(saved.LimitStyle) == id {
+	if strings.EqualFold(themeID(saved.LimitStyle), id) {
 		return fault.New("IN_USE", "Switch to another style before deleting.")
 	}
 	return remove()

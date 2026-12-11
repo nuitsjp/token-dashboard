@@ -22,8 +22,7 @@ function definitions(value: unknown): StyleDefinition[] {
     const name = 'name' in item && typeof item.name === 'string' ? item.name.trim() : '';
     if (!id || !name || seen.has(id)) continue;
     seen.add(id);
-    const unavailable = 'unavailable' in item && item.unavailable === true;
-    list.push(unavailable ? { id, name, unavailable } : { id, name });
+    list.push({ id, name });
   }
   return list;
 }
@@ -44,7 +43,7 @@ export async function deleteStyle(id: string): Promise<void> {
 export function loadStyleCatalog(): Promise<StyleDefinition[]> {
   if (!loading) {
     const current = revision;
-    loading = readStyleCatalog(current).catch(error => { if (current === revision) loading = undefined; throw error; });
+    loading = readStyleCatalog(current).finally(() => { if (current === revision) loading = undefined; });
   }
   return loading;
 }
@@ -54,7 +53,8 @@ async function readStyleCatalog(current: number): Promise<StyleDefinition[]> {
   const stored = (await Styles.List()) ?? [];
   if (current !== revision) return loadStyleCatalog();
   const seen = new Set(compiled.map(style => style.id));
-  return [...compiled, ...definitions(stored).filter(style => !seen.has(style.id))];
+  const external = stored.filter(style => !seen.has(style.id)).map(({ id, name, unavailable }) => ({ id, name, unavailable }));
+  return [...compiled, ...external];
 }
 
 export async function importStyleFolder(): Promise<void> {
