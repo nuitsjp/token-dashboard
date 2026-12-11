@@ -132,6 +132,12 @@ WindowsでE2Eを実行するときは、モニターを点灯させ、実行中�
 
 開発時に Playwright CLI からウィンドウを操作する場合は、環境変数 `WAILS_WEBVIEW_DEBUG_PORT` にポート番号を指定して起動し、`playwright-cli attach --cdp=http://127.0.0.1:<ポート番号>` で接続します。この環境変数は本番ビルドでは無視します。WebView2は起動時に非表示でも初期化されるため、ウィンドウを開く前から接続して画像生成を確認できます。画面のクリック操作を確認する場合は、先にウィンドウを開きます。
 
+### 追加スタイルのフォールバックをモックで確認する
+
+リポジトリルートで `$env:WAILS_VITE_PORT='9352'; npm --prefix frontend run dev -- --config vite.style-fallback.config.ts` を実行します。
+`http://127.0.0.1:9352/` で読み込み失敗後の9.2インチ、`http://127.0.0.1:9352/?style=gauges-35-landscape` で描画失敗後の3.5インチを確認します。Display の Style 欄、切り替え理由、プレビューが機種に対応します。モックは既存の Wails サービス応答を固定値で返します。
+停止は起動したターミナルの Ctrl+C です。確認後に `Remove-Item Env:WAILS_VITE_PORT` でポート指定を解除します。通常起動は `node scripts/run.mjs dev` で、モック用 Vite 設定を読み込まず実サービスに接続します。
+
 ### Localで離席消灯を確認する
 
 `node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs server`の順にビルドしてから、`node scripts/mock-away-local.mjs`を起動します。
