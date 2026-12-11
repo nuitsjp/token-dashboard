@@ -31,8 +31,10 @@ func Open(dataDir, hubID string) (*Store, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, fmt.Errorf("dataDir is required")
 	}
-	if err := ValidateID(hubID); err != nil {
-		return nil, fmt.Errorf("invalid hubId: %w", err)
+	if hubID != "" {
+		if err := ValidateID(hubID); err != nil {
+			return nil, fmt.Errorf("invalid hubId: %w", err)
+		}
 	}
 	nodesDir := filepath.Join(dataDir, "hub", "nodes")
 	if err := os.MkdirAll(nodesDir, 0o700); err != nil {

@@ -30,7 +30,7 @@
 | ユースケース | 主アクター | 目的 | 実装順序 | 実現パターン | モック適用 |
 | --- | --- | --- | --- | --- | --- |
 | [Hubで配下ノードの利用状況を集約して配信する](usecases/Hubで配下ノードの利用状況を集約して配信する/README.md) | 運用者 | 配下の Collector や下位 Hub から受けたノード別の利用状況を全日数保存・合算し、SSE 配信と上位 Hub への Nest 中継を行う | 1 | [UCP-4](design/UCP-4.md) | 対象外 |
-| Headlessで利用状況を収集して上位Hubへ転送する | 運用者 | Linux または Windows の Headless 環境で自端末の利用量・利用枠を収集し、上位 Hub へ送信し続ける | 2 | [UCP-4](design/UCP-4.md) | 対象外 |
+| [Headlessで利用状況を収集して上位Hubへ転送する](usecases/Headlessで利用状況を収集して上位Hubへ転送する/README.md) | 運用者 | Linux または Windows の Headless 環境で自端末の利用量・利用枠を収集し、上位 Hub へ送信し続ける | 2 | [UCP-4](design/UCP-4.md) | 対象外 |
 | [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | デスクトップアプリのローカル収集・内蔵 Hub・上位転送・表示購読元と、表示先の TURZX を設定する | 3 | [UCP-2](design/UCP-2.md) | 対象 |
 | [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 表示購読元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 4 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | ダッシュボードで利用状況とノード構成を分析する | 利用者 | 日別全履歴のヒートマップ・推移、ノード別の稼働状態と内訳、モデル別・キャッシュ効率、消費速度を画面で分析する | 5 | [UCP-1](design/UCP-1.md) | 対象 |
@@ -197,3 +197,5 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 4. 過去日を省いた当日更新分を再送しても過去日レコードが維持されること、誤認証（`401`）と循環 `via`（`409`）が拒否されること、再起動後の `GET /api/v1/stream` の初回 `snapshot` で全ノードの全履歴が復元されることを確認します。Ctrl+C で終了します。
 
 Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と SSE 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `409` で拒否されても後続の正常転送が継続することを確認します。
+
+Headless 収集転送を確認する場合は、`hub.enabled: false`、`collector.enabled: true`、`nodeId`、`upstream.enabled: true` を設定した `token-dashboard-agent` を起動し、`tokscale` で収集した日別の5種トークン・クライアント別・モデル別内訳が上位 Hub へ転送・保存されることを確認します。

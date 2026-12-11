@@ -111,7 +111,9 @@
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
 | `hubId` | 文字列 | `hub.enabled` が `true` のとき必須 | この Hub の識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`）。`GET /healthz` の応答と循環経路（`via`）の検査・追記に使用する |
-| `dataDir` | 文字列 | 必須 | Hub のノード別利用状況ファイル等を保存するディレクトリパス |
+| `nodeId` | 文字列 | `collector.enabled` が `true` のとき必須 | 自端末のノード識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`） |
+| `nodeName` | 文字列 | 任意 | 自端末の表示名。省略時は `nodeId` を使用する |
+| `dataDir` | 文字列 | 必須 | Hub のノード別利用状況ファイルや `tokscale` キャッシュを保存するディレクトリパス |
 | `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・SSE 配信の有効化。未設定は `false` |
 | `hub.listen` | 文字列 | `hub.enabled` が `true` のとき必須 | HTTP サーバーの待ち受けアドレス（例: `127.0.0.1:17321`、`:17321`） |
 | `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `POST /api/v1/ingest` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
@@ -120,6 +122,10 @@
 | `upstream.url` | 文字列 | `upstream.enabled` が `true` のとき必須 | 上位 Hub のベース URL（`http://` または `https://`、末尾 `/` は正規化して除く） |
 | `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の `POST /api/v1/ingest` へ送る Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
 | `collector.enabled` | 真偽値 | 任意 | ローカル収集の有効化。未設定は `false`。`false` のときは `tokscale` 実行ファイルを要求しない |
+| `collector.collectLimits` | 真偽値 | 任意 | `tokscale usage --json` による利用枠取得の有効化。未設定は `true` |
+| `collector.tokscalePath` | 文字列 | 任意 | `tokscale` 実行ファイルの明示パス。省略時はバイナリ同ディレクトリまたは `PATH` から探索する |
+| `collector.pollSeconds` | 整数 | 任意 | 収集ポーリング間隔（秒）。0 または省略時は 30 秒 |
+| `collector.limitsSeconds` | 整数 | 任意 | 利用枠取得間隔（秒）。0 または省略時は 120 秒 |
 
 - `hub.enabled` が `true` で `ingestToken` または `readToken` が空の場合は起動を拒否します。同一値・別値のいずれも許容します。
 - `upstream.enabled` が `true` で `upstream.url` が空または `http://`・`https://` 以外の URL、あるいは `upstream.ingestToken` が空の場合は起動を拒否します。

@@ -21,6 +21,8 @@ const (
 // Config represents the JSON configuration file of token-dashboard-agent.
 type Config struct {
 	HubID     string          `json:"hubId"`
+	NodeID    string          `json:"nodeId"`
+	NodeName  string          `json:"nodeName"`
 	DataDir   string          `json:"dataDir"`
 	Hub       HubConfig       `json:"hub"`
 	Upstream  UpstreamConfig  `json:"upstream"`
@@ -42,9 +44,18 @@ type UpstreamConfig struct {
 	IngestToken string `json:"ingestToken"`
 }
 
-// CollectorConfig controls local usage collection.
+// CollectorConfig controls local usage collection via tokscale.
 type CollectorConfig struct {
-	Enabled bool `json:"enabled"`
+	Enabled       bool   `json:"enabled"`
+	CollectLimits *bool  `json:"collectLimits,omitempty"`
+	TokscalePath  string `json:"tokscalePath,omitempty"`
+	PollSeconds   int    `json:"pollSeconds,omitempty"`
+	LimitsSeconds int    `json:"limitsSeconds,omitempty"`
+}
+
+// ShouldCollectLimits returns true unless collectLimits is explicitly set to false.
+func (c CollectorConfig) ShouldCollectLimits() bool {
+	return c.CollectLimits == nil || *c.CollectLimits
 }
 
 // Load reads, validates, and resolves environment overrides for the agent config file.
@@ -105,6 +116,17 @@ func validate(cfg *Config) error {
 		}
 		if cfg.Hub.IngestToken == "" || cfg.Hub.ReadToken == "" {
 			return errors.New("config: hub.ingestToken and hub.readToken are required when hub.enabled is true")
+		}
+	}
+	if cfg.Collector.Enabled {
+		if err := hubstore.ValidateID(cfg.NodeID); err != nil {
+			return errors.New("config: nodeId must match ^[a-z0-9][a-z0-9._-]{0,63}$")
+		}
+		if !cfg.Hub.Enabled && !cfg.Upstream.Enabled {
+			return errors.New("config: collector requires hub.enabled or upstream.enabled")
+		}
+		if cfg.Collector.PollSeconds < 0 || cfg.Collector.LimitsSeconds < 0 {
+			return errors.New("config: collector intervals must be non-negative")
 		}
 	}
 	if cfg.Upstream.Enabled {

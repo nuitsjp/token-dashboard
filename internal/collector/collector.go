@@ -1,0 +1,350 @@
+package collector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"time"
+
+	"token-monitor-turzx/internal/hubstore"
+)
+
+const (
+	defaultPollInterval   = 30 * time.Second
+	defaultLimitsInterval = 2 * time.Minute
+	defaultCommandTimeout = 45 * time.Second
+	burnRateWindow        = 15 * time.Minute
+)
+
+// Config configures a local tokscale Collector.
+type Config struct {
+	NodeID         string
+	NodeName       string
+	Timezone       string
+	DataDir        string
+	TokscalePath   string
+	CollectLimits  bool
+	PollInterval   time.Duration
+	LimitsInterval time.Duration
+	CommandTimeout time.Duration
+	Env            []string
+}
+
+// Collector runs tokscale periodically to build hubstore.NodeSnapshot records and passes them to a sink.
+type Collector struct {
+	cfg        Config
+	executable string
+	configDir  string
+	sink       func(hubstore.NodeSnapshot) error
+	logger     *slog.Logger
+	now        func() time.Time
+}
+
+type burnSample struct {
+	at     time.Time
+	tokens int64
+	cost   float64
+}
+
+// New constructs a Collector and resolves the tokscale executable path.
+func New(cfg Config, sink func(hubstore.NodeSnapshot) error, logger *slog.Logger) (*Collector, error) {
+	if err := hubstore.ValidateID(cfg.NodeID); err != nil {
+		return nil, fmt.Errorf("invalid nodeId: %w", err)
+	}
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return nil, errors.New("dataDir is required")
+	}
+	if sink == nil {
+		return nil, errors.New("collector sink is required")
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	exe, err := resolveTokscale(cfg.TokscalePath)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = defaultPollInterval
+	}
+	if cfg.LimitsInterval <= 0 {
+		cfg.LimitsInterval = defaultLimitsInterval
+	}
+	if cfg.CommandTimeout <= 0 {
+		cfg.CommandTimeout = defaultCommandTimeout
+	}
+	if cfg.Timezone == "" {
+		cfg.Timezone = detectTimezone()
+	}
+	return &Collector{
+		cfg:        cfg,
+		executable: exe,
+		configDir:  filepath.Join(cfg.DataDir, "tokscale"),
+		sink:       sink,
+		logger:     logger,
+		now:        func() time.Time { return time.Now().UTC() },
+	}, nil
+}
+
+// Run collects usage on startup and periodically until ctx is canceled.
+func (c *Collector) Run(ctx context.Context) {
+	if err := os.MkdirAll(c.configDir, 0o700); err != nil {
+		c.logger.Warn("collector_config_dir_failed", "cause", err)
+		return
+	}
+
+	var (
+		lastDays      map[string]hubstore.DailyUsage
+		lastLimits    *hubstore.Limits
+		lastLimitsAt  *time.Time
+		lastPublished *hubstore.NodeSnapshot
+		samples       []burnSample
+		cursorEnabled = true
+	)
+
+	publish := func(force bool) {
+		if lastDays == nil {
+			return
+		}
+		now := c.now().UTC()
+		burn := computeBurnRate(samples, now)
+		snap := hubstore.NodeSnapshot{
+			SchemaVersion:   hubstore.SchemaVersion,
+			NodeID:          c.cfg.NodeID,
+			NodeName:        c.cfg.NodeName,
+			Timezone:        c.cfg.Timezone,
+			UpdatedAt:       now,
+			LastSeenAt:      now,
+			Days:            lastDays,
+			LimitsUpdatedAt: lastLimitsAt,
+			Limits:          lastLimits,
+			BurnRate:        burn,
+		}
+		if !force && lastPublished != nil && sameContent(*lastPublished, snap) {
+			return
+		}
+		if err := c.sink(snap); err != nil {
+			c.logger.Warn("collector_publish_failed", "cause", err)
+			return
+		}
+		cp := snap
+		lastPublished = &cp
+	}
+
+	readGraph := func() {
+		if cursorEnabled {
+			raw, err := c.runCmd(ctx, "cursor", "sync", "--json")
+			if err == nil {
+				_, disabled, syncErr := parseCursorSync(raw)
+				if disabled {
+					cursorEnabled = false
+				} else if syncErr != nil {
+					c.logger.Warn("collector_cursor_sync_warn", "cause", syncErr)
+				}
+			}
+		}
+		raw, err := c.runCmd(ctx, "graph", "--no-spinner")
+		if err != nil {
+			if ctx.Err() == nil {
+				c.logger.Warn("collector_graph_failed", "cause", err)
+			}
+			return
+		}
+		days, _, err := ParseGraph(raw)
+		if err != nil {
+			c.logger.Warn("collector_graph_parse_failed", "cause", err)
+			return
+		}
+		lastDays = days
+		samples = recordBurnSample(samples, c.now().UTC(), days)
+		publish(false)
+	}
+
+	readLimits := func() {
+		if !c.cfg.CollectLimits {
+			return
+		}
+		raw, err := c.runCmd(ctx, "usage", "--json")
+		if err != nil {
+			if ctx.Err() == nil {
+				c.logger.Warn("collector_limits_failed", "cause", err)
+			}
+			return
+		}
+		limits, err := ParseLimits(raw)
+		if err != nil {
+			c.logger.Warn("collector_limits_parse_failed", "cause", err)
+			return
+		}
+		merged := mergeCollectorLimits(lastLimits, limits)
+		now := c.now().UTC()
+		lastLimits = &merged
+		lastLimitsAt = &now
+		publish(false)
+	}
+
+	// Initial collection on startup.
+	readGraph()
+	if c.cfg.CollectLimits {
+		readLimits()
+	}
+
+	pollTicker := time.NewTicker(c.cfg.PollInterval)
+	defer pollTicker.Stop()
+
+	var limitsCh <-chan time.Time
+	if c.cfg.CollectLimits {
+		limitsTicker := time.NewTicker(c.cfg.LimitsInterval)
+		defer limitsTicker.Stop()
+		limitsCh = limitsTicker.C
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-pollTicker.C:
+			readGraph()
+		case <-limitsCh:
+			readLimits()
+		}
+	}
+}
+
+func (c *Collector) runCmd(ctx context.Context, args ...string) ([]byte, error) {
+	cmdCtx, cancel := context.WithTimeout(ctx, c.cfg.CommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, c.executable, args...)
+	baseEnv := c.cfg.Env
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
+	cmd.Env = append(append([]string(nil), baseEnv...), "TOKSCALE_CONFIG_DIR="+c.configDir)
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = time.Second
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("tokscale %v: %w", args, err)
+	}
+	return out, nil
+}
+
+func resolveTokscale(explicit string) (string, error) {
+	if strings.TrimSpace(explicit) != "" {
+		if _, err := os.Stat(explicit); err != nil {
+			return "", fmt.Errorf("tokscale executable not found at configured path: %w", err)
+		}
+		return explicit, nil
+	}
+	name := "tokscale"
+	if runtime.GOOS == "windows" {
+		name = "tokscale.exe"
+	}
+	if self, err := os.Executable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(self), name)
+		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
+			return sibling, nil
+		}
+	}
+	if found, err := exec.LookPath(name); err == nil {
+		return found, nil
+	}
+	return "", fmt.Errorf("tokscale executable (%s) not found beside binary or in PATH", name)
+}
+
+func detectTimezone() string {
+	loc := time.Local.String()
+	if loc != "" && loc != "Local" {
+		return loc
+	}
+	if tz := os.Getenv("TZ"); tz != "" {
+		return tz
+	}
+	return time.Now().Format("-07:00")
+}
+
+func recordBurnSample(samples []burnSample, now time.Time, days map[string]hubstore.DailyUsage) []burnSample {
+	var totalTokens int64
+	var totalCost float64
+	for _, d := range days {
+		totalTokens += d.Tokens.Input + d.Tokens.Output + d.Tokens.CacheRead + d.Tokens.CacheWrite + d.Tokens.Reasoning
+		totalCost += d.CostUSD
+	}
+	samples = append(samples, burnSample{at: now, tokens: totalTokens, cost: totalCost})
+	cutoff := now.Add(-burnRateWindow)
+	keep := 0
+	for keep < len(samples)-1 && samples[keep].at.Before(cutoff) {
+		keep++
+	}
+	return samples[keep:]
+}
+
+func computeBurnRate(samples []burnSample, now time.Time) *hubstore.BurnRate {
+	if len(samples) < 2 {
+		return &hubstore.BurnRate{
+			TokensPerMin:   0,
+			CostUSDPerHour: 0,
+			WindowMinutes:  int(burnRateWindow / time.Minute),
+			ComputedAt:     now,
+		}
+	}
+	oldest := samples[0]
+	newest := samples[len(samples)-1]
+	elapsedMin := newest.at.Sub(oldest.at).Minutes()
+	if elapsedMin <= 0 {
+		return &hubstore.BurnRate{
+			TokensPerMin:   0,
+			CostUSDPerHour: 0,
+			WindowMinutes:  int(burnRateWindow / time.Minute),
+			ComputedAt:     now,
+		}
+	}
+	dt := newest.tokens - oldest.tokens
+	if dt < 0 {
+		dt = 0
+	}
+	dc := newest.cost - oldest.cost
+	if dc < 0 {
+		dc = 0
+	}
+	return &hubstore.BurnRate{
+		TokensPerMin:   float64(dt) / elapsedMin,
+		CostUSDPerHour: (dc / elapsedMin) * 60.0,
+		WindowMinutes:  int(burnRateWindow / time.Minute),
+		ComputedAt:     now,
+	}
+}
+
+func mergeCollectorLimits(prev *hubstore.Limits, next hubstore.Limits) hubstore.Limits {
+	if prev == nil {
+		return next
+	}
+	key := func(p hubstore.ProviderLimit) string { return p.Provider + "\x00" + p.AccountLabel }
+	have := make(map[string]bool, len(next.Providers))
+	for _, p := range next.Providers {
+		have[key(p)] = true
+	}
+	merged := hubstore.Limits{Providers: append([]hubstore.ProviderLimit(nil), next.Providers...)}
+	for _, p := range prev.Providers {
+		if !have[key(p)] {
+			merged.Providers = append(merged.Providers, p)
+		}
+	}
+	return merged
+}
+
+func sameContent(a, b hubstore.NodeSnapshot) bool {
+	return a.NodeID == b.NodeID &&
+		a.NodeName == b.NodeName &&
+		reflect.DeepEqual(a.Days, b.Days) &&
+		reflect.DeepEqual(a.Limits, b.Limits)
+}

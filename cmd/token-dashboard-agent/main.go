@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"token-monitor-turzx/internal/agentconfig"
+	"token-monitor-turzx/internal/collector"
 	"token-monitor-turzx/internal/hubserver"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubupstream"
@@ -43,9 +44,6 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Collector.Enabled {
-		return errors.New("collector role is not enabled in this release stage")
-	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	logger.Info("agent_starting",
@@ -53,20 +51,38 @@ func run(args []string) error {
 		"os", runtime.GOOS,
 		"arch", runtime.GOARCH,
 		"hubEnabled", cfg.Hub.Enabled,
+		"collectorEnabled", cfg.Collector.Enabled,
 		"upstreamEnabled", cfg.Upstream.Enabled,
 		"hubId", cfg.HubID,
+		"nodeId", cfg.NodeID,
 	)
 
-	store, err := hubstore.Open(cfg.DataDir, cfg.HubID)
+	storeHubID := ""
+	if cfg.Hub.Enabled {
+		storeHubID = cfg.HubID
+	}
+	store, err := hubstore.Open(cfg.DataDir, storeHubID)
 	if err != nil {
 		return err
 	}
-	hubSrv, err := hubserver.New(hubserver.Config{
-		IngestToken: cfg.Hub.IngestToken,
-		ReadToken:   cfg.Hub.ReadToken,
-	}, store, logger)
-	if err != nil {
-		return err
+
+	var col *collector.Collector
+	if cfg.Collector.Enabled {
+		col, err = collector.New(collector.Config{
+			NodeID:         cfg.NodeID,
+			NodeName:       cfg.NodeName,
+			DataDir:        cfg.DataDir,
+			TokscalePath:   cfg.Collector.TokscalePath,
+			CollectLimits:  cfg.Collector.ShouldCollectLimits(),
+			PollInterval:   time.Duration(cfg.Collector.PollSeconds) * time.Second,
+			LimitsInterval: time.Duration(cfg.Collector.LimitsSeconds) * time.Second,
+		}, func(snap hubstore.NodeSnapshot) error {
+			_, ingestErr := store.Ingest(hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{snap}})
+			return ingestErr
+		}, logger)
+		if err != nil {
+			return err
+		}
 	}
 
 	var forwarder *hubupstream.Forwarder
@@ -74,16 +90,27 @@ func run(args []string) error {
 		forwarder, err = hubupstream.New(hubupstream.Config{
 			BaseURL:     cfg.Upstream.URL,
 			IngestToken: cfg.Upstream.IngestToken,
-			HubID:       cfg.HubID,
+			HubID:       storeHubID,
 		}, store, logger)
 		if err != nil {
 			return err
 		}
 	}
 
-	ln, err := net.Listen("tcp", cfg.Hub.Listen)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", cfg.Hub.Listen, err)
+	var hubSrv *hubserver.Server
+	var ln net.Listener
+	if cfg.Hub.Enabled {
+		hubSrv, err = hubserver.New(hubserver.Config{
+			IngestToken: cfg.Hub.IngestToken,
+			ReadToken:   cfg.Hub.ReadToken,
+		}, store, logger)
+		if err != nil {
+			return err
+		}
+		ln, err = net.Listen("tcp", cfg.Hub.Listen)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", cfg.Hub.Listen, err)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -98,37 +125,52 @@ func run(args []string) error {
 		}()
 	}
 
-	httpSrv := &http.Server{
-		Handler:           hubSrv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		// Cancel active SSE streams promptly on shutdown while keeping WriteTimeout unlimited.
-		BaseContext: func(net.Listener) context.Context { return ctx },
+	var collectorDone chan struct{}
+	if col != nil {
+		collectorDone = make(chan struct{})
+		go func() {
+			defer close(collectorDone)
+			col.Run(ctx)
+		}()
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("hub_listening", "addr", ln.Addr().String(), "hubId", cfg.HubID)
-		if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			errCh <- serveErr
-			return
-		}
-		errCh <- nil
-	}()
-
 	var runErr error
-	select {
-	case serveErr := <-errCh:
-		stop()
-		runErr = serveErr
-	case <-ctx.Done():
-		logger.Info("agent_stopping")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-			runErr = fmt.Errorf("shutdown http server: %w", err)
-		} else {
-			runErr = <-errCh
+	if hubSrv != nil {
+		httpSrv := &http.Server{
+			Handler:           hubSrv.Handler(),
+			ReadHeaderTimeout: 10 * time.Second,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
 		}
+		errCh := make(chan error, 1)
+		go func() {
+			logger.Info("hub_listening", "addr", ln.Addr().String(), "hubId", cfg.HubID)
+			if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				errCh <- serveErr
+				return
+			}
+			errCh <- nil
+		}()
+		select {
+		case serveErr := <-errCh:
+			stop()
+			runErr = serveErr
+		case <-ctx.Done():
+			logger.Info("agent_stopping")
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+				runErr = fmt.Errorf("shutdown http server: %w", err)
+			} else {
+				runErr = <-errCh
+			}
+		}
+	} else {
+		<-ctx.Done()
+		logger.Info("agent_stopping")
+	}
+
+	if collectorDone != nil {
+		<-collectorDone
 	}
 	if forwarderDone != nil {
 		<-forwarderDone

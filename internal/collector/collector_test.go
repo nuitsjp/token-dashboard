@@ -1,0 +1,233 @@
+package collector
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"token-monitor-turzx/internal/hubstore"
+)
+
+func TestParseGraphPreservesTokensClientsModels(t *testing.T) {
+	raw := []byte(`{
+  "summary": { "clients": ["claude", "codex"] },
+  "contributions": [
+    {
+      "date": "2026-12-11",
+      "totals": { "cost": 0.45 },
+      "tokenBreakdown": { "input": 1000, "output": 200, "cacheRead": 500, "cacheWrite": 50, "reasoning": 30 },
+      "clients": [
+        {
+          "client": "claude",
+          "modelId": "claude-sonnet-4-5",
+          "tokens": { "input": 600, "output": 100, "cacheRead": 500, "cacheWrite": 50, "reasoning": 0 },
+          "cost": 0.25
+        },
+        {
+          "client": "codex",
+          "modelId": "gpt-5",
+          "tokens": { "input": 400, "output": 100, "cacheRead": 0, "cacheWrite": 0, "reasoning": 30 },
+          "cost": 0.20
+        }
+      ]
+    }
+  ]
+}`)
+	days, clients, err := ParseGraph(raw)
+	if err != nil {
+		t.Fatalf("ParseGraph: %v", err)
+	}
+	if len(clients) != 2 {
+		t.Fatalf("expected 2 summary clients, got %v", clients)
+	}
+	day := days["2026-12-11"]
+	if day.Tokens.Input != 1000 || day.Tokens.Reasoning != 30 || day.CostUSD != 0.45 {
+		t.Fatalf("unexpected day totals: %+v", day)
+	}
+	if day.Clients["claude"].Tokens.CacheRead != 500 || day.Clients["codex"].Tokens.Reasoning != 30 {
+		t.Fatalf("unexpected clients breakdown: %+v", day.Clients)
+	}
+	if day.Models["claude-sonnet-4-5"].CostUSD != 0.25 || day.Models["gpt-5"].Tokens.Input != 400 {
+		t.Fatalf("unexpected models breakdown: %+v", day.Models)
+	}
+}
+
+func TestParseLimitsAndBurnRate(t *testing.T) {
+	raw := []byte(`[
+  {
+    "provider": "claude",
+    "plan": "Max",
+    "email": "user@example.com",
+    "metrics": [
+      { "label": "5-hour", "used_percent": 25.0, "remaining_percent": 75.0, "resets_at": "2026-12-11T15:00:00Z" }
+    ]
+  }
+]`)
+	limits, err := ParseLimits(raw)
+	if err != nil {
+		t.Fatalf("ParseLimits: %v", err)
+	}
+	if len(limits.Providers) != 1 || limits.Providers[0].Windows[0].Kind != "session" || *limits.Providers[0].Windows[0].RemainingPercent != 75 {
+		t.Fatalf("unexpected limits: %+v", limits)
+	}
+
+	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	samples := recordBurnSample(nil, t0, map[string]hubstore.DailyUsage{
+		"2026-12-11": {Tokens: hubstore.TokenCounts{Input: 1000}, CostUSD: 1.0},
+	})
+	samples = recordBurnSample(samples, t0.Add(2*time.Minute), map[string]hubstore.DailyUsage{
+		"2026-12-11": {Tokens: hubstore.TokenCounts{Input: 2200}, CostUSD: 1.5},
+	})
+	br := computeBurnRate(samples, t0.Add(2*time.Minute))
+	if br.TokensPerMin != 600 || br.CostUSDPerHour != 15 {
+		t.Fatalf("unexpected burn rate: %+v", br)
+	}
+}
+
+func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
+	// Build a tiny fake tokscale helper binary from this test's helper process.
+	fakeExe := buildFakeTokscale(t)
+	logFile := filepath.Join(t.TempDir(), "invocations.log")
+
+	var mu sync.Mutex
+	var snapshots []hubstore.NodeSnapshot
+
+	col, err := New(Config{
+		NodeID:        "work-win-b",
+		NodeName:      "Work B",
+		DataDir:       t.TempDir(),
+		TokscalePath:  fakeExe,
+		CollectLimits: false,
+		PollInterval:  100 * time.Millisecond,
+		Env:           append(os.Environ(), "FAKE_TOKSCALE_LOG="+logFile),
+	}, func(snap hubstore.NodeSnapshot) error {
+		mu.Lock()
+		snapshots = append(snapshots, snap)
+		mu.Unlock()
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		col.Run(ctx)
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(snapshots)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(snapshots) == 0 {
+		t.Fatalf("expected at least one collected snapshot")
+	}
+	if snapshots[0].Limits != nil {
+		t.Fatalf("expected nil limits when collectLimits=false, got %+v", snapshots[0].Limits)
+	}
+	if snapshots[0].Days["2026-12-11"].Models["claude-sonnet-4-5"].Tokens.Input != 100 {
+		t.Fatalf("expected parsed model tokens, got %+v", snapshots[0].Days)
+	}
+	invocations, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read invocations: %v", err)
+	}
+	if string(invocations) == "" {
+		t.Fatalf("expected tokscale invocations to be logged")
+	}
+	if containsLine(string(invocations), "usage --json") {
+		t.Fatalf("usage --json must not be called when collectLimits=false: %s", string(invocations))
+	}
+}
+
+func containsLine(text, want string) bool {
+	for _, line := range splitLines(text) {
+		if line == want {
+			return true
+		}
+	}
+	return false
+}
+
+func splitLines(s string) []string {
+	var out []string
+	start := 0
+	for i := range len(s) {
+		if s[i] == '\n' {
+			line := s[start:i]
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			out = append(out, line)
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+func buildFakeTokscale(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	out := filepath.Join(dir, "fake-tokscale"+ext)
+	code := `package main
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+func main() {
+	if logPath := os.Getenv("FAKE_TOKSCALE_LOG"); logPath != "" {
+		f, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if f != nil {
+			fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+			f.Close()
+		}
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "cursor" {
+		fmt.Println("{\"synced\":false,\"error\":\"Not authenticated\"}")
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "graph" {
+		fmt.Println("{\"summary\":{\"clients\":[\"claude\"]},\"contributions\":[{\"date\":\"2026-12-11\",\"totals\":{\"cost\":0.1},\"tokenBreakdown\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"clients\":[{\"client\":\"claude\",\"modelId\":\"claude-sonnet-4-5\",\"tokens\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.1}]}]}")
+		return
+	}
+	fmt.Println("[]")
+}
+`
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-o", out, src)
+	if outBytes, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake tokscale: %v\n%s", err, string(outBytes))
+	}
+	_ = json.Valid([]byte("{}"))
+	return out
+}

@@ -295,7 +295,7 @@ func ValidateIngest(hubID string, req IngestRequest) error {
 			if err := ValidateID(hop); err != nil {
 				return fmt.Errorf("%w: via: %v", ErrInvalidInput, err)
 			}
-			if hop == hubID {
+			if hubID != "" && hop == hubID {
 				return fmt.Errorf("%w: hubId %q already in via", ErrCycleDetected, hubID)
 			}
 		}

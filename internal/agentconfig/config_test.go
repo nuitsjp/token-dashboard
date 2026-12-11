@@ -129,3 +129,27 @@ func TestLoadRejectsInvalidUpstreamConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadHeadlessCollectorOnlyConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "headless.json")
+	content := `{
+  "nodeId": "work-win-b",
+  "nodeName": "Work Windows B",
+  "dataDir": "` + filepath.ToSlash(filepath.Join(dir, "data")) + `",
+  "hub": { "enabled": false },
+  "collector": { "enabled": true, "collectLimits": false, "pollSeconds": 5 },
+  "upstream": { "enabled": true, "url": "http://127.0.0.1:17321" }
+}`
+	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvUpstreamIngestToken, "up-secret")
+	cfg, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load headless collector: %v", err)
+	}
+	if cfg.Hub.Enabled || !cfg.Collector.Enabled || cfg.Collector.ShouldCollectLimits() || !cfg.Upstream.Enabled {
+		t.Fatalf("unexpected headless config: %+v", cfg)
+	}
+}
