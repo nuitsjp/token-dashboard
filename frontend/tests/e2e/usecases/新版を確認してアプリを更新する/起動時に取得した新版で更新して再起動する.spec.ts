@@ -11,10 +11,10 @@ import { appProcesses, launch, powershell, pressButton, waitFor, windowState } f
 // clicking the tray icon (the running instance shows its window), and the tray menu item
 // is not checked here. The update source is a local folder fixed into both builds.
 const root = resolve(import.meta.dirname, '../../../../..');
-const appID = 'io.github.nuitsjp.token-monitor-turzx';
+const appID = 'io.github.nuitsjp.token-dashboard';
 const installDir = join(process.env.LOCALAPPDATA ?? '', 'Programs', appID);
-const installedExe = join(installDir, 'token-monitor-turzx.exe');
-const installer = (version: string) => `token-monitor-turzx-${version}-amd64-setup.exe`;
+const installedExe = join(installDir, 'token-dashboard.exe');
+const installer = (version: string) => `token-dashboard-${version}-amd64-setup.exe`;
 const hubURL = 'http://127.0.0.1:9';
 const registry = (key: string, value: string) => powershell(`(Get-ItemProperty -Path 'HKCU:\\${key}' -ErrorAction SilentlyContinue).'${value}'`);
 const runKey = () => registry('Software\\Microsoft\\Windows\\CurrentVersion\\Run', appID);
@@ -60,7 +60,7 @@ function uninstall() {
 test('起動時に取得した新版で、確認後に更新して再起動する @desktop', async () => {
   test.skip(process.env.DESKTOP_E2E !== '1', 'installs the desktop app; run node scripts/run.mjs test:desktop');
   test.setTimeout(15 * 60_000);
-  expect(powershell('@(Get-Process token-monitor-turzx -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
+  expect(powershell('@(Get-Process token-dashboard -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
   expect(existsSync(installedExe), 'uninstall Token Dashboard first').toBe(false);
   const work = mkdtempSync(join(tmpdir(), 'turzx-update-e2e-'));
   const source = join(work, 'release');

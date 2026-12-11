@@ -92,6 +92,28 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       await expect(hubURL).toHaveValue('http://127.0.0.1:8080');
       // Headings and field labels are English.
       await expect(page.getByRole('heading', { name: 'Hub connection' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Node & Sync Roles' })).toBeVisible();
+      // Independent Built-in Hub and Upstream Link roles save with DPAPI-protected tokens and survive reload.
+      await page.getByRole('switch', { name: 'Built-in Hub' }).click();
+      await page.getByLabel('Hub ID').fill('work-hub-e2e');
+      await page.getByLabel('Listen address').fill('127.0.0.1:0');
+      await page.getByLabel('Hub ingest token').fill('ingest-secret-e2e');
+      await page.getByLabel('Hub read token').fill('read-secret-e2e');
+      await page.getByRole('switch', { name: 'Upstream Link' }).click();
+      await page.getByLabel('Upstream Hub URL').fill('http://127.0.0.1:17321');
+      await page.getByLabel('Upstream ingest token').fill('upstream-secret-e2e');
+      await page.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByText('Saved.')).toBeVisible();
+      await page.reload();
+      await open('Connection');
+      await expect(page.getByRole('switch', { name: 'Built-in Hub' })).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByLabel('Hub ID')).toHaveValue('work-hub-e2e');
+      await expect(page.getByRole('switch', { name: 'Upstream Link' })).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByLabel('Upstream Hub URL')).toHaveValue('http://127.0.0.1:17321');
+      const savedRoles = readFileSync(join(dataDir, 'settings.json'), 'utf8');
+      expect(savedRoles).not.toContain('ingest-secret-e2e');
+      expect(savedRoles).not.toContain('read-secret-e2e');
+      expect(savedRoles).not.toContain('upstream-secret-e2e');
       await open('Display');
       await expect(page.getByRole('heading', { name: 'Output' })).toBeVisible();
     });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Outlet } from '@tanstack/react-router';
+import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { Alert, Button, Group, Modal, NavLink, Stack, Text } from '@mantine/core';
 import { appInfo, confirmQuit, ready, subscribeClose } from '../features/application/queries';
@@ -12,6 +12,7 @@ import styles from './Shell.module.css';
 const icon = (path: string) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={path} /></svg>;
 
 function Content() {
+  const pathname = useRouterState({ select: s => s.location.pathname });
   const info = useQuery(appInfo());
   const { dirty } = useExit();
   const busy = useIsMutating() > 0;
@@ -22,10 +23,14 @@ function Content() {
     void ready().catch(setError);
     return off;
   }, []);
+  if (pathname === '/widget' || pathname === '/popover') {
+    return <SettingsDraftProvider><Outlet /></SettingsDraftProvider>;
+  }
   async function close() { try { await confirmQuit(); } catch (failure) { setError(failure); } }
   return <div className={styles.shell}>
     <nav className={styles.side} aria-label="Menu">
       <NavLink component={Link} to="/" label="Display" leftSection={icon('M3 4h18v12H3zM8 20h8M12 16v4')} activeOptions={{ exact: true }} />
+      <NavLink component={Link} to="/dashboard" label="Dashboard" leftSection={icon('M3 3v18h18M7 14l4-4 3 3 5-6')} />
       <NavLink component={Link} to="/styles" label="Styles" leftSection={icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z')} />
       <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
       <NavLink component={Link} to="/settings" label="Settings" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />

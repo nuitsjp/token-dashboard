@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"math"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,16 +24,23 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"token-monitor-turzx/internal/analytics"
 	"token-monitor-turzx/internal/appstate"
+	"token-monitor-turzx/internal/collector"
 	"token-monitor-turzx/internal/desktop"
 	"token-monitor-turzx/internal/diagnostics"
 	"token-monitor-turzx/internal/display"
 	"token-monitor-turzx/internal/fault"
 	"token-monitor-turzx/internal/hub"
+	"token-monitor-turzx/internal/hubserver"
+	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/hubupstream"
 	"token-monitor-turzx/internal/localusage"
+	"token-monitor-turzx/internal/notifications"
 	"token-monitor-turzx/internal/presence"
 	"token-monitor-turzx/internal/settings"
 	"token-monitor-turzx/internal/styles"
+	"token-monitor-turzx/internal/tray"
 	"token-monitor-turzx/internal/turzx"
 	"token-monitor-turzx/internal/updates"
 	"token-monitor-turzx/internal/usage"
@@ -97,8 +107,6 @@ func run() error {
 	logger, logs, err := diagnostics.Open(filepath.Join(dir, "logs"), production)
 	diagnosticsAvailable := err == nil
 	if err != nil {
-		// Diagnostics must not prevent useful operation. This fallback is
-		// explicit and visible; it never substitutes business data.
 		logger = slog.Default()
 		logger.Warn("診断ログを保存できません。標準エラー出力を使用します。", "cause", err)
 	} else {
@@ -117,9 +125,17 @@ func run() error {
 	var app *application.App
 	var windowMu sync.Mutex
 	var window *application.WebviewWindow
+	var widgetWin *application.WebviewWindow
+	var popoverWin *application.WebviewWindow
 	var windowOpen atomic.Bool
+	var widgetOpen atomic.Bool
+	var popoverOpen atomic.Bool
+
+	anyUIOpen := func() bool {
+		return serverMode || windowOpen.Load() || widgetOpen.Load() || popoverOpen.Load()
+	}
 	emit := func(name string, data any) {
-		if app != nil && (serverMode || windowOpen.Load()) {
+		if app != nil && anyUIOpen() {
 			app.Event.Emit(name, data)
 		}
 	}
@@ -148,6 +164,14 @@ func run() error {
 	updateService := updates.New(updateConfig, state, logger, emit, updates.LaunchInstaller, controls.ApproveQuit)
 	usageState := usage.NewState()
 
+	alertEngine := notifications.New(func(ev notifications.Event) {
+		if !serverMode && runtime.GOOS == "windows" {
+			notifications.SendWindowsToast(cfg.ID, ev)
+		}
+		emit("notifications:changed", nil)
+	}, logger)
+	analyticsService := analytics.New(usageState, alertEngine)
+
 	themesSub, err := fs.Sub(embeddedThemes, "themes")
 	if err != nil {
 		return err
@@ -159,7 +183,7 @@ func run() error {
 		return fmt.Errorf("initialize resvg renderer: %w", err)
 	}
 	defer renderer.Close()
-	renderer.SetPreviewActive(func() bool { return serverMode || windowOpen.Load() })
+	renderer.SetPreviewActive(anyUIOpen)
 
 	displayService := &display.Service{
 		State:  usageState,
@@ -236,10 +260,92 @@ func run() error {
 		w.Focus()
 	}
 
+	openPopover := func() {
+		windowMu.Lock()
+		existing := popoverWin
+		windowMu.Unlock()
+		if existing != nil {
+			existing.Show()
+			existing.Focus()
+			return
+		}
+		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Title: "Token Dashboard — Quick Summary", Width: 380, Height: 440, URL: "/#/popover",
+			AlwaysOnTop: true,
+			Windows:     application.WindowsWindow{Theme: application.Dark},
+		})
+		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
+			windowMu.Lock()
+			if popoverWin == w {
+				popoverWin = nil
+			}
+			windowMu.Unlock()
+			popoverOpen.Store(false)
+		})
+		windowMu.Lock()
+		popoverWin = w
+		windowMu.Unlock()
+		popoverOpen.Store(true)
+		w.Show()
+		w.Focus()
+	}
+
+	syncWidgetWindow := func() {
+		if serverMode || app == nil {
+			return
+		}
+		wCfg := settings.WidgetSetting(settingsService)
+		windowMu.Lock()
+		existing := widgetWin
+		windowMu.Unlock()
+		if !wCfg.Enabled {
+			if existing != nil {
+				existing.Close()
+			}
+			return
+		}
+		if existing != nil {
+			existing.Show()
+			return
+		}
+		opts := application.WebviewWindowOptions{
+			Title: "Token Dashboard Widget", Width: 360, Height: 220, URL: "/#/widget",
+			AlwaysOnTop: true,
+			Frameless:   true,
+			Windows:     application.WindowsWindow{Theme: application.Dark},
+		}
+		if wCfg.X != nil && wCfg.Y != nil {
+			opts.InitialPosition = application.WindowXY
+			opts.X = *wCfg.X
+			opts.Y = *wCfg.Y
+		}
+		w := app.Window.NewWithOptions(opts)
+		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
+			windowMu.Lock()
+			if widgetWin == w {
+				widgetWin = nil
+			}
+			windowMu.Unlock()
+			widgetOpen.Store(false)
+		})
+		windowMu.Lock()
+		widgetWin = w
+		windowMu.Unlock()
+		widgetOpen.Store(true)
+		w.Show()
+	}
+
 	options := application.Options{
-		Name: cfg.Name, Description: "利用状況を TURZX に表示する常駐アプリ", Logger: logger,
-		Assets:       application.AssetOptions{Handler: application.BundledAssetFileServer(root), DisableLogging: true},
-		Services:     []application.Service{application.NewService(settingsService), application.NewService(appService), application.NewService(styleService), application.NewService(updateService), application.NewService(displayService)},
+		Name: cfg.Name, Description: "AI利用状況を収集・集約・表示する常駐アプリ", Logger: logger,
+		Assets: application.AssetOptions{Handler: application.BundledAssetFileServer(root), DisableLogging: true},
+		Services: []application.Service{
+			application.NewService(settingsService),
+			application.NewService(appService),
+			application.NewService(styleService),
+			application.NewService(updateService),
+			application.NewService(displayService),
+			application.NewService(analyticsService),
+		},
 		MarshalError: fault.Marshal,
 		ShouldQuit:   controls.ShouldQuit,
 		OnShutdown: func() {
@@ -255,11 +361,9 @@ func run() error {
 		},
 	}
 	if port := os.Getenv("WAILS_WEBVIEW_DEBUG_PORT"); port != "" && !production {
-		// Development only: lets Playwright CLI attach to the WebView2 over CDP.
 		options.Windows.AdditionalBrowserArgs = []string{"--remote-debugging-port=" + port}
 	}
 	if !serverMode {
-		// A deterministic per-product key, not a secret or an updater key.
 		key := sha256.Sum256([]byte(cfg.ID + ":single-instance"))
 		options.SingleInstance = &application.SingleInstanceOptions{UniqueID: cfg.ID, EncryptionKey: key, OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 			application.InvokeSync(openWindow)
@@ -277,39 +381,64 @@ func run() error {
 		usageState.Touch()
 		emit("settings:changed", nil)
 	}
-	// The server build is for tests, which cannot press keys, so it never counts idle time as away.
 	conditions := presence.New(func(away bool) { display.SetAway(displayService, away) })
 	idleAfter := func() int { return settings.AwayMinutesSetting(settingsService) * 60 }
 	if serverMode {
 		idleAfter = func() int { return math.MaxInt32 }
 	}
 	go presence.Watch(ctx, conditions, idleAfter)
+
 	sourceChanged := make(chan struct{}, 1)
-	settingsService.OnSaved = func() {
-		notifyConfigChanged()
-		emit("settings:changed", nil)
+	notifySourceChanged := func() {
 		select {
 		case sourceChanged <- struct{}{}:
 		default:
 		}
 	}
+	settingsService.OnSaved = func() {
+		notifyConfigChanged()
+		emit("settings:changed", nil)
+		notifySourceChanged()
+	}
+	settingsService.OnRolesSaved = func() {
+		emit("settings:changed", nil)
+		notifySourceChanged()
+	}
+	settingsService.OnWidgetSaved = func() {
+		emit("settings:changed", nil)
+		if !serverMode {
+			application.InvokeAsync(syncWidgetWindow)
+		}
+	}
+	alertsConfigChanged := make(chan struct{}, 1)
+	settingsService.OnNotificationsSaved = func() {
+		emit("settings:changed", nil)
+		select {
+		case alertsConfigChanged <- struct{}{}:
+		default:
+		}
+	}
+
 	go display.RunPresentation(ctx, displayService, renderer, redrawInterval(), sink, emit)
-	go runUsageSource(ctx, settingsService, usageState, logger, sourceChanged, dir)
+	go runUsageAndRoles(ctx, settingsService, usageState, logger, sourceChanged, dir)
+	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit)
+
 	updateReady := func(string) {}
 	if !serverMode {
-		// The app lives in the task tray with zero WebView2 processes until the window is opened.
 		if slices.Contains(os.Args[1:], "--show") {
-			// The installer's launch option: show the window once, for the first use.
 			app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 				application.InvokeSync(openWindow)
 			})
 		}
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			application.InvokeAsync(syncWidgetWindow)
+		})
 		menu := application.NewMenu()
 		update := menu.Add("").SetHidden(true)
+		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.Add("Open").OnClick(func(*application.Context) { application.InvokeSync(openWindow) })
 		menu.AddSeparator()
 		menu.Add("Exit").OnClick(func(*application.Context) {
-			// Exit from the tray quits without a dialogue unless work is in progress.
 			if err := state.PrepareExit(); err != nil {
 				application.InvokeSync(openWindow)
 				emit(desktop.CloseRequested, nil)
@@ -318,19 +447,42 @@ func run() error {
 			controls.ApproveQuit()
 			app.Quit()
 		})
-		tray := app.SystemTray.New()
-		tray.SetTooltip(cfg.Name)
-		tray.SetMenu(menu)
-		tray.OnClick(func() { application.InvokeSync(openWindow) })
+		sysTray := app.SystemTray.New()
+		sysTray.SetTooltip(cfg.Name)
+		sysTray.SetMenu(menu)
+		sysTray.OnClick(func() { application.InvokeSync(openWindow) })
+
+		// Dynamically update tray icon and tooltip as usage state changes.
+		go func() {
+			ch, unsub := usageState.Subscribe()
+			defer unsub()
+			var lastTooltip, lastSeverity string
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ch:
+					sum := tray.Summarize(usageState.Latest())
+					if sum.Tooltip != lastTooltip || sum.Severity != lastSeverity {
+						lastTooltip, lastSeverity = sum.Tooltip, sum.Severity
+						iconBytes := tray.RenderIconICO(sum)
+						tip := sum.Tooltip
+						application.InvokeAsync(func() {
+							sysTray.SetTooltip(tip)
+							sysTray.SetIcon(iconBytes)
+						})
+					}
+				}
+			}
+		}()
+
 		setUpdate := func(label string) {
 			application.InvokeSync(func() {
 				update.SetLabel(label).SetHidden(label == "")
-				// The Windows tray builds its popup when the menu is set.
-				tray.SetMenu(menu)
+				sysTray.SetMenu(menu)
 			})
 		}
 		update.OnClick(func(*application.Context) {
-			// Same path as the window's button; a failure keeps the app running.
 			if err := updateService.Apply(); err != nil {
 				setUpdate("")
 				application.InvokeSync(openWindow)
@@ -342,10 +494,8 @@ func run() error {
 	}
 	{
 		if serverMode {
-			// Server mode has no tray and never emits ApplicationStarted.
 			go updates.Run(ctx, updateService, updateReady)
 		} else {
-			// The tray menu can be rebuilt only once the application is running.
 			app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 				go updates.Run(ctx, updateService, updateReady)
 			})
@@ -354,54 +504,209 @@ func run() error {
 	return app.Run()
 }
 
-func runUsageSource(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string) {
+func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *settings.Service, engine *notifications.Engine, cfgChanged <-chan struct{}, emit func(string, any)) {
+	ch, unsub := state.Subscribe()
+	defer unsub()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+
+	evaluate := func() {
+		stats := state.Latest()
+		if stats == nil {
+			return
+		}
+		engine.Evaluate(stats, settings.NotificationsSetting(settingsSvc), time.Now())
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ch:
+			emit("usage:changed", nil)
+			evaluate()
+		case <-cfgChanged:
+			evaluate()
+		case <-ticker.C:
+			evaluate()
+		}
+	}
+}
+
+// runUsageAndRoles runs the display data source (Local or Remote Hub SSE) independently from
+// the local Collector, Built-in Hub, and Upstream Link roles.
+func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string) {
 	for {
 		source, err := settings.Source(service)
+		roles, rolesErr := settings.Roles(service)
 		var cancel context.CancelFunc
-		var done chan struct{}
+		var wg sync.WaitGroup
 		if err != nil {
 			logger.Warn("usage_source_unavailable", "cause", err)
 		} else {
 			state.SetSource(source)
 			child, stop := context.WithCancel(ctx)
-			cancel, done = stop, make(chan struct{})
-			go func() {
-				defer close(done)
-				if source == "Hub" {
-					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
+			cancel = stop
+
+			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled)
+			var store *hubstore.Store
+			if needStore {
+				storeHubID := ""
+				if roles.HubEnabled {
+					storeHubID = roles.HubID
+				}
+				if s, openErr := hubstore.Open(dataDir, storeHubID); openErr != nil {
+					logger.Warn("builtin_hub_store_failed", "cause", openErr)
 				} else {
-					path, err := os.Executable()
-					if err != nil {
-						logger.Warn("local_usage_unavailable", "cause", err)
+					store = s
+				}
+			}
+
+			// 1. Built-in Hub HTTP/SSE server (independent of display source).
+			if store != nil && roles.HubEnabled {
+				if srv, srvErr := hubserver.New(hubserver.Config{
+					IngestToken: roles.HubIngestToken,
+					ReadToken:   roles.HubReadToken,
+				}, store, logger); srvErr != nil {
+					logger.Warn("builtin_hub_init_failed", "cause", srvErr)
+				} else if ln, listenErr := net.Listen("tcp", roles.HubListen); listenErr != nil {
+					logger.Warn("builtin_hub_listen_failed", "cause", listenErr)
+				} else {
+					httpSrv := &http.Server{
+						Handler:           srv.Handler(),
+						ReadHeaderTimeout: 10 * time.Second,
+						BaseContext:       func(net.Listener) context.Context { return child },
+					}
+					wg.Go(func() {
+						go func() {
+							<-child.Done()
+							sCtx, sCancel := context.WithTimeout(context.Background(), 3*time.Second)
+							defer sCancel()
+							_ = httpSrv.Shutdown(sCtx)
+						}()
+						if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+							logger.Warn("builtin_hub_serve_failed", "cause", serveErr)
+						}
+					})
+				}
+			}
+
+			// 2. Upstream Link forwarder (independent of display source).
+			if store != nil && roles.UpstreamEnabled {
+				fwdHubID := ""
+				if roles.HubEnabled {
+					fwdHubID = roles.HubID
+				}
+				if fwd, fwdErr := hubupstream.New(hubupstream.Config{
+					BaseURL:     roles.UpstreamURL,
+					IngestToken: roles.UpstreamToken,
+					HubID:       fwdHubID,
+				}, store, logger); fwdErr != nil {
+					logger.Warn("upstream_forwarder_init_failed", "cause", fwdErr)
+				} else {
+					wg.Go(func() { fwd.Run(child) })
+				}
+			}
+
+			// 3. Local collector feeding the store when Built-in Hub or Upstream Link is active.
+			if store != nil && roles.CollectorEnabled {
+				tokPath := tokscaleSiblingPath()
+				pollInt := 30 * time.Second
+				limitsInt := 2 * time.Minute
+				if shortIntervals() {
+					pollInt, limitsInt = time.Second, time.Second
+				}
+				if col, colErr := collector.New(collector.Config{
+					NodeID:         roles.NodeID,
+					NodeName:       roles.NodeName,
+					DataDir:        dataDir,
+					TokscalePath:   tokPath,
+					CollectLimits:  roles.CollectLimits,
+					PollInterval:   pollInt,
+					LimitsInterval: limitsInt,
+				}, func(snap hubstore.NodeSnapshot) error {
+					_, ingestErr := store.Ingest(hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{snap}})
+					return ingestErr
+				}, logger); colErr != nil {
+					logger.Warn("builtin_collector_init_failed", "cause", colErr)
+				} else {
+					wg.Go(func() { col.Run(child) })
+				}
+			}
+
+			// 4. Display data source (Presenter input).
+			switch {
+			case source == "Hub":
+				wg.Go(func() {
+					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
+				})
+			case store != nil && roles.HubEnabled:
+				// Display the aggregated state of the built-in Hub (local + subordinate nodes).
+				wg.Go(func() {
+					snap, updatesCh, unsub := store.Subscribe()
+					defer unsub()
+					publishStore := func(s hubstore.StreamSnapshot) {
+						state.Set(usage.BuildStatsFromHub(s.HubID, s.Nodes, s.Limits, time.Now()))
+					}
+					if len(snap.Nodes) > 0 {
+						publishStore(snap)
+					}
+					for {
+						select {
+						case <-child.Done():
+							return
+						case _, ok := <-updatesCh:
+							if !ok {
+								return
+							}
+							publishStore(store.Snapshot())
+						}
+					}
+				})
+			default:
+				wg.Go(func() {
+					tokPath := tokscaleSiblingPath()
+					if tokPath == "" {
+						logger.Warn("local_usage_unavailable")
 						return
 					}
-					localusage.New(filepath.Join(filepath.Dir(path), "tokscale.exe"), filepath.Join(dataDir, "tokscale"), filepath.Join(dataDir, "local-scan.json"), localIntervals(), state, logger).Run(child)
-				}
-			}()
+					localusage.New(tokPath, filepath.Join(dataDir, "tokscale"), filepath.Join(dataDir, "local-scan.json"), localIntervals(), state, logger).Run(child)
+				})
+			}
 		}
+
 		select {
 		case <-ctx.Done():
 			if cancel != nil {
 				cancel()
-				<-done
+				wg.Wait()
 			}
 			return
 		case <-changed:
 			if cancel != nil {
 				cancel()
-				<-done
+				wg.Wait()
 			}
 		}
 	}
 }
 
-// shortIntervals lets the E2E tests shorten the app's waits so that they do not wait for real time.
-// Only the server build, which the tests use, reads it.
+func tokscaleSiblingPath() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	name := "tokscale"
+	if runtime.GOOS == "windows" {
+		name = "tokscale.exe"
+	}
+	return filepath.Join(filepath.Dir(path), name)
+}
+
 func shortIntervals() bool {
 	return serverMode && os.Getenv("WAILS_TEST_INTERVALS") == "short"
 }
 
-// localIntervals are the waits of local reading.
 func localIntervals() localusage.Intervals {
 	if shortIntervals() {
 		return localusage.Intervals{Settle: 200 * time.Millisecond, Graph: time.Second, Poll: time.Second, Limits: time.Second, MaxSyncDelay: 4 * time.Second}
@@ -409,7 +714,6 @@ func localIntervals() localusage.Intervals {
 	return localusage.DefaultIntervals
 }
 
-// cycleEvery is how long each page stays for the saved seconds; the E2E tests wait a tenth of it.
 func cycleEvery(seconds int) time.Duration {
 	if shortIntervals() {
 		return time.Duration(seconds) * 100 * time.Millisecond
@@ -417,7 +721,6 @@ func cycleEvery(seconds int) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// redrawInterval is the longest time between two images, which keeps the time until reset current.
 func redrawInterval() time.Duration {
 	if shortIntervals() {
 		return time.Second
@@ -425,7 +728,6 @@ func redrawInterval() time.Duration {
 	return time.Minute
 }
 
-// shiftInterval is how long the TURZX image stays at one offset against burn-in.
 func shiftInterval() time.Duration {
 	if shortIntervals() {
 		return time.Second

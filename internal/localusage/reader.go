@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/usage"
 )
 
@@ -63,6 +64,7 @@ const (
 type result struct {
 	job     job
 	periods usage.Periods
+	days    map[string]hubstore.DailyUsage
 	clients []string
 	limits  usage.Limits
 	cursor  cursorOutcome
@@ -90,6 +92,7 @@ type loop struct {
 	results chan result
 
 	periods   *usage.Periods
+	days      map[string]hubstore.DailyUsage
 	limits    *usage.Limits
 	published *usage.Stats
 
@@ -177,6 +180,7 @@ func (r *Reader) Run(ctx context.Context) {
 					graphRetry = time.After(r.intervals.Poll)
 				} else {
 					l.periods = &res.periods
+					l.days = res.days
 					l.publish()
 					l.checkClients(res.clients)
 				}
@@ -281,8 +285,8 @@ func (l *loop) dispatch() {
 	l.graphWanted, l.busy = false, true
 	l.lastGraph = time.Now()
 	l.start(func(ctx context.Context) result {
-		periods, clients, err := l.r.readPeriods(ctx)
-		return result{job: graphJob, periods: periods, clients: clients, err: err}
+		periods, days, clients, err := l.r.readPeriods(ctx)
+		return result{job: graphJob, periods: periods, days: days, clients: clients, err: err}
 	})
 }
 
@@ -366,12 +370,56 @@ func (l *loop) publish() {
 	if l.periods == nil || l.limits == nil {
 		return
 	}
-	stats := &usage.Stats{Periods: *l.periods, Limits: *l.limits}
-	if reflect.DeepEqual(stats, l.published) {
+	now := time.Now()
+	var details *usage.Details
+	if l.days != nil {
+		host, _ := os.Hostname()
+		if host == "" {
+			host = "local"
+		}
+		built := usage.BuildStatsFromHub("", []hubstore.NodeSnapshot{{
+			SchemaVersion: hubstore.SchemaVersion,
+			NodeID:        "local",
+			NodeName:      host,
+			UpdatedAt:     now.UTC(),
+			LastSeenAt:    now.UTC(),
+			Days:          l.days,
+		}}, hubstore.Limits{}, now)
+		details = built.Details
+	}
+	stats := &usage.Stats{Periods: *l.periods, Limits: *l.limits, Details: details}
+	if samePublished(stats, l.published) {
 		return
 	}
 	l.published = stats
 	l.r.state.Set(stats)
+}
+
+func samePublished(a, b *usage.Stats) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if !reflect.DeepEqual(a.Periods, b.Periods) || !reflect.DeepEqual(a.Limits, b.Limits) {
+		return false
+	}
+	if (a.Details == nil) != (b.Details == nil) {
+		return false
+	}
+	if a.Details == nil {
+		return true
+	}
+	da, db := *a.Details, *b.Details
+	da.GeneratedAt, db.GeneratedAt = time.Time{}, time.Time{}
+	if len(da.Nodes) == len(db.Nodes) {
+		na := append([]usage.NodeSummary(nil), da.Nodes...)
+		nb := append([]usage.NodeSummary(nil), db.Nodes...)
+		for i := range na {
+			na[i].UpdatedAt, na[i].LastSeenAt = time.Time{}, time.Time{}
+			nb[i].UpdatedAt, nb[i].LastSeenAt = time.Time{}, time.Time{}
+		}
+		da.Nodes, db.Nodes = na, nb
+	}
+	return reflect.DeepEqual(da, db)
 }
 
 func (l *loop) start(run func(context.Context) result) {

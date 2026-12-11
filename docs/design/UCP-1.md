@@ -4,7 +4,7 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
-| Hub 受信 | 保存済みの接続設定で SSE に接続し、snapshot・stats を最新状態へ渡す。止まったら1秒から倍にしながら（上限60秒）再接続する。接続設定の保存時にも接続し直す | `internal/hub/receiver.go` |
+| Hub 受信 | 保存済みの接続設定で独自 Hub の `GET /api/v1/stream` に SSE 接続し、`snapshot`・`update` をノード別に累積マージして表示側タイムゾーン基準の期間集計・詳細分析・利用枠を最新状態へ渡す。止まったら1秒から倍にしながら（上限60秒）再接続する。接続設定の保存時にも接続し直す | `internal/hub/receiver.go`、`internal/usage/usage.go` |
 | ローカル取得 | 取得元が `Local` のとき、同梱の tokscale を専用の設定ディレクトリで実行する。起動時に探索先ファイルの探索先（なければ `clients --json` の探索先。Cursor を除く）の監視を始め、`cursor sync --json` の後に `graph --no-spinner` で3期間を集計し、並行して `usage --json` で利用枠を取得する。`clients --json` を実行したときは、その後に最初に成功した graph の `summary.clients` と合わせて探索先ファイルに保存し、graph に既知でないツールが現れたときに取り直す。変更は最初の通知から2秒待ってまとめ、graph は開始間隔10秒以上・同時に1つまでとし、Cursor の同期とは同時に実行しない。利用枠は、提供元が取得を制限するため、利用記録の変更や Cursor の同期とは切り離し、前回の取得から2分ごとに取得する（これより頻繁には取得しない）。取得結果から抜けた提供元は、前回の値を保つ。Cursor の同期は起動時の結果に応じて45秒ごと・停止・待ち時間を倍にする再試行（上限10分）とする。日付が変わると集計し直す。集計と利用枠がそろってから最新状態へ渡し、内容が同じなら渡さない。失敗した値は前回のまま保つ。取得元の変更と終了時に監視と子プロセスを止める | `internal/localusage/reader.go`、`internal/localusage/tokscale.go`、`internal/localusage/scan.go`、`internal/localusage/platform_windows.go` |
 | 最新状態 | 全体集計とサービス別内訳をメモリにだけ保持し、置き換えを描画へ通知する。Hubの期間ごとの内訳を受け取り、Localでは既存のgraph取得結果からサービス別の3期間も集計する | `internal/usage/usage.go`、`internal/localusage/tokscale.go` |
 | 描画要求 | 最新状態の置き換え、表示設定の保存、1分ごとの時刻で、選択したスタイルの表示データを作り、本体内の `resvg` レンダラーで1件ずつ描画する。残量順、配置上限、グループ化、色（ペースと残量の悪い方）、対象ページは本体で決める。前回と同一内容の要求は再描画を省略し、結果の対応は[共通の画像境界](../architecture.md#design-constraints)に従う | `internal/display/theme_data.go`、`internal/display/service_pages.go`、`internal/display/canvas.go`、`internal/display/presentation_run.go` |
@@ -20,6 +20,7 @@
 | スタイル一覧 | 組み込みテーマ定義と、アプリ内部に取り込んだ表示スタイルを列挙する。組み込みの Gauges と Bars は常に先に出し、各スタイルで本体が `resvg` 描画したプレビューを見せる。TURZX へ送る画像と、現在の表示に使っているスタイルは変えない | `frontend/src/features/styles/catalog.ts`、`frontend/src/usecases/browse-styles/StyleList.tsx`、`frontend/src/routes/styles.tsx`、`frontend/src/app/Shell.tsx`、`internal/display/service.go`、`internal/styles/service.go`、`internal/styles/catalog.go` |
 | スタイルの取り込み | [取り込みシナリオ](../usecases/Styleを追加する/scenarios/Styleを追加する.md)の寸法・表示データ構成・SVG構文・素材・試験描画を Go 本体で検査し、合格したファイルだけを内部へコピーする。確定済みの定義をメタデータとして保持する。取消、不合格、重複、コピー失敗では現在の設定・画像を変更しない | `internal/styles/service.go`、`internal/display/svg_renderer.go`、`internal/desktop/service.go`、`frontend/src/usecases/add-style/AddStyle.tsx`、`frontend/src/features/styles/catalog.ts` |
 | スタイルの削除 | 追加したスタイルの内部コピーを、`styles` 下の一時名へ移してから削除し、定義から取り除く。組み込みと選択中のスタイルは削除できない。選択の保存と削除の判定・確定は同じ設定ロックで直列化する。取消と失敗では定義も内部のファイルも変えない。TURZXへ送る画像と、現在の表示に使っているスタイルは変えない | `internal/styles/service.go`、`internal/desktop/service.go`、`frontend/src/usecases/delete-style/DeleteStyle.tsx`、`frontend/src/features/styles/catalog.ts` |
+| 分析・トレイ・ウィジェット・通知 | `usage.State` の購読通知を受けて、ダッシュボード分析ビュー（日別全履歴・ノード構成・モデル効率・消費速度）、動的トレイアイコン（PNG-in-ICO）・ツールチップ・クイックポップオーバー（`/popover`）、常駐ミニウィジェット（`/widget`）、および Windows 通知ルール評価・履歴管理を提供する | `internal/analytics/service.go`、`internal/tray/icon.go`、`internal/notifications/engine.go`、`internal/notifications/toast_windows.go`、`frontend/src/features/analytics/queries.ts`、`frontend/src/usecases/analyze-usage/UsageDashboard.tsx`、`frontend/src/usecases/tray-summary/TrayPopover.tsx`、`frontend/src/usecases/desktop-widget/DesktopWidget.tsx` |
 
 ```mermaid
 sequenceDiagram

@@ -33,10 +33,10 @@
 | [Headlessで利用状況を収集して上位Hubへ転送する](usecases/Headlessで利用状況を収集して上位Hubへ転送する/README.md) | 運用者 | Linux または Windows の Headless 環境で自端末の利用量・利用枠を収集し、上位 Hub へ送信し続ける | 2 | [UCP-4](design/UCP-4.md) | 対象外 |
 | [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | デスクトップアプリのローカル収集・内蔵 Hub・上位転送・表示購読元と、表示先の TURZX を設定する | 3 | [UCP-2](design/UCP-2.md) | 対象 |
 | [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 表示購読元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 4 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| ダッシュボードで利用状況とノード構成を分析する | 利用者 | 日別全履歴のヒートマップ・推移、ノード別の稼働状態と内訳、モデル別・キャッシュ効率、消費速度を画面で分析する | 5 | [UCP-1](design/UCP-1.md) | 対象 |
-| タスクトレイで利用状況の概要を確認する | 利用者 | メインウィンドウを開かずにタスクトレイのアイコン状態・ツールチップ・ポップオーバーで主要指標を確認する | 6 | [UCP-1](design/UCP-1.md) | 対象 |
-| デスクトップウィジェットで利用状況を常時表示する | 利用者 | デスクトップ上の常駐ミニウィジェットで最新の利用状況・消費速度・利用枠残量を常時確認する | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| 利用枠とコストの通知を受け取る | 利用者 | 利用枠の残量低下・100%リセット回復・コスト上限超過・ノード途絶を Windows 通知で受け取る | 8 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [ダッシュボードで利用状況とノード構成を分析する](usecases/ダッシュボードで利用状況とノード構成を分析する/README.md) | 利用者 | 日別全履歴のヒートマップ・推移、ノード別の稼働状態と内訳、モデル別・キャッシュ効率、消費速度を画面で分析する | 5 | [UCP-1](design/UCP-1.md) | 対象 |
+| [タスクトレイで利用状況の概要を確認する](usecases/タスクトレイで利用状況の概要を確認する/README.md) | 利用者 | メインウィンドウを開かずにタスクトレイのアイコン状態・ツールチップ・ポップオーバーで主要指標を確認する | 6 | [UCP-1](design/UCP-1.md) | 対象 |
+| [デスクトップウィジェットで利用状況を常時表示する](usecases/デスクトップウィジェットで利用状況を常時表示する/README.md) | 利用者 | デスクトップ上の常駐ミニウィジェットで最新の利用状況・消費速度・利用枠残量を常時確認する | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [利用枠とコストの通知を受け取る](usecases/利用枠とコストの通知を受け取る/README.md) | 利用者 | 利用枠の残量低下・100%リセット回復・コスト上限超過・ノード途絶を Windows 通知で受け取る | 8 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、利用者の確認後にアプリを更新する | 9 | [UCP-3](design/UCP-3.md) | 対象 |
 | [Style一覧を閲覧する](usecases/Style一覧を閲覧する/README.md) | 利用者 | アプリに定義された表示スタイルを、現在の表示を変えずに見比べる | 10 | [UCP-1](design/UCP-1.md) | 対象 |
 | [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 11 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
@@ -71,7 +71,7 @@
 ```powershell
 $auditDir = Join-Path (Get-Location) '.test-data/gauge-real-app'
 New-Item -ItemType Directory -Path $auditDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $env:APPDATA 'io.github.nuitsjp.token-monitor-turzx/settings.json') -Destination (Join-Path $auditDir 'settings.json')
+Copy-Item -LiteralPath (Join-Path $env:APPDATA 'io.github.nuitsjp.token-dashboard/settings.json') -Destination (Join-Path $auditDir 'settings.json')
 $env:WAILS_DATA_DIR = $auditDir
 $env:WAILS_WEBVIEW_DEBUG_PORT = '9347'
 try {
@@ -95,7 +95,7 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 | 文書検査 | `python scripts/doc_check.py .` | NG が0件です |
 | 更新の E2E | `node scripts/run.mjs test:desktop` | 「起動時に取得した新版で更新して再起動する」の E2E が合格します。v0.1.0 と v0.2.0 のインストーラーを作り、実際にインストールして更新し、最後にアンインストールします。動いている Token Dashboard をすべて止め、インストールしていない状態で、手元で実行します。`verify` には含めません |
 | Styleを追加する E2E | `node scripts/run.mjs test:styles` | Windows上でサーバー版・開発版をビルドし、ネイティブのフォルダー選択、4サンプルと9.2インチ旧形式の取り込み・適用・再起動を検証します。一時データフォルダーと切断済みの機器識別子を使います。動いている Token Dashboard を止めてから実行します。`verify`には含めません |
-| インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-monitor-turzx-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
+| インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-dashboard-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
 | リリース | `mise run release:tag`（版を指定するときは `mise run release:tag 1.2.0`） | 最新のタグ（タグがなければ `build/app.json` の `version`）の patch を1つ上げた `v<版>` のタグを、指定したときはその版のタグを push します。コミットしていない変更がない状態で、`origin/main` に含まれるコミットで実行します。push したタグで CI が検証、インストーラーの作成、`update.json` の署名、GitHub Releases の最新リリースへの公開を行い、各 PC のアプリが次の起動時に新版として取得します |
 | デーモンビルド | `node scripts/build.mjs agent`（Linux 向けは `GOOS=linux GOARCH=amd64` を指定） | `bin/token-dashboard-agent`（Windows は `.exe`）を `CGO_ENABLED=0` の Pure Go 単体バイナリとしてビルドします |
 
@@ -103,7 +103,7 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 
 デスクトップ版のビルドとインストーラーの作成では、環境変数 `BUILD_APP_VERSION`・`BUILD_UPDATE_SOURCE`・`BUILD_UPDATE_PUBLIC_KEY` を指定すると、版番号・更新元・公開鍵を、`build/app.json` の代わりにその値にします（指定しない項目は `build/app.json` の値のまま）。値はビルド時に実行ファイルへ埋め込み、実行時の環境変数では変わりません。リリースの CI は `BUILD_APP_VERSION` だけをタグの版にし、更新の E2E は3つとも指定して、手元の更新元を使う版を作ります。
 
-接続設定は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
+接続設定は `%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
 
 E2E（`frontend/tests/e2e/`）はブラウザーから検証用サーバー（`-tags server` のビルド）を操作します。検証用サーバーにはタスクトレイがないため、ページを開くことでトレイからウィンドウを開く操作に、プロセスの停止と起動で `Exit` と再起動に代えます。実際の時間の経過を待たないよう、E2E は検証用サーバーを環境変数 `WAILS_TEST_INTERVALS=short` で起動し、表示画像の描き直しを1分ごとから1秒ごとに、ローカル取得のまとめ待ち・集計の間隔・周期・利用枠の周期を2秒・10秒・45秒・2分から0.2秒・1秒・1秒・1秒に縮めます。利用枠のページ切り替えは、保存した `Cycle time` の10分の1の秒数ごとにします。TURZX へ送る画像のずらしは3分ごとから1秒ごとにします。E2E は互いに別のポートとデータフォルダーを使い、4本まで並列に実行します。この環境変数は検証用サーバーだけが読みます。ローカル取得の E2E は、検証用サーバーの `HOME`・`USERPROFILE`・`APPDATA`・`LOCALAPPDATA` を一時フォルダーに向け、ログの置き場所を変えうる環境変数（名前が `_HOME`・`_DIR`・`_PATH` で終わるもの、`XDG_` などで始まるもの）を除いて、そこに置いた Claude Code のログを同梱の tokscale に読ませます。この PC の利用状況と Cursor のログイン情報は使いません。利用記録の変更がない間に利用枠だけを取得し直すことと、取得元の変更後に tokscale が止まることは、サーバーの子プロセスを0.25秒ごとに調べて確かめます。短い実行を見逃すことがあるため、集計の重なりと間隔、利用枠の周期、取得の失敗時に前回の値を保つこと、tokscale が起動したプロセスを待たずに停止すること、探索先ファイルを使って起動時に `clients --json` を省き、新しいツールが現れたときだけ取り直すことは、テストの実行ファイルを tokscale の代わりにしてすべての実行を記録する Go の結合テスト（`internal/localusage`）で、待ち時間を縮めて並列に検証します。表示先の選択と `(Disconnected)` の保持は機器の接続状態に依存するため、機器の一覧を差し替えられる Go の単体テスト（`internal/settings`）で検証し、タスクトレイの操作は実機で確認します。更新の E2E だけは、インストールした本番ビルドのウィンドウを Windows の UI オートメーションで操作します。アプリをもう一度起動して既存のウィンドウを表示させることで、トレイからウィンドウを開く操作に代えます。タスクトレイのメニューの更新項目は実機で確認します。署名・対象・ハッシュが一致しない場合と、適用前の再検証の失敗は、Go の単体テスト（`internal/updates`）で検証します。「Styleを追加する」の E2E は、開発用デスクトップビルドのフォルダー選択ダイアログを操作し、一時データフォルダーへコピーします。コピー失敗と、画面で操作しない検査の不合格条件は、Go のテスト（`internal/styles`）で検証します。この E2E は `verify` に含めません。
 
@@ -154,7 +154,7 @@ Page intervalを短くして、ページ切り替えと位置ずらしが独立�
 
 ### 巡回設定を確認する
 
-作業ディレクトリはリポジトリのルートです。`node scripts/run.mjs build`でビルドし、保存済み設定を使って`bin/token-monitor-turzx.exe --show`を起動します。別の設定領域を使う場合は`WAILS_DATA_DIR`に絶対パスを指定します。
+作業ディレクトリはリポジトリのルートです。`node scripts/run.mjs build`でビルドし、保存済み設定を使って`bin/token-dashboard.exe --show`を起動します。別の設定領域を使う場合は`WAILS_DATA_DIR`に絶対パスを指定します。
 自動操作で完成系を確認する場合は、同じ画面を使う開発用デスクトップ版を`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev`の順にビルドし、`WAILS_WEBVIEW_DEBUG_PORT`へ空いているポートを設定して起動します。Playwright CLIのCDP接続でWebView2を操作します。URLは`http://wails.localhost/`です。
 選択した実取得元からの受信とプレビューが更新されたことを確認してから操作します。固定データや検証用Hubで完成系監査を代替しません。
 

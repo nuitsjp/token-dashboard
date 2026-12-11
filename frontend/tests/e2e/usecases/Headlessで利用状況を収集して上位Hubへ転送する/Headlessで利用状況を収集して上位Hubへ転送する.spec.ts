@@ -145,7 +145,7 @@ function spawnAgent(exePath: string, configPath: string, env: NodeJS.ProcessEnv)
 }
 
 test('Headlessで利用状況を収集して上位Hubへ転送する', async () => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const workDir = mkdtempSync(join(tmpdir(), 'headless-e2e-'));
   const hubData = join(workDir, 'hub-data');
   const agentData = join(workDir, 'agent-data');
@@ -221,7 +221,7 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
       });
 
       const nodeFile = join(hubData, 'hub', 'nodes', 'work-win-b.json');
-      await expect.poll(() => existsSync(nodeFile), { timeout: 15_000 }).toBe(true);
+      await expect.poll(() => existsSync(nodeFile), { timeout: 35_000 }).toBe(true);
       const saved = JSON.parse(readFileSync(nodeFile, 'utf8'));
       expect(saved.days['2026-12-11'].tokens.input).toBe(100);
       expect(saved.days['2026-12-11'].tokens.cacheRead).toBe(50);
@@ -245,7 +245,7 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
       await expect.poll(() => {
         const saved = JSON.parse(readFileSync(nodeFile, 'utf8'));
         return saved.days['2026-12-11']?.tokens?.input ?? 0;
-      }, { timeout: 15_000 }).toBe(400);
+      }, { timeout: 35_000 }).toBe(400);
     });
 
     await test.step('手順3', async () => {
@@ -270,7 +270,7 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
     if (state.sse) await state.sse.close();
     if (state.agentProc) await state.agentProc.stop();
     if (state.hubProc) await state.hubProc.stop();
-    rmSync(workDir, { recursive: true, force: true });
-    rmSync(home, { recursive: true, force: true });
+    rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

@@ -16,7 +16,7 @@ export function launch(exe: string, env: NodeJS.ProcessEnv) {
 }
 
 export function appProcesses(exe: string): number[] {
-  const out = powershell(`@(Get-Process token-monitor-turzx -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(exe)} } | ForEach-Object { $_.Id }) -join ','`);
+  const out = powershell(`@(Get-Process token-dashboard -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(exe)} } | ForEach-Object { $_.Id }) -join ','`);
   return out ? out.split(',').map(Number) : [];
 }
 

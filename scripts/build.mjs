@@ -15,7 +15,7 @@ const overrides = [['buildVersion', process.env.BUILD_APP_VERSION], ['buildUpdat
 if (process.env.BUILD_APP_VERSION) app.version = process.env.BUILD_APP_VERSION;
 const arch = process.env.GOARCH || (process.arch === 'arm64' ? 'arm64' : 'amd64');
 const target = resolve('bin', app.executable);
-const server = resolve('bin', 'token-monitor-turzx-server' + (windows ? '.exe' : ''));
+const server = resolve('bin', 'token-dashboard-server' + (windows ? '.exe' : ''));
 function bundleTokscale() {
   if (!windows) return;
   const platform = arch === 'amd64' ? 'x64' : 'arm64';

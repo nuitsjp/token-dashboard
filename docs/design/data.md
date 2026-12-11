@@ -6,7 +6,7 @@
 
 ## 設定ファイル
 
-配置はユーザーごとの設定領域のアプリ ID 配下で、`%APPDATA%\io.github.nuitsjp.token-monitor-turzx\settings.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。
+配置はユーザーごとの設定領域のアプリ ID 配下で、`%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。
 
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
@@ -21,6 +21,10 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
+| `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`・`upstreamUrl`） |
+| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および上位転送用 `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
+| `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、任意の座標 `x`・`y`） |
+| `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
 `presentation`は実行時の`display.Presentation`と同じ構造です。
 
@@ -54,7 +58,7 @@
 
 ## 更新ファイル
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\updates\update-<ランダムな名前>\<インストーラーのファイル名>` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `updates` に置きます。更新情報（`update.json`）は保存せず、メモリにだけ持ちます。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\updates\update-<ランダムな名前>\<インストーラーのファイル名>` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `updates` に置きます。更新情報（`update.json`）は保存せず、メモリにだけ持ちます。
 
 - 起動後に新版の確認を始める前に、`updates` を中身ごと削除します。前回の起動で残ったファイルは使いません。
 - インストーラーは新しく作ったフォルダーへ書き込み、サイズと SHA-256 のハッシュが更新情報と一致した時点で取得済みとします。失敗したときや途中で止まったときは、そのフォルダーを削除します。
@@ -62,7 +66,7 @@
 
 ## tokscale のディレクトリ
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\tokscale\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `tokscale` に置きます。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\tokscale\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `tokscale` に置きます。
 
 - 取得元が `Local` のとき、アプリが実行する tokscale の子プロセスにだけ、環境変数 `TOKSCALE_CONFIG_DIR` としてこのディレクトリを渡します。アプリ自身のプロセスの環境変数は変えません。
 - 中身の形式は tokscale が決め、アプリは読み書きしません。利用状況の集計結果をアプリが書き込むこともありません。
@@ -71,7 +75,7 @@
 
 ## 探索先ファイル
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\local-scan.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。`tokscale clients --json` はログ全体を解析するため実行の負荷が大きく、その結果のうちローカル取得が使う部分だけを保存して、起動のたびに実行しないようにします。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\local-scan.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。`tokscale clients --json` はログ全体を解析するため実行の負荷が大きく、その結果のうちローカル取得が使う部分だけを保存して、起動のたびに実行しないようにします。
 
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
@@ -87,7 +91,7 @@
 
 ## 追加した表示スタイル
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\styles\<id>\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `styles\<id>\` に置きます。`<id>` は、そのスタイルの `theme.json` の `id` です。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\styles\<id>\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `styles\<id>\` に置きます。`<id>` は、そのスタイルの `theme.json` の `id` です。
 
 組み込みの[標準スタイル](../architecture.md#style-contract)は、このディレクトリには置きません。ビルドに含まれる定義のままです。
 

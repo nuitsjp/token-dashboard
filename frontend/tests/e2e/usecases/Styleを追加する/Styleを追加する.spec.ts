@@ -13,9 +13,9 @@ import type { FrameRequest, RecordedFrame } from '../../../../bindings/token-mon
 // Opens the desktop folder dialog, so it runs only when STYLE_E2E=1. The development
 // build in bin/ is required: the production build has no remote debugging port.
 const root = resolve(import.meta.dirname, '../../../../..');
-const exe = join(root, 'bin', process.platform === 'win32' ? 'token-monitor-turzx.exe' : 'token-monitor-turzx');
+const exe = join(root, 'bin', process.platform === 'win32' ? 'token-dashboard.exe' : 'token-dashboard');
 const debugPort = '9471';
-const appID = 'io.github.nuitsjp.token-monitor-turzx';
+const appID = 'io.github.nuitsjp.token-dashboard';
 // CDP contexts belong to the native app and disappear during the restart under test.
 test.use({ trace: 'off' });
 
@@ -194,7 +194,7 @@ function stats(remaining: number) {
 for (const small of [true, false]) test(`外部スタイルを取り込み、適用と再起動で復元する (${small ? '3.5' : '9.2'}インチ) @style-import`, async () => {
   test.skip(process.env.STYLE_E2E !== '1' || process.platform !== 'win32', 'native folder dialog; node scripts/run.mjs test:styles');
   test.setTimeout(240_000);
-  expect(powershell('@(Get-Process token-monitor-turzx -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
+  expect(powershell('@(Get-Process token-dashboard -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
   const work = mkdtempSync(join(tmpdir(), 'turzx-add-style-e2e-'));
   const dataDir = join(work, 'data');
   const selected = small ? samples : largeStyles;

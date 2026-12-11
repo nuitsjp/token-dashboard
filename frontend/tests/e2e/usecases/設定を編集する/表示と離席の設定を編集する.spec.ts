@@ -26,7 +26,7 @@ test('Settings 画面で Cycle・Cycle time・Away time を Save なしで保存
     await test.step('手順1', async () => {
       // Settings is the last item of the menu. Separate cards hold 9.2-inch and common settings, and nothing
       // has been changed yet: Cycle is off, the time is 10 seconds and Away time is 10 minutes.
-      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Display', 'Styles', 'Connection', 'Settings']);
+      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Display', 'Dashboard', 'Styles', 'Connection', 'Settings']);
       await page.getByRole('link', { name: 'Settings' }).click();
       await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');

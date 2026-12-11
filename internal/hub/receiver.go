@@ -1,4 +1,4 @@
-// Package hub receives the latest statistics from a Token Monitor Hub over SSE.
+// Package hub receives the latest statistics from a Token Dashboard Hub over SSE (/api/v1/stream).
 package hub
 
 import (
@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/usage"
 )
 
@@ -24,17 +25,25 @@ const (
 	idleTimeout = 90 * time.Second
 )
 
-// Receiver keeps one stream open and puts every snapshot and stats into the state.
+// Receiver keeps one stream open to a Token Dashboard Hub and publishes aggregated usage into state.
 type Receiver struct {
 	connection func() (url, token string, err error)
 	state      *usage.State
 	logger     *slog.Logger
 	client     *http.Client
 	restart    chan struct{}
+	now        func() time.Time
 }
 
 func New(connection func() (string, string, error), state *usage.State, logger *slog.Logger) *Receiver {
-	return &Receiver{connection: connection, state: state, logger: logger, client: &http.Client{}, restart: make(chan struct{}, 1)}
+	return &Receiver{
+		connection: connection,
+		state:      state,
+		logger:     logger,
+		client:     &http.Client{},
+		restart:    make(chan struct{}, 1),
+		now:        time.Now,
+	}
 }
 
 // Restart reconnects with the current connection settings, e.g. after they were saved.
@@ -89,24 +98,24 @@ func (r *Receiver) sleep(ctx context.Context, wait time.Duration) bool {
 var errNotConfigured = errors.New("hub connection is not configured")
 
 // receive reads one stream until it fails, stalls or a restart is requested (nil error).
-// received reports whether a snapshot or stats arrived. Errors never contain the URL or token.
+// received reports whether a snapshot or update arrived. Errors never contain the URL or token.
 func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 	base, token, err := r.connection()
 	if err != nil {
 		return false, fmt.Errorf("settings: %w", err)
 	}
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" || token == "" {
 		return false, errNotConfigured
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/stats/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/stream", nil)
 	if err != nil {
 		return false, errors.New("invalid hub URL")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("x-token-monitor-stream", "2")
 	idle := time.AfterFunc(idleTimeout, func() { cancel(errStalled) })
 	defer idle.Stop()
 	go func() {
@@ -125,26 +134,92 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 		return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 32*1024), 16*1024*1024)
+	scanner.Buffer(make([]byte, 32*1024), 32*1024*1024)
+
 	var event string
 	var data bytes.Buffer
 	var lastStats *usage.Stats
+	var hubID string
+	nodes := make(map[string]hubstore.NodeSnapshot)
+	var mergedLimits hubstore.Limits
+
+	publish := func(force bool) {
+		nodeList := make([]hubstore.NodeSnapshot, 0, len(nodes))
+		for _, n := range nodes {
+			nodeList = append(nodeList, n)
+		}
+		stats := usage.BuildStatsFromHub(hubID, nodeList, mergedLimits, r.now())
+		if force || lastStats == nil || !sameDisplayStats(lastStats, stats) {
+			r.state.Set(stats)
+			lastStats = stats
+		}
+	}
+
 	for scanner.Scan() {
 		idle.Reset(idleTimeout)
 		line := scanner.Text()
 		switch {
 		case line == "":
-			if event == "snapshot" || event == "stats" {
-				var msg struct {
-					Stats *usage.Stats `json:"stats"`
+			switch event {
+			case "snapshot":
+				var msg hubstore.StreamSnapshot
+				if err := json.Unmarshal(data.Bytes(), &msg); err != nil {
+					return received, errors.New("invalid snapshot event")
 				}
-				if err := json.Unmarshal(data.Bytes(), &msg); err != nil || msg.Stats == nil {
-					return received, fmt.Errorf("invalid %s event", event)
+				hubID = msg.HubID
+				nodes = make(map[string]hubstore.NodeSnapshot, len(msg.Nodes))
+				for _, n := range msg.Nodes {
+					if n.Days == nil {
+						n.Days = make(map[string]hubstore.DailyUsage)
+					}
+					nodes[n.NodeID] = n
 				}
-				if event == "snapshot" || lastStats == nil || !reflect.DeepEqual(lastStats, msg.Stats) {
-					r.state.Set(msg.Stats)
-					lastStats = msg.Stats
+				mergedLimits = msg.Limits
+				publish(true)
+				received = true
+			case "update":
+				var msg hubstore.StreamUpdate
+				if err := json.Unmarshal(data.Bytes(), &msg); err != nil {
+					return received, errors.New("invalid update event")
 				}
+				if msg.HubID != "" {
+					hubID = msg.HubID
+				}
+				for _, delta := range msg.Nodes {
+					cur, exists := nodes[delta.NodeID]
+					if !exists {
+						if delta.Days == nil {
+							delta.Days = make(map[string]hubstore.DailyUsage)
+						}
+						nodes[delta.NodeID] = delta
+						continue
+					}
+					if delta.NodeName != "" {
+						cur.NodeName = delta.NodeName
+					}
+					if delta.Timezone != "" {
+						cur.Timezone = delta.Timezone
+					}
+					cur.Via = delta.Via
+					cur.UpdatedAt = delta.UpdatedAt
+					cur.LastSeenAt = delta.LastSeenAt
+					if cur.Days == nil {
+						cur.Days = make(map[string]hubstore.DailyUsage)
+					}
+					for d, u := range delta.Days {
+						cur.Days[d] = u
+					}
+					if delta.Limits != nil {
+						cur.Limits = delta.Limits
+						cur.LimitsUpdatedAt = delta.LimitsUpdatedAt
+					}
+					if delta.BurnRate != nil {
+						cur.BurnRate = delta.BurnRate
+					}
+					nodes[delta.NodeID] = cur
+				}
+				mergedLimits = msg.Limits
+				publish(false)
 				received = true
 			}
 			event = ""
@@ -159,6 +234,25 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 		}
 	}
 	return received, streamError(ctx, "stream ended")
+}
+
+func sameDisplayStats(a, b *usage.Stats) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if !reflect.DeepEqual(a.Periods, b.Periods) || !reflect.DeepEqual(a.Limits, b.Limits) {
+		return false
+	}
+	if (a.Details == nil) != (b.Details == nil) {
+		return false
+	}
+	if a.Details == nil {
+		return true
+	}
+	// Compare rich details ignoring only GeneratedAt timestamps.
+	da, db := *a.Details, *b.Details
+	da.GeneratedAt, db.GeneratedAt = time.Time{}, time.Time{}
+	return reflect.DeepEqual(da, db)
 }
 
 var (

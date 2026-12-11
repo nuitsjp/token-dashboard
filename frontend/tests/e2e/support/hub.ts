@@ -1,13 +1,124 @@
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-// A controllable stand-in for the Token Monitor Hub SSE endpoint.
+interface LegacyPeriod {
+  totalTokens?: number;
+  costUsd?: number;
+  clients?: Record<string, number>;
+  clientCosts?: Record<string, number>;
+}
+
+interface LegacyStats {
+  periods?: {
+    today?: LegacyPeriod;
+    month?: LegacyPeriod;
+    allTime?: LegacyPeriod;
+  };
+  limits?: {
+    providers?: unknown[];
+  };
+}
+
+function localDateStrings(now: Date) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const today = `${y}-${m}-${d}`;
+  const monthOther = d === '01' ? `${y}-${m}-02` : `${y}-${m}-01`;
+  const allOther = `${y - 1}-01-01`;
+  return { today, monthOther, allOther };
+}
+
+function buildClientsMap(clients?: Record<string, number>, costs?: Record<string, number>) {
+  if (!clients && !costs) return undefined;
+  const keys = new Set([...Object.keys(clients ?? {}), ...Object.keys(costs ?? {})]);
+  if (keys.size === 0) return undefined;
+  const out: Record<string, { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number }; costUsd: number }> = {};
+  for (const k of keys) {
+    out[k] = {
+      tokens: { input: Math.max(0, clients?.[k] ?? 0), output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      costUsd: Math.max(0, costs?.[k] ?? 0),
+    };
+  }
+  return out;
+}
+
+function diffRecord(hi?: Record<string, number>, lo?: Record<string, number>) {
+  if (!hi && !lo) return undefined;
+  const out: Record<string, number> = {};
+  for (const k of new Set([...Object.keys(hi ?? {}), ...Object.keys(lo ?? {})])) {
+    const v = (hi?.[k] ?? 0) - (lo?.[k] ?? 0);
+    if (v > 0) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function toV1Snapshot(stats: LegacyStats) {
+  const now = new Date();
+  const { today, monthOther, allOther } = localDateStrings(now);
+  const t = stats.periods?.today ?? {};
+  const m = stats.periods?.month ?? t;
+  const a = stats.periods?.allTime ?? m;
+
+  const days: Record<string, unknown> = {};
+  days[today] = {
+    tokens: { input: Math.max(0, t.totalTokens ?? 0), output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+    costUsd: Math.max(0, t.costUsd ?? 0),
+    clients: buildClientsMap(t.clients, t.clientCosts),
+  };
+
+  const monthTokens = Math.max(0, (m.totalTokens ?? 0) - (t.totalTokens ?? 0));
+  const monthCost = Math.max(0, (m.costUsd ?? 0) - (t.costUsd ?? 0));
+  const monthClients = buildClientsMap(diffRecord(m.clients, t.clients), diffRecord(m.clientCosts, t.clientCosts));
+  if (monthTokens > 0 || monthCost > 0 || monthClients) {
+    days[monthOther] = {
+      tokens: { input: monthTokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      costUsd: monthCost,
+      clients: monthClients,
+    };
+  }
+
+  const allTokens = Math.max(0, (a.totalTokens ?? 0) - (m.totalTokens ?? 0));
+  const allCost = Math.max(0, (a.costUsd ?? 0) - (m.costUsd ?? 0));
+  const allClients = buildClientsMap(diffRecord(a.clients, m.clients), diffRecord(a.clientCosts, m.clientCosts));
+  if (allTokens > 0 || allCost > 0 || allClients) {
+    days[allOther] = {
+      tokens: { input: allTokens, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      costUsd: allCost,
+      clients: allClients,
+    };
+  }
+
+  const iso = now.toISOString();
+  const limits = { providers: stats.limits?.providers ?? [] };
+  return {
+    hubId: 'test-hub',
+    generatedAt: iso,
+    nodes: [{
+      schemaVersion: 1,
+      nodeId: 'test-node',
+      nodeName: 'Test Node',
+      updatedAt: iso,
+      lastSeenAt: iso,
+      days,
+      limitsUpdatedAt: iso,
+      limits,
+    }],
+    limits,
+  };
+}
+
+// A controllable stand-in for the Token Dashboard Hub SSE endpoint (/api/v1/stream).
 export async function startHub() {
   const streams = new Set<ServerResponse>();
   const requests: { path: string; headers: IncomingHttpHeaders }[] = [];
   const server = createServer((req, res) => {
     requests.push({ path: req.url ?? '', headers: req.headers });
-    if (req.url !== '/api/stats/stream') { res.writeHead(404).end(); return; }
+    if (req.url === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: 'ok', hubId: 'test-hub' }));
+      return;
+    }
+    if (req.url !== '/api/v1/stream') { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     res.write(': connected\n\n');
     streams.add(res);
@@ -18,9 +129,14 @@ export async function startHub() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
     streams: () => streams.size,
-    send(type: 'snapshot' | 'stats', stats: unknown) {
-      const data = JSON.stringify({ type, reason: type, stats, at: new Date().toISOString() });
-      for (const res of streams) res.write(`event: ${type}\ndata: ${data}\n\n`);
+    send(_type: 'snapshot' | 'stats', stats: unknown) {
+      const payload = toV1Snapshot((stats ?? {}) as LegacyStats);
+      const data = JSON.stringify(payload);
+      for (const res of streams) res.write(`event: snapshot\ndata: ${data}\n\n`);
+    },
+    sendV1(event: 'snapshot' | 'update', payload: unknown) {
+      const data = JSON.stringify(payload);
+      for (const res of streams) res.write(`event: ${event}\ndata: ${data}\n\n`);
     },
     close: () => new Promise<void>(done => { for (const res of streams) res.destroy(); server.close(() => done()); }),
   };

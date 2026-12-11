@@ -52,6 +52,9 @@ type View struct {
 	CompatibleThemeIDs []string              `json:"compatibleThemeIDs"`
 	Generation         uint64                `json:"generation"`
 	OutputWarning      string                `json:"outputWarning"`
+	Roles              RolesView             `json:"roles"`
+	Widget             WidgetConfig          `json:"widget"`
+	Notifications      NotificationConfig    `json:"notifications"`
 }
 
 // Bounds and default of the time without input that counts as away, in minutes.
@@ -82,8 +85,11 @@ type SaveRequest struct {
 	// A zero ServiceCycleSeconds keeps the current 3.5-inch interval.
 	ServiceCycleSeconds int `json:"serviceCycleSeconds"`
 	// A zero AwayMinutes keeps the current value.
-	AwayMinutes  int                   `json:"awayMinutes"`
-	Presentation *display.Presentation `json:"presentation"`
+	AwayMinutes   int                   `json:"awayMinutes"`
+	Presentation  *display.Presentation `json:"presentation"`
+	Roles         *RolesSave            `json:"roles,omitempty"`
+	Widget        *WidgetConfig         `json:"widget,omitempty"`
+	Notifications *NotificationConfig   `json:"notifications,omitempty"`
 }
 
 // file is the on-disk format described in docs/design/data.md.
@@ -102,8 +108,12 @@ type file struct {
 	// ServiceCycleSeconds is shared by the service display layouts, independent of CycleSeconds.
 	ServiceCycleSeconds int `json:"serviceCycleSeconds,omitempty"`
 	// AwayMinutes absent means DefaultAwayMinutes.
-	AwayMinutes  int                   `json:"awayMinutes,omitempty"`
-	Presentation *display.Presentation `json:"presentation,omitempty"`
+	AwayMinutes   int                   `json:"awayMinutes,omitempty"`
+	Presentation  *display.Presentation `json:"presentation,omitempty"`
+	Roles         *storedRoles          `json:"roles,omitempty"`
+	RolesSecrets  string                `json:"rolesSecrets,omitempty"`
+	Widget        *WidgetConfig         `json:"widget,omitempty"`
+	Notifications *NotificationConfig   `json:"notifications,omitempty"`
 }
 
 type connection struct {
@@ -121,6 +131,12 @@ type Service struct {
 	OnSaved func()
 	// OnDisplaySaved tells the display that the style or the cycling changed. It must not block.
 	OnDisplaySaved func()
+	// OnRolesSaved tells the runtime that Collector/Built-in Hub/Upstream settings changed.
+	OnRolesSaved func()
+	// OnWidgetSaved tells the desktop shell to open, close, or update the mini widget window.
+	OnWidgetSaved func()
+	// OnNotificationsSaved tells the alert engine that notification rules changed.
+	OnNotificationsSaved func()
 
 	// awayMinutes is the saved value once it is known, so the presence watcher need not read the file
 	// every second.
@@ -253,7 +269,42 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		fields["awayMinutes"] = fmt.Sprintf("Enter %d to %d minutes.", MinAwayMinutes, MaxAwayMinutes)
 	}
 	next := file{Source: req.Source, Connection: saved.Connection, DisplayID: req.DisplayID, LimitStyle: saved.LimitStyle, HiddenLimits: saved.HiddenLimits,
-		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, Presentation: display.ClonePresentation(saved.Presentation)}
+		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, Presentation: display.ClonePresentation(saved.Presentation),
+		Roles: saved.Roles, RolesSecrets: saved.RolesSecrets, Widget: saved.Widget, Notifications: saved.Notifications}
+	prevRolesSec, _ := s.readRolesSecrets(saved.RolesSecrets)
+	nextRolesSec := prevRolesSec
+	if req.Roles != nil {
+		validatedRoles, updatedSec := validateRolesSave(req.Roles, prevRolesSec, fields)
+		next.Roles = &validatedRoles
+		nextRolesSec = updatedSec
+	}
+	if req.Widget != nil {
+		w := *req.Widget
+		if w.Mode == "" {
+			w.Mode = "compact"
+		}
+		if w.Mode != "compact" && w.Mode != "theme" {
+			fields["widget.mode"] = "Choose compact or theme."
+		} else {
+			next.Widget = &w
+		}
+	}
+	if req.Notifications != nil {
+		n := *req.Notifications
+		if n.LimitWarnPercent < 1 || n.LimitWarnPercent > 99 {
+			fields["notifications.limitWarnPercent"] = "Enter 1 to 99."
+		}
+		if n.LimitCriticalPercent < 1 || n.LimitCriticalPercent > 99 {
+			fields["notifications.limitCriticalPercent"] = "Enter 1 to 99."
+		}
+		if n.DailyCostLimitUSD < 0 {
+			fields["notifications.dailyCostLimitUsd"] = "Enter 0 or greater."
+		}
+		if n.NodeOfflineMinutes < 0 || n.NodeOfflineMinutes > 1440 {
+			fields["notifications.nodeOfflineMinutes"] = "Enter 0 to 1440 minutes."
+		}
+		next.Notifications = &n
+	}
 	if req.AwayMinutes != 0 {
 		next.AwayMinutes = req.AwayMinutes
 	}
@@ -314,10 +365,20 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		}
 		next.Connection = base64.StdEncoding.EncodeToString(sealed)
 	}
+	if req.Roles != nil {
+		sealedRoles, err := s.sealRolesSecrets(nextRolesSec)
+		if err != nil {
+			return View{}, err
+		}
+		next.RolesSecrets = sealedRoles
+	}
 	if err := s.write(next); err != nil {
 		return View{}, err
 	}
 	presentationChanged := !reflect.DeepEqual(next.Presentation, saved.Presentation)
+	rolesChanged := !reflect.DeepEqual(next.Roles, saved.Roles) || nextRolesSec != prevRolesSec
+	widgetChanged := !reflect.DeepEqual(widgetOf(next), widgetOf(saved))
+	notificationsChanged := !reflect.DeepEqual(notificationsOf(next), notificationsOf(saved))
 	s.generation++
 	s.awayKnown, s.awayMinutes = true, awayMinutesOf(next)
 	s.logger.Info("settings_saved")
@@ -325,6 +386,15 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	// must not interrupt reading, which would blank the image until the next usage arrives.
 	if s.OnSaved != nil && (next.Source != saved.Source || (next.Source == "Hub" && conn != before)) {
 		s.OnSaved()
+	}
+	if rolesChanged && s.OnRolesSaved != nil {
+		s.OnRolesSaved()
+	}
+	if widgetChanged && s.OnWidgetSaved != nil {
+		s.OnWidgetSaved()
+	}
+	if notificationsChanged && s.OnNotificationsSaved != nil {
+		s.OnNotificationsSaved()
 	}
 	if (styleOf(next) != styleOf(saved) || next.Cycle != saved.Cycle || cycleSecondsOf(next) != cycleSecondsOf(saved) || serviceCycleSecondsOf(next) != serviceCycleSecondsOf(saved) || s.themes != nil && (themeID(next.LimitStyle) != themeID(saved.LimitStyle) || presentationChanged || next.DisplayID != saved.DisplayID)) && s.OnDisplaySaved != nil {
 		s.OnDisplaySaved()
@@ -408,6 +478,34 @@ func cloneFile(in file) file {
 		out.HiddenLimits = slices.Clone(in.HiddenLimits)
 	}
 	out.Presentation = display.ClonePresentation(in.Presentation)
+	if in.Roles != nil {
+		r := *in.Roles
+		if r.CollectorEnabled != nil {
+			v := *r.CollectorEnabled
+			r.CollectorEnabled = &v
+		}
+		if r.CollectLimits != nil {
+			v := *r.CollectLimits
+			r.CollectLimits = &v
+		}
+		out.Roles = &r
+	}
+	if in.Widget != nil {
+		w := *in.Widget
+		if w.X != nil {
+			v := *w.X
+			w.X = &v
+		}
+		if w.Y != nil {
+			v := *w.Y
+			w.Y = &v
+		}
+		out.Widget = &w
+	}
+	if in.Notifications != nil {
+		n := *in.Notifications
+		out.Notifications = &n
+	}
 	return out
 }
 

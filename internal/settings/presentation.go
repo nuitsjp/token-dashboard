@@ -118,6 +118,10 @@ func DisplayConfiguration(s *Service) (display.Configuration, error) {
 
 func (s *Service) view(saved file, conn connection, devices []turzx.Device) View {
 	view := viewOf(saved, conn, devices)
+	rolesSec, _ := s.readRolesSecrets(saved.RolesSecrets)
+	view.Roles = rolesViewOf(saved, rolesSec)
+	view.Widget = widgetOf(saved)
+	view.Notifications = notificationsOf(saved)
 	if s.themes == nil {
 		return view
 	}
