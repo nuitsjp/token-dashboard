@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,9 +112,10 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 
 	now := s.now().UTC()
 	type stagedNode struct {
-		merged NodeSnapshot
-		delta  NodeSnapshot
-		data   []byte
+		merged             NodeSnapshot
+		delta              NodeSnapshot
+		data               []byte
+		path, temp, backup string
 	}
 	staged := make([]stagedNode, 0, len(req.Nodes))
 	for _, in := range req.Nodes {
@@ -128,31 +130,63 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 	}
 
 	// Write and sync all temp files before renaming so write errors leave existing files and memory untouched.
-	tempPaths := make([]string, len(staged))
-	cleanupTemps := func() {
-		for _, p := range tempPaths {
-			if p != "" {
-				_ = os.Remove(p)
+	defer func() {
+		for _, item := range staged {
+			if item.temp != "" {
+				_ = os.Remove(item.temp)
+			}
+			if item.backup != "" {
+				_ = os.Remove(item.backup)
 			}
 		}
-	}
-	for i, item := range staged {
-		tmpPath, err := writeTempFile(s.nodesDir, item.merged.NodeID, item.data)
+	}()
+	for i := range staged {
+		item := &staged[i]
+		id := item.merged.NodeID
+		item.path = filepath.Join(s.nodesDir, id+".json")
+		tmp, err := writeTempFile(s.nodesDir, id, item.data)
 		if err != nil {
-			cleanupTemps()
 			return StreamUpdate{}, err
 		}
-		tempPaths[i] = tmpPath
+		item.temp = tmp
+		// Only a later replacement can require rolling this one back.
+		if i == len(staged)-1 {
+			continue
+		}
+		previous, err := os.ReadFile(item.path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return StreamUpdate{}, fmt.Errorf("read node %s for rollback: %w", id, err)
+		}
+		item.backup, err = writeTempFile(s.nodesDir, "backup-"+id, previous)
+		if err != nil {
+			return StreamUpdate{}, err
+		}
 	}
 
-	committedDeltas := make([]NodeSnapshot, 0, len(staged))
 	for i, item := range staged {
-		finalPath := filepath.Join(s.nodesDir, item.merged.NodeID+".json")
-		if err := os.Rename(tempPaths[i], finalPath); err != nil {
-			cleanupTemps()
-			return StreamUpdate{}, fmt.Errorf("commit node file %s: %w", item.merged.NodeID, err)
+		if err := os.Rename(item.temp, item.path); err != nil {
+			failure := fmt.Errorf("commit node file %s: %w", item.merged.NodeID, err)
+			for j := i - 1; j >= 0; j-- {
+				prev := &staged[j]
+				if prev.backup == "" {
+					err = os.Remove(prev.path)
+				} else {
+					err = os.Rename(prev.backup, prev.path)
+					prev.backup = "" // Keep the backup on disk if restore itself failed.
+				}
+				if err != nil {
+					failure = errors.Join(failure, fmt.Errorf("rollback node %s: %w", prev.merged.NodeID, err))
+				}
+			}
+			return StreamUpdate{}, failure
 		}
-		tempPaths[i] = ""
+		staged[i].temp = ""
+	}
+	committedDeltas := make([]NodeSnapshot, 0, len(staged))
+	for _, item := range staged {
 		s.nodes[item.merged.NodeID] = item.merged
 		committedDeltas = append(committedDeltas, item.delta)
 	}

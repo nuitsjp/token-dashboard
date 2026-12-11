@@ -1,9 +1,11 @@
 package hubstore
 
 import (
+	"bytes"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -223,6 +225,62 @@ func TestOpenCleansTempFilesAndFailsOnCorruptNodeFile(t *testing.T) {
 	}
 	if _, err := Open(dir, "home-ubuntu"); err == nil {
 		t.Fatalf("expected Open to fail on corrupt node JSON")
+	}
+}
+
+func TestStoreIngestRollsBackWhenLaterNodeReplacementFails(t *testing.T) {
+	store, err := Open(t.TempDir(), "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	existing := NodeSnapshot{NodeID: "existing", UpdatedAt: now, Days: map[string]DailyUsage{}}
+	if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{existing}}); err != nil {
+		t.Fatal(err)
+	}
+	originalPath := filepath.Join(store.nodesDir, "existing.json")
+	original, err := os.ReadFile(originalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, updates, unsubscribe := store.Subscribe()
+	defer unsubscribe()
+
+	// A directory at the final destination makes the third rename fail.
+	blocked := filepath.Join(store.nodesDir, "blocked.json")
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	existing.NodeName = "changed"
+	request := IngestRequest{Nodes: []NodeSnapshot{
+		existing,
+		{NodeID: "new", UpdatedAt: now, Days: map[string]DailyUsage{}},
+		{NodeID: "blocked", UpdatedAt: now, Days: map[string]DailyUsage{}},
+	}}
+	if _, err := store.Ingest(request); err == nil {
+		t.Fatal("expected replacement failure")
+	}
+	after := store.Snapshot()
+	if len(updates) != 0 || !reflect.DeepEqual(before.Nodes, after.Nodes) || !reflect.DeepEqual(before.Limits, after.Limits) {
+		t.Fatal("failed request changed memory or reached subscribers")
+	}
+	if data, err := os.ReadFile(originalPath); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("existing file not restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store.nodesDir, "new.json")); !os.IsNotExist(err) {
+		t.Fatalf("new file was not rolled back: %v", err)
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Ingest(request); err != nil {
+		t.Fatal(err)
+	}
+	if len(updates) != 1 || len((<-updates).Nodes) != 3 {
+		t.Fatal("expected a single complete update")
+	}
+	if files, err := os.ReadDir(store.nodesDir); err != nil || len(files) != 3 {
+		t.Fatalf("unexpected files after retry: %v, %v", files, err)
 	}
 }
 
