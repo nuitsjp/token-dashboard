@@ -17,6 +17,7 @@ import (
 	"token-monitor-turzx/internal/agentconfig"
 	"token-monitor-turzx/internal/hubserver"
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/hubupstream"
 )
 
 var buildVersion = "1.0.0-dev"
@@ -47,7 +48,14 @@ func run(args []string) error {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	logger.Info("agent_starting", "version", buildVersion, "os", runtime.GOOS, "arch", runtime.GOARCH, "hubEnabled", cfg.Hub.Enabled, "hubId", cfg.HubID)
+	logger.Info("agent_starting",
+		"version", buildVersion,
+		"os", runtime.GOOS,
+		"arch", runtime.GOARCH,
+		"hubEnabled", cfg.Hub.Enabled,
+		"upstreamEnabled", cfg.Upstream.Enabled,
+		"hubId", cfg.HubID,
+	)
 
 	store, err := hubstore.Open(cfg.DataDir, cfg.HubID)
 	if err != nil {
@@ -61,6 +69,18 @@ func run(args []string) error {
 		return err
 	}
 
+	var forwarder *hubupstream.Forwarder
+	if cfg.Upstream.Enabled {
+		forwarder, err = hubupstream.New(hubupstream.Config{
+			BaseURL:     cfg.Upstream.URL,
+			IngestToken: cfg.Upstream.IngestToken,
+			HubID:       cfg.HubID,
+		}, store, logger)
+		if err != nil {
+			return err
+		}
+	}
+
 	ln, err := net.Listen("tcp", cfg.Hub.Listen)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.Hub.Listen, err)
@@ -68,6 +88,15 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	var forwarderDone chan struct{}
+	if forwarder != nil {
+		forwarderDone = make(chan struct{})
+		go func() {
+			defer close(forwarderDone)
+			forwarder.Run(ctx)
+		}()
+	}
 
 	httpSrv := &http.Server{
 		Handler:           hubSrv.Handler(),
@@ -86,16 +115,23 @@ func run(args []string) error {
 		errCh <- nil
 	}()
 
+	var runErr error
 	select {
 	case serveErr := <-errCh:
-		return serveErr
+		stop()
+		runErr = serveErr
 	case <-ctx.Done():
 		logger.Info("agent_stopping")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shutdown http server: %w", err)
+			runErr = fmt.Errorf("shutdown http server: %w", err)
+		} else {
+			runErr = <-errCh
 		}
-		return <-errCh
 	}
+	if forwarderDone != nil {
+		<-forwarderDone
+	}
+	return runErr
 }

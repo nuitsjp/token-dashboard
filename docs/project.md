@@ -195,3 +195,5 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 2. `Authorization: Bearer <readToken>` で `GET /api/v1/stream` へ接続し、空の `snapshot` イベントを受信します。
 3. `Authorization: Bearer <ingestToken>` で `POST /api/v1/ingest` へ2ノード分の複数日データと同一アカウント利用枠を送信し、`202 Accepted`、`<dataDir>/hub/nodes/<nodeId>.json` の生成、最新取得時刻の利用枠統合、および `update` イベント配信を確認します。
 4. 過去日を省いた当日更新分を再送しても過去日レコードが維持されること、誤認証（`401`）と循環 `via`（`409`）が拒否されること、再起動後の `GET /api/v1/stream` の初回 `snapshot` で全ノードの全履歴が復元されることを確認します。Ctrl+C で終了します。
+
+Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と SSE 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `409` で拒否されても後続の正常転送が継続することを確認します。

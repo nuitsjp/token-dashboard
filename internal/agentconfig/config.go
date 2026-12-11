@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -12,8 +13,9 @@ import (
 )
 
 const (
-	EnvIngestToken = "TOKEN_DASHBOARD_INGEST_TOKEN"
-	EnvReadToken   = "TOKEN_DASHBOARD_READ_TOKEN"
+	EnvIngestToken         = "TOKEN_DASHBOARD_INGEST_TOKEN"
+	EnvReadToken           = "TOKEN_DASHBOARD_READ_TOKEN"
+	EnvUpstreamIngestToken = "TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN"
 )
 
 // Config represents the JSON configuration file of token-dashboard-agent.
@@ -21,6 +23,7 @@ type Config struct {
 	HubID     string          `json:"hubId"`
 	DataDir   string          `json:"dataDir"`
 	Hub       HubConfig       `json:"hub"`
+	Upstream  UpstreamConfig  `json:"upstream"`
 	Collector CollectorConfig `json:"collector"`
 }
 
@@ -30,6 +33,13 @@ type HubConfig struct {
 	Listen      string `json:"listen"`
 	IngestToken string `json:"ingestToken"`
 	ReadToken   string `json:"readToken"`
+}
+
+// UpstreamConfig controls Outbound Push forwarding to an upstream Hub.
+type UpstreamConfig struct {
+	Enabled     bool   `json:"enabled"`
+	URL         string `json:"url"`
+	IngestToken string `json:"ingestToken"`
 }
 
 // CollectorConfig controls local usage collection.
@@ -57,7 +67,7 @@ func Load(path string) (Config, error) {
 	}
 
 	// Enforce 0600 on Unix/Linux when any token is stored directly in the config file.
-	if cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" {
+	if cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" || cfg.Upstream.IngestToken != "" {
 		if err := checkSecretFilePermissions(info); err != nil {
 			return Config{}, err
 		}
@@ -69,14 +79,17 @@ func Load(path string) (Config, error) {
 	if v := os.Getenv(EnvReadToken); v != "" {
 		cfg.Hub.ReadToken = v
 	}
+	if v := os.Getenv(EnvUpstreamIngestToken); v != "" {
+		cfg.Upstream.IngestToken = v
+	}
 
-	if err := validate(cfg); err != nil {
+	if err := validate(&cfg); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
 }
 
-func validate(cfg Config) error {
+func validate(cfg *Config) error {
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return errors.New("config: dataDir is required")
 	}
@@ -94,5 +107,27 @@ func validate(cfg Config) error {
 			return errors.New("config: hub.ingestToken and hub.readToken are required when hub.enabled is true")
 		}
 	}
+	if cfg.Upstream.Enabled {
+		normalized, err := normalizeUpstreamURL(cfg.Upstream.URL)
+		if err != nil {
+			return err
+		}
+		cfg.Upstream.URL = normalized
+		if cfg.Upstream.IngestToken == "" {
+			return errors.New("config: upstream.ingestToken is required when upstream.enabled is true")
+		}
+	}
 	return nil
+}
+
+func normalizeUpstreamURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("config: upstream.url is required when upstream.enabled is true")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return "", errors.New("config: upstream.url must be a valid http or https URL")
+	}
+	return strings.TrimRight(trimmed, "/"), nil
 }
