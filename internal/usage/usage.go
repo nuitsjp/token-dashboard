@@ -160,10 +160,6 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 	clientMap := make(map[string]*ClientSummary)
 	var allTokens TokenBreakdown
 	var nodeSummaries []NodeSummary
-	var aggBurnTokensPerMin float64
-	var aggBurnCostPerHour float64
-	var hasBurn bool
-	var onlineCount int
 
 	addPeriod := func(p *Period, tokens TokenBreakdown, cost float64, clients map[string]hubstore.Breakdown) {
 		p.TotalTokens += tokens.TotalWithoutReasoning()
@@ -194,10 +190,6 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 		if lastSeen.IsZero() {
 			lastSeen = n.UpdatedAt
 		}
-		status := nodeStatus(lastSeen, now)
-		if status == "online" {
-			onlineCount++
-		}
 		ns := NodeSummary{
 			NodeID:     n.NodeID,
 			NodeName:   name,
@@ -205,20 +197,13 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			Via:        append([]string(nil), n.Via...),
 			UpdatedAt:  n.UpdatedAt,
 			LastSeenAt: lastSeen,
-			Status:     status,
 		}
 		if n.BurnRate != nil {
-			br := &BurnRate{
+			ns.BurnRate = &BurnRate{
 				TokensPerMin:   n.BurnRate.TokensPerMin,
 				CostUSDPerHour: n.BurnRate.CostUSDPerHour,
 				WindowMinutes:  n.BurnRate.WindowMinutes,
 				ComputedAt:     n.BurnRate.ComputedAt,
-			}
-			ns.BurnRate = br
-			if status == "online" {
-				aggBurnTokensPerMin += br.TokensPerMin
-				aggBurnCostPerHour += br.CostUSDPerHour
-				hasBurn = true
 			}
 		}
 
@@ -330,17 +315,7 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 		cacheHitRate = float64(allTokens.CacheRead) / float64(denom) * 100.0
 	}
 
-	var totalBurn *BurnRate
-	if hasBurn {
-		totalBurn = &BurnRate{
-			TokensPerMin:   aggBurnTokensPerMin,
-			CostUSDPerHour: aggBurnCostPerHour,
-			WindowMinutes:  15,
-			ComputedAt:     now.UTC(),
-		}
-	}
-
-	return &Stats{
+	stats := &Stats{
 		Periods: periods,
 		Limits:  FromStoreLimits(mergedLimits),
 		Details: &Details{
@@ -352,10 +327,52 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			Clients:      clients,
 			Tokens:       allTokens,
 			CacheHitRate: cacheHitRate,
-			BurnRate:     totalBurn,
-			OnlineNodes:  onlineCount,
 			TotalNodes:   len(nodeSummaries),
 		},
+	}
+	stats.Details.updateActivity(now)
+	return stats
+}
+
+func (d *Details) updateActivity(now time.Time) {
+	d.OnlineNodes = 0
+	d.BurnRate = nil
+	for i := range d.Nodes {
+		n := &d.Nodes[i]
+		n.Status = nodeStatus(n.LastSeenAt, now)
+		if n.Status != "online" {
+			continue
+		}
+		d.OnlineNodes++
+		if n.BurnRate == nil {
+			continue
+		}
+		if d.BurnRate == nil {
+			d.BurnRate = &BurnRate{WindowMinutes: 15, ComputedAt: now.UTC()}
+		}
+		d.BurnRate.TokensPerMin += n.BurnRate.TokensPerMin
+		d.BurnRate.CostUSDPerHour += n.BurnRate.CostUSDPerHour
+	}
+}
+
+// RefreshActivity ages Hub nodes even when no node sends another update.
+func (s *State) RefreshActivity(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.latest == nil || s.latest.Details == nil || s.latest.Details.HubID == "" {
+		return
+	}
+	d := *s.latest.Details
+	for _, n := range d.Nodes {
+		if nodeStatus(n.LastSeenAt, now) != n.Status {
+			d.Nodes = slices.Clone(d.Nodes)
+			d.updateActivity(now)
+			next := *s.latest
+			next.Details = &d
+			s.latest = &next
+			s.notifyLocked()
+			return
+		}
 	}
 }
 

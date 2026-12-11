@@ -67,3 +67,50 @@ func TestSaveRolesWidgetAndNotificationsEncryptsSecrets(t *testing.T) {
 		t.Fatalf("decrypted roles mismatch: %+v", rt)
 	}
 }
+
+func TestValidListenAddress(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		valid   bool
+	}{
+		{name: "all interfaces", address: "0.0.0.0:17321", valid: true},
+		{name: "localhost", address: "localhost:17321", valid: true},
+		{name: "empty host", address: ":17321", valid: true},
+		{name: "ipv6 any", address: "[::]:17321", valid: true},
+		{name: "ipv6 loopback", address: "[::1]:0", valid: true},
+		{name: "missing port", address: "127.0.0.1", valid: false},
+		{name: "unbracketed ipv6", address: "::1:17321", valid: false},
+		{name: "non numeric port", address: "127.0.0.1:http", valid: false},
+		{name: "port too large", address: "127.0.0.1:65536", valid: false},
+		{name: "missing host and port", address: "", valid: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validListenAddress(tt.address); got != tt.valid {
+				t.Fatalf("validListenAddress(%q) = %v, want %v", tt.address, got, tt.valid)
+			}
+		})
+	}
+}
+
+func TestSaveRolesRejectsInvalidListenAddress(t *testing.T) {
+	dir := t.TempDir()
+	svc := New(filepath.Join(dir, "settings.json"), "io.github.nuitsjp.token-dashboard", func() ([]turzx.Device, error) { return nil, nil }, slog.Default())
+	_, err := svc.Save(SaveRequest{
+		Source: "Local",
+		Roles: &RolesSave{
+			CollectorEnabled: true,
+			CollectLimits:    true,
+			NodeID:           "work-win-a",
+			HubEnabled:       true,
+			HubID:            "work-hub",
+			HubListen:        "not-an-address",
+			HubIngestToken:   "ingest",
+			HubReadToken:     "read",
+		},
+	})
+	if err == nil {
+		t.Fatal("Save accepted an invalid Hub listen address")
+	}
+}

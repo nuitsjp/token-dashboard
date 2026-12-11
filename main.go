@@ -538,7 +538,8 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 			evaluate()
 		case <-cfgChanged:
 			evaluate()
-		case <-ticker.C:
+		case now := <-ticker.C:
+			state.RefreshActivity(now)
 			evaluate()
 		}
 	}

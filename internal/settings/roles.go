@@ -3,7 +3,10 @@ package settings
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net"
+	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -235,6 +238,28 @@ func (s *Service) sealRolesSecrets(sec rolesSecrets) (string, error) {
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
+// validListenAddress checks the local HTTP listener syntax without resolving a
+// hostname or binding a socket. net.SplitHostPort keeps bracketed IPv6 and
+// empty hosts (":17321") valid; the host is otherwise left for net.Listen to
+// resolve when the role actually starts.
+func validListenAddress(value string) bool {
+	host, port, err := net.SplitHostPort(value)
+	if err != nil {
+		return false
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return false
+	}
+	if strings.ContainsFunc(host, unicode.IsSpace) || strings.ContainsFunc(host, unicode.IsControl) {
+		return false
+	}
+	if strings.Contains(host, ":") {
+		_, err := netip.ParseAddr(host)
+		return err == nil
+	}
+	return true
+}
+
 func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
 	ce := req.CollectorEnabled
 	cl := req.CollectLimits
@@ -275,8 +300,8 @@ func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]
 		if hubstore.ValidateID(hubID) != nil {
 			fields["roles.hubId"] = "Enter a valid hubId (lowercase letters, numbers, '.', '_', '-')."
 		}
-		if hubListen == "" {
-			fields["roles.hubListen"] = "Enter a listen address such as 0.0.0.0:17321."
+		if !validListenAddress(hubListen) {
+			fields["roles.hubListen"] = "Enter a valid host:port address such as 0.0.0.0:17321 or [::]:17321."
 		}
 		if sec.HubIngestToken == "" {
 			fields["roles.hubIngestToken"] = "Enter the Hub ingest token."

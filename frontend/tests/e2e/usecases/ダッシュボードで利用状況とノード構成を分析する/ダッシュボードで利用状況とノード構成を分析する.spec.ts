@@ -92,6 +92,8 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await page.getByRole('link', { name: 'Dashboard' }).click();
       await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
       await expect(page.getByLabel('Today usage')).toContainText('$1.50');
+      await expect(page.getByLabel('All-time usage')).toContainText('18.2K tokens');
+      await expect(page.getByLabel('All-time usage')).toContainText('$2.15');
       await expect(page.getByLabel('Burn rate')).toContainText('2.0K/min');
       await expect(page.getByLabel('Cache and nodes')).toContainText('Nodes online: 2 / 2');
       await expect(page.getByLabel('Nodes topology')).toContainText('Home Windows A');
@@ -107,6 +109,8 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await page.getByRole('textbox', { name: 'Filter by tool' }).click();
       await page.getByRole('option', { name: 'codex' }).click();
       await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(2);
+      await page.locator(`[data-date="${today}"]`).hover();
+      await expect(page.getByRole('tooltip')).toContainText('5.5K tokens');
     });
 
     await test.step('手順3', async () => {

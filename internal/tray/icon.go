@@ -43,7 +43,7 @@ func Summarize(stats *usage.Stats) Summary {
 		TodayCostUSD: stats.Periods.Today.CostUSD,
 		MonthTokens:  stats.Periods.Month.TotalTokens,
 		MonthCostUSD: stats.Periods.Month.CostUSD,
-		Severity:     "ok",
+		Severity:     "unknown",
 	}
 	if stats.Details != nil {
 		out.OnlineNodes = stats.Details.OnlineNodes

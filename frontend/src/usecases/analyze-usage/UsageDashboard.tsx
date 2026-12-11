@@ -39,12 +39,12 @@ export function UsageDashboard() {
   const filteredDaily = useMemo(() => {
     return daily.map(d => {
       if (clientFilter === 'all') {
-        const total = d.tokens.input + d.tokens.output + d.tokens.cacheRead + d.tokens.cacheWrite + d.tokens.reasoning;
+        const total = d.tokens.input + d.tokens.output + d.tokens.cacheRead + d.tokens.cacheWrite;
         return { date: d.date, tokens: total, costUsd: d.costUsd };
       }
       const entry = d.clients?.[clientFilter];
       if (!entry) return { date: d.date, tokens: 0, costUsd: 0 };
-      const total = entry.tokens.input + entry.tokens.output + entry.tokens.cacheRead + entry.tokens.cacheWrite + entry.tokens.reasoning;
+      const total = entry.tokens.input + entry.tokens.output + entry.tokens.cacheRead + entry.tokens.cacheWrite;
       return { date: d.date, tokens: total, costUsd: entry.costUsd };
     });
   }, [daily, clientFilter]);
@@ -75,7 +75,7 @@ export function UsageDashboard() {
         onChange={v => { if (v) setClientFilter(v); }} />
     </Group>
 
-    <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
+    <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="md">
       <Card withBorder padding="md" aria-label="Today usage">
         <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Today</Text>
         <Title order={3} mt={4}>{formatCost(periods.today.costUsd)}</Title>
@@ -84,7 +84,12 @@ export function UsageDashboard() {
       <Card withBorder padding="md" aria-label="Month usage">
         <Text size="xs" c="dimmed" tt="uppercase" fw={600}>This Month</Text>
         <Title order={3} mt={4}>{formatCost(periods.month.costUsd)}</Title>
-        <Text size="sm" c="dimmed">{formatTokens(periods.month.totalTokens)} tokens · All {formatCost(periods.allTime.costUsd)}</Text>
+        <Text size="sm" c="dimmed">{formatTokens(periods.month.totalTokens)} tokens</Text>
+      </Card>
+      <Card withBorder padding="md" aria-label="All-time usage">
+        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>All-Time</Text>
+        <Title order={3} mt={4}>{formatCost(periods.allTime.costUsd)}</Title>
+        <Text size="sm" c="dimmed">{formatTokens(periods.allTime.totalTokens)} tokens</Text>
       </Card>
       <Card withBorder padding="md" aria-label="Burn rate">
         <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Burn Rate</Text>
@@ -185,7 +190,7 @@ export function UsageDashboard() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {models.slice(0, 15).map(m => {
+              {models.map(m => {
                 const denom = m.tokens.input + m.tokens.cacheRead;
                 const hit = denom > 0 ? (m.tokens.cacheRead / denom) * 100 : 0;
                 return (

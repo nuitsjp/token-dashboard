@@ -32,3 +32,18 @@ func TestSummarizeAndRenderIconICO(t *testing.T) {
 		t.Fatalf("invalid PNG-in-ICO output (len=%d)", len(ico))
 	}
 }
+
+func TestSummarizeWithoutUsableLimitIsUnknown(t *testing.T) {
+	stats := &usage.Stats{
+		Periods: usage.Periods{Today: usage.Period{TotalTokens: 100, CostUSD: 0.01}},
+		Limits: usage.Limits{Providers: []usage.Provider{{
+			Provider: "claude",
+			Windows:  []usage.Window{{Kind: "session", ShowMeter: false}},
+		}}},
+	}
+
+	summary := Summarize(stats)
+	if !summary.Ready || summary.Severity != "unknown" || summary.WorstLimitRemaining != nil {
+		t.Fatalf("expected unknown severity without a usable limit, got %+v", summary)
+	}
+}
