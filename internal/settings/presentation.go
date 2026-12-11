@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 
 // ConfigureDisplay binds the available styles to the normal disk-backed settings service.
 func ConfigureDisplay(s *Service, themes map[string]display.Theme) {
-	s.themes, s.generation = themes, 1
+	s.builtins, s.themes, s.generation = themes, themes, 1
 }
 
 // ConfigureCatalog supplies committed external definitions using the same selection lock.
@@ -92,11 +93,15 @@ func DisplayConfiguration(s *Service) (display.Configuration, error) {
 	if err != nil {
 		return display.Configuration{}, err
 	}
-	if err := s.loadThemes(themeID(saved.LimitStyle)); err != nil {
-		return display.Configuration{}, err
-	}
 	devices, err := s.list()
 	if err != nil {
+		return display.Configuration{}, err
+	}
+	id := themeID(saved.LimitStyle)
+	if err := s.loadThemes(id); err != nil {
+		if fault.Public(err).Code == "STYLE_UNAVAILABLE" {
+			return s.unavailableConfiguration(saved, devices, err)
+		}
 		return display.Configuration{}, err
 	}
 	saved, err = s.reconcileStyle(saved, devices)
@@ -105,15 +110,27 @@ func DisplayConfiguration(s *Service) (display.Configuration, error) {
 	}
 	theme, exists := s.themes[themeID(saved.LimitStyle)]
 	if !exists {
-		return display.Configuration{}, fault.New("STYLE_UNAVAILABLE", "The selected style is unavailable.")
+		return s.unavailableConfiguration(saved, devices, fault.New("STYLE_UNAVAILABLE", "The selected style is unavailable."))
 	}
+	return s.configuration(saved, devices, theme), nil
+}
+
+func (s *Service) unavailableConfiguration(saved file, devices []turzx.Device, err error) (display.Configuration, error) {
+	id := themeID(saved.LimitStyle)
+	if s.catalog != nil && s.builtins[id].ID == "" {
+		err = &display.StyleFailure{Loading: true, Cause: err}
+	}
+	return s.configuration(saved, devices, display.Theme{ID: id}), err
+}
+
+func (s *Service) configuration(saved file, devices []turzx.Device, theme display.Theme) display.Configuration {
 	target := targetID(saved, devices)
 	connected := slices.ContainsFunc(devices, func(d turzx.Device) bool { return d.ID == target })
 	cycle, seconds := saved.Cycle, cycleSecondsOf(saved)
 	if theme.ServiceLayout() {
 		cycle, seconds = true, serviceCycleSecondsOf(saved)
 	}
-	return display.Configuration{Theme: theme, Presentation: *presentationOf(saved), Source: saved.Source, Cycle: cycle, CycleSeconds: seconds, Generation: s.generation, TargetID: target, TargetConnected: connected}, nil
+	return display.Configuration{Theme: theme, Presentation: *presentationOf(saved), Source: saved.Source, Cycle: cycle, CycleSeconds: seconds, Generation: s.generation, TargetID: target, TargetConnected: connected}
 }
 
 func (s *Service) view(saved file, conn connection, devices []turzx.Device) View {
@@ -154,6 +171,11 @@ func (s *Service) view(saved file, conn connection, devices []turzx.Device) View
 	} else if theme := s.themes[view.LimitStyle]; !supportsTheme(target, theme) {
 		view.OutputWarning = "Selected style size is not supported by this output. USB output is paused."
 	}
+	notice := s.styleNotice
+	if s.styleRecovered {
+		notice = fmt.Sprintf("%s. Switched to %s.", notice, s.themes[view.LimitStyle].Name)
+	}
+	view.OutputWarning = strings.TrimSpace(notice + " " + view.OutputWarning)
 	return view
 }
 

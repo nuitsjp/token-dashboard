@@ -42,6 +42,7 @@ type Service struct {
 	Themes        map[string]Theme
 	Theme         func(string) (Theme, error)
 	Configuration func() (Configuration, error)
+	RecoverStyle  func(Configuration, *StyleFailure, func(Configuration) error) (bool, error)
 	ConfigChanged <-chan struct{}
 	Renderer      *SVGRenderer
 	RecordFrames  bool

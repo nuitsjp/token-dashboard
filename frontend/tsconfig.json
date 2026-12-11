@@ -9,5 +9,5 @@
       "@bindings/*": ["bindings/*"]
     }
   },
-  "include": ["src", "bindings", "tests", "vite.config.ts", "vite.style-fallback.config.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src", "bindings", "tests", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
 }

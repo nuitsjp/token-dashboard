@@ -197,6 +197,9 @@ func run() error {
 		config.CycleEvery = cycleEvery(config.CycleSeconds)
 		return config, err
 	}
+	displayService.RecoverStyle = func(failed display.Configuration, failure *display.StyleFailure, validate func(display.Configuration) error) (bool, error) {
+		return settings.RecoverStyle(settingsService, failed, failure, validate)
+	}
 
 	output := display.NewOutput(displayService.Configuration, logger)
 	output.Redraw = usageState.Touch
@@ -277,6 +280,7 @@ func run() error {
 		usageState.Touch()
 		emit("settings:changed", nil)
 	}
+	settingsService.OnStyleNotice = func() { emit("settings:changed", nil) }
 	// The server build is for tests, which cannot press keys, so it never counts idle time as away.
 	conditions := presence.New(func(away bool) { display.SetAway(displayService, away) })
 	idleAfter := func() int { return settings.AwayMinutesSetting(settingsService) * 60 }
