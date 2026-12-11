@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { startServer } from '../../support/server';
+import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { localHome, shortIntervals } from '../../support/local';
 import type { FrameRequest } from '../../../../bindings/token-monitor-turzx/internal/display/models';
@@ -32,6 +32,7 @@ function stats(remaining: number) {
 test('離席条件が成立している間は TURZX を消灯し、すべて解けたら最新の表示に戻す', async ({ page, context }) => {
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-away-e2e-'));
+  saveLargeDisplayFixture(dataDir);
   const hub = await startHub();
   let server = await startServer(dataDir, 34151, shortIntervals);
   let frames: Frame[] = [];

@@ -214,3 +214,40 @@ func TestExternalSelectionSaveFailureDoesNotAdvanceGeneration(t *testing.T) {
 		t.Fatal("unselected deletion restarted rendering")
 	}
 }
+
+func TestStyleRecoveryPreservesSelectionWhenReplacementCannotRender(t *testing.T) {
+	s, _, path, _ := externalStyles(t)
+	_, err := s.Save(SaveRequest{Source: "Local", DisplayID: smallDisplay, LimitStyle: "external"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := DisplayConfiguration(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("replacement could not render")
+	changed, err := RecoverStyle(s, failed, &display.StyleFailure{Cause: errors.New("external style failed")}, func(candidate display.Configuration) error {
+		if candidate.Theme.ID != "gauges-35-landscape" {
+			t.Errorf("unexpected replacement: %s", candidate.Theme.ID)
+		}
+		return cause
+	})
+	if changed || !errors.Is(err, cause) {
+		t.Fatalf("recovery returned changed=%v, err=%v", changed, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.Get()
+	if err != nil || view.Generation != failed.Generation || view.LimitStyle != "external" || !bytes.Equal(before, after) {
+		t.Fatalf("failed recovery changed settings: %+v, %v", view, err)
+	}
+	if view.OutputWarning != "The selected style could not be rendered. Could not switch to the default style." {
+		t.Fatalf("missing recovery error: %q", view.OutputWarning)
+	}
+}
