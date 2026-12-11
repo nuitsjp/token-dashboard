@@ -72,7 +72,7 @@ tasks:
       - python {{.DOC_CHECK}} .
   # 生成のあと、互いに関係のない検査を並列に実行し、すべて合格したら E2E を実行する。
   checks:
-    deps: [check:frontend, check:go, check:vet, check:vet-server, check:docs]
+    deps: [check:frontend, check:go, check:vet, check:vet-server, check:docs, build:agent]
   verify:
     cmds:
       - task: generate

@@ -1,0 +1,263 @@
+package hubstore
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+)
+
+func floatPtr(v float64) *float64 { return &v }
+
+func TestStoreCumulativeMergeAndRestartRestore(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir, "home-ubuntu")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	t1 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+	if _, err := store.Ingest(IngestRequest{
+		Nodes: []NodeSnapshot{
+			{
+				NodeID:          "home-win-a",
+				NodeName:        "Home Win A",
+				Timezone:        "Asia/Tokyo",
+				UpdatedAt:       t1,
+				LimitsUpdatedAt: &t1,
+				Limits: &Limits{Providers: []ProviderLimit{{
+					Provider: "claude", AccountLabel: "user@example.com", PlanLabel: "Max",
+					Windows: []Window{{Kind: "session", Label: "5-hour", ShowMeter: true, RemainingPercent: floatPtr(80)}},
+				}}},
+				Days: map[string]DailyUsage{
+					"2026-12-10": {
+						Tokens:  TokenCounts{Input: 100, Output: 20, CacheRead: 50, CacheWrite: 5, Reasoning: 2},
+						CostUSD: 0.12,
+						Clients: map[string]Breakdown{"claude-code": {Tokens: TokenCounts{Input: 100, Output: 20}, CostUSD: 0.12}},
+						Models:  map[string]Breakdown{"claude-sonnet-4-5": {Tokens: TokenCounts{Input: 100, Output: 20}, CostUSD: 0.12}},
+					},
+					"2026-12-11": {
+						Tokens:  TokenCounts{Input: 10, Output: 5},
+						CostUSD: 0.02,
+					},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("first Ingest: %v", err)
+	}
+
+	// Re-ingest omitting past day and limits; past day and limits must remain preserved.
+	upd, err := store.Ingest(IngestRequest{
+		Nodes: []NodeSnapshot{
+			{
+				NodeID:    "home-win-a",
+				UpdatedAt: t2,
+				Days: map[string]DailyUsage{
+					"2026-12-11": {
+						Tokens:  TokenCounts{Input: 250, Output: 40},
+						CostUSD: 0.30,
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("second Ingest: %v", err)
+	}
+	if len(upd.Nodes) != 1 || len(upd.Nodes[0].Days) != 1 || upd.Nodes[0].Days["2026-12-11"].Tokens.Input != 250 {
+		t.Fatalf("expected delta with only updated day 2026-12-11, got %+v", upd.Nodes)
+	}
+
+	// Reopen from disk and verify full history and preserved limits.
+	reopened, err := Open(dir, "home-ubuntu")
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	snap := reopened.Snapshot()
+	if len(snap.Nodes) != 1 {
+		t.Fatalf("expected 1 restored node, got %d", len(snap.Nodes))
+	}
+	got := snap.Nodes[0]
+	if got.Days["2026-12-10"].Tokens.Input != 100 {
+		t.Fatalf("past day lost after partial update: %+v", got.Days)
+	}
+	if got.Days["2026-12-11"].Tokens.Input != 250 {
+		t.Fatalf("today not updated: %+v", got.Days)
+	}
+	if got.NodeName != "Home Win A" || got.Timezone != "Asia/Tokyo" {
+		t.Fatalf("metadata not preserved: %+v", got)
+	}
+	if got.Limits == nil || len(got.Limits.Providers) != 1 || *got.Limits.Providers[0].Windows[0].RemainingPercent != 80 {
+		t.Fatalf("limits not preserved: %+v", got.Limits)
+	}
+}
+
+func TestStoreLimitsDeduplicationAndTieBreak(t *testing.T) {
+	store, err := Open(t.TempDir(), "home-ubuntu")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	sameTime := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	laterTime := sameTime.Add(time.Minute)
+
+	// Equal timestamps must pick ascending nodeId ("node-a" over "node-b").
+	_, err = store.Ingest(IngestRequest{
+		Nodes: []NodeSnapshot{
+			{
+				NodeID: "node-b", UpdatedAt: sameTime, LimitsUpdatedAt: &sameTime, Days: map[string]DailyUsage{},
+				Limits: &Limits{Providers: []ProviderLimit{{
+					Provider: "claude", AccountLabel: "acct", Windows: []Window{{Kind: "session", RemainingPercent: floatPtr(50)}},
+				}}},
+			},
+			{
+				NodeID: "node-a", UpdatedAt: sameTime, LimitsUpdatedAt: &sameTime, Days: map[string]DailyUsage{},
+				Limits: &Limits{Providers: []ProviderLimit{{
+					Provider: "claude", AccountLabel: "acct", Windows: []Window{{Kind: "session", RemainingPercent: floatPtr(75)}},
+				}}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Ingest tie-break: %v", err)
+	}
+	snap := store.Snapshot()
+	if len(snap.Limits.Providers) != 1 || *snap.Limits.Providers[0].Windows[0].RemainingPercent != 75 {
+		t.Fatalf("expected node-a (75%%) on tie-break, got %+v", snap.Limits.Providers)
+	}
+
+	// Newer timestamp from node-b overrides node-a.
+	_, err = store.Ingest(IngestRequest{
+		Nodes: []NodeSnapshot{
+			{
+				NodeID: "node-b", UpdatedAt: laterTime, LimitsUpdatedAt: &laterTime, Days: map[string]DailyUsage{},
+				Limits: &Limits{Providers: []ProviderLimit{{
+					Provider: "claude", AccountLabel: "acct", Windows: []Window{{Kind: "session", RemainingPercent: floatPtr(40)}},
+				}}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Ingest newer: %v", err)
+	}
+	snap = store.Snapshot()
+	if len(snap.Limits.Providers) != 1 || *snap.Limits.Providers[0].Windows[0].RemainingPercent != 40 {
+		t.Fatalf("expected newer node-b (40%%), got %+v", snap.Limits.Providers)
+	}
+}
+
+func TestStoreValidationAndCycleRejection(t *testing.T) {
+	store, err := Open(t.TempDir(), "home-ubuntu")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	now := time.Now().UTC()
+	cases := []struct {
+		name string
+		req  IngestRequest
+		want error
+	}{
+		{"empty nodes", IngestRequest{}, ErrInvalidInput},
+		{"uppercase nodeId", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "HomeWin", UpdatedAt: now}}}, ErrInvalidInput},
+		{"path traversal nodeId", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "../evil", UpdatedAt: now}}}, ErrInvalidInput},
+		{"duplicate nodeId", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1", UpdatedAt: now}, {NodeID: "n1", UpdatedAt: now}}}, ErrInvalidInput},
+		{"zero updatedAt", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1"}}}, ErrInvalidInput},
+		{"invalid date", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1", UpdatedAt: now, Days: map[string]DailyUsage{"2026-02-30": {}}}}}, ErrInvalidInput},
+		{"negative tokens", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1", UpdatedAt: now, Days: map[string]DailyUsage{"2026-12-11": {Tokens: TokenCounts{Input: -1}}}}}}, ErrInvalidInput},
+		{"nan cost", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1", UpdatedAt: now, Days: map[string]DailyUsage{"2026-12-11": {CostUSD: math.NaN()}}}}}, ErrInvalidInput},
+		{"limits without timestamp", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1", UpdatedAt: now, Limits: &Limits{}}}}, ErrInvalidInput},
+		{"cycle in via", IngestRequest{Nodes: []NodeSnapshot{{NodeID: "n1", UpdatedAt: now, Via: []string{"work-hub", "home-ubuntu"}}}}, ErrCycleDetected},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := store.Ingest(tc.req)
+			if err == nil {
+				t.Fatalf("expected error %v, got nil", tc.want)
+			}
+			if !errorsIs(err, tc.want) {
+				t.Fatalf("expected error %v, got %v", tc.want, err)
+			}
+		})
+	}
+	if len(store.Snapshot().Nodes) != 0 {
+		t.Fatalf("rejected requests must not store any nodes")
+	}
+}
+
+func errorsIs(err, target error) bool {
+	for err != nil {
+		if err == target {
+			return true
+		}
+		u, ok := err.(interface{ Unwrap() error })
+		if !ok {
+			return false
+		}
+		err = u.Unwrap()
+	}
+	return false
+}
+
+func TestOpenCleansTempFilesAndFailsOnCorruptNodeFile(t *testing.T) {
+	dir := t.TempDir()
+	nodesDir := filepath.Join(dir, "hub", "nodes")
+	if err := os.MkdirAll(nodesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tmpLeftover := filepath.Join(nodesDir, ".tmp-leftover.json")
+	if err := os.WriteFile(tmpLeftover, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, "home-ubuntu"); err != nil {
+		t.Fatalf("Open with leftover temp failed: %v", err)
+	}
+	if _, err := os.Stat(tmpLeftover); !os.IsNotExist(err) {
+		t.Fatalf("expected temp leftover to be cleaned up")
+	}
+
+	if err := os.WriteFile(filepath.Join(nodesDir, "corrupt.json"), []byte("{bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, "home-ubuntu"); err == nil {
+		t.Fatalf("expected Open to fail on corrupt node JSON")
+	}
+}
+
+func TestStoreConcurrentIngestAndSlowSubscriberNonBlocking(t *testing.T) {
+	store, err := Open(t.TempDir(), "home-ubuntu")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Register a subscriber that never reads to confirm Ingest never blocks.
+	_, _, unsub := store.Subscribe()
+	defer unsub()
+
+	now := time.Now().UTC()
+	var wg sync.WaitGroup
+	for i := range 80 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, ingestErr := store.Ingest(IngestRequest{
+				Nodes: []NodeSnapshot{{
+					NodeID:    "concurrent-node",
+					UpdatedAt: now.Add(time.Duration(idx) * time.Second),
+					Days: map[string]DailyUsage{
+						"2026-12-11": {Tokens: TokenCounts{Input: int64(idx + 1)}, CostUSD: 0.01},
+					},
+				}},
+			})
+			if ingestErr != nil {
+				t.Errorf("concurrent Ingest %d: %v", idx, ingestErr)
+			}
+		}(i)
+	}
+	wg.Wait()
+	snap := store.Snapshot()
+	if len(snap.Nodes) != 1 {
+		t.Fatalf("expected 1 node after concurrent ingest, got %d", len(snap.Nodes))
+	}
+}
