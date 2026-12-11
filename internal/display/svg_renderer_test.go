@@ -4,7 +4,9 @@ package display
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"math"
@@ -12,6 +14,46 @@ import (
 	"path/filepath"
 	"testing"
 )
+
+func TestSVGRendererClassifiesEmptyRuntimeSVGAsStyleFailure(t *testing.T) {
+	files := map[string][]byte{
+		"theme.json": []byte(`{
+			"formatVersion": 2,
+			"id": "empty-when-available",
+			"name": "Empty When Available",
+			"width": 480,
+			"height": 320,
+			"dataLayout": "service-gauges",
+			"template": "template.svg.tmpl",
+			"stylesheet": "style.css"
+		}`),
+		"template.svg.tmpl": []byte(`{{if not .Available}}<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"><rect width="480" height="320"/></svg>{{end}}`),
+		"style.css":         nil,
+	}
+	r, err := NewSVGRenderer(nil, func(string) (map[string][]byte, error) {
+		return files, nil
+	})
+	if err != nil {
+		t.Fatalf("NewSVGRenderer: %v", err)
+	}
+	defer r.Close()
+
+	theme, err := r.ValidateThemeFiles(files)
+	if err != nil {
+		t.Fatalf("ValidateThemeFiles: %v", err)
+	}
+	_, err = r.RenderPrepared(context.Background(), FrameRequest{
+		Theme:        theme.ID,
+		Width:        theme.Width,
+		Height:       theme.Height,
+		OutputFormat: "rgb565",
+		Data:         ThemeData{Available: true},
+	}, 1, nil)
+	var failure *StyleFailure
+	if !errors.As(err, &failure) || failure.Loading {
+		t.Fatalf("RenderPrepared error = %v, want a rendering StyleFailure", err)
+	}
+}
 
 func loadDirFiles(t *testing.T, dir string) map[string][]byte {
 	t.Helper()

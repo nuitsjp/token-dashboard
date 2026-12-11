@@ -46,22 +46,22 @@ func DeleteStyle(s *Service, id string, remove func() error) error {
 	return remove()
 }
 
-// DisplayTheme resolves metadata without changing the page cursor or settings generation.
-func DisplayTheme(s *Service, id string) (display.Theme, error) {
+// PreviewConfiguration reads the requested style independently of the active output.
+func PreviewConfiguration(s *Service, id string) (display.Configuration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	saved, _, err := s.read()
 	if err != nil {
-		return display.Theme{}, err
+		return display.Configuration{}, err
 	}
-	if err := s.loadThemes(themeID(saved.LimitStyle)); err != nil {
-		return display.Theme{}, err
+	if err := s.loadThemes(""); err != nil {
+		return display.Configuration{}, err
 	}
 	theme, exists := s.themes[id]
 	if !exists {
-		return display.Theme{}, fault.New("STYLE_UNAVAILABLE", "This style is unavailable.")
+		return display.Configuration{}, fault.New("STYLE_UNAVAILABLE", "This style is unavailable.")
 	}
-	return theme, nil
+	return display.Configuration{Theme: theme, Presentation: *presentationOf(saved)}, nil
 }
 
 func presentationOf(saved file) *display.Presentation {
@@ -168,7 +168,7 @@ func (s *Service) view(saved file, conn connection, devices []turzx.Device) View
 	}
 	if _, known := turzx.ProfileForID(target); target != "" && !known {
 		view.OutputWarning = "Cannot identify the selected output. USB output is paused."
-	} else if theme := s.themes[view.LimitStyle]; !supportsTheme(target, theme) {
+	} else if theme, ok := s.themes[view.LimitStyle]; ok && !supportsTheme(target, theme) {
 		view.OutputWarning = "Selected style size is not supported by this output. USB output is paused."
 	}
 	notice := s.styleNotice

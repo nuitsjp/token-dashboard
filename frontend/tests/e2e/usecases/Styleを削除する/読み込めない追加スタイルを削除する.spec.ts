@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ImportDraft } from '../../../../bindings/token-monitor-turzx/internal/styles/models';
@@ -58,12 +58,24 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       writeStyle(healthy, 'healthy', 'Healthy Style');
       writeFileSync(settingsFile, JSON.stringify({ source: 'Local', limitStyle: 'legacy', cycleSeconds: 37 }));
       saveLargeDisplayFixture(data);
-      server = await startServer(data, 34163, env);
+      chmodSync(settingsFile, 0o444);
+      try {
+        server = await startServer(data, 34163, env);
+        await page.goto(server.url);
+        await expect(page.getByRole('alert')).toContainText('The selected style could not be loaded. Could not switch to the default style.');
+        await expect(page.getByRole('textbox', { name: 'Display style' })).toBeEnabled();
+        await page.getByRole('link', { name: 'Styles', exact: true }).click();
+        await expect(deleteLegacy).toBeDisabled();
+        await expect(card('Legacy Gauges').getByText('In use')).toBeVisible();
+        await expect(card('Healthy Style').getByRole('img')).toBeVisible();
+        expect(JSON.parse(readFileSync(settingsFile, 'utf8')).limitStyle).toBe('legacy');
+      } finally {
+        chmodSync(settingsFile, 0o600);
+      }
       await expect.poll(() => JSON.parse(readFileSync(settingsFile, 'utf8')).limitStyle).toBe('gauges');
       saved = readFileSync(settingsFile, 'utf8');
     });
     await test.step('手順1', async () => {
-      await page.goto(`${server!.url}/#/styles`);
       for (const name of ['Legacy Gauges', 'Missing Template', 'unreadable']) {
         await expect(card(name).getByText('Style unavailable', { exact: true })).toBeVisible();
         await expect(card(name).getByRole('img')).toHaveCount(0);
@@ -120,6 +132,18 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       await page.getByRole('link', { name: 'Styles', exact: true }).click();
       await expect(card('Repaired Gauges').getByRole('img')).toBeVisible();
       expect(readFileSync(settingsFile, 'utf8')).toBe(saved);
+
+      // A copy can become unreadable while Styles is already open.
+      await page.getByRole('link', { name: 'Display', exact: true }).click();
+      await style.click();
+      await page.getByRole('option', { name: 'Healthy Style', exact: true }).click();
+      await expect(style).toHaveValue('Healthy Style');
+      await page.getByRole('link', { name: 'Styles', exact: true }).click();
+      await expect(card('Healthy Style').getByText('In use')).toBeVisible();
+      unlinkSync(join(healthy, 'style.css'));
+      await expect(card('Healthy Style').getByText('Style unavailable', { exact: true })).toBeVisible();
+      await expect(card('Healthy Style').getByRole('img')).toHaveCount(0);
+      await expect(card('Gauges').getByText('In use')).toBeVisible();
     });
   } finally {
     await server?.stop();

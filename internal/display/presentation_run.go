@@ -80,20 +80,11 @@ func (s *Service) ThemePreview(id string) (ThemeData, error) {
 	if err != nil {
 		return ThemeData{}, err
 	}
-	config := Configuration{Source: source, Theme: s.Themes[id]}
-	if s.Theme != nil {
-		config.Theme, err = s.Theme(id)
-		if err != nil {
-			return ThemeData{}, err
-		}
+	config, err := s.PreviewConfiguration(id)
+	if err != nil {
+		return ThemeData{}, err
 	}
-	if s.Configuration != nil {
-		selected, err := s.Configuration()
-		if err != nil {
-			return ThemeData{}, err
-		}
-		config.Presentation = selected.Presentation
-	}
+	config.Source = source
 	data := themeData(withoutHidden(stats, hidden), time.Now(), source, 0)
 	if config.Theme.ServiceLayout() {
 		pages, message := ServicePages(stats, time.Now(), config, hidden)

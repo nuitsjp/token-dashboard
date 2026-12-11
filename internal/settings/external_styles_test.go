@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -167,8 +168,9 @@ func TestUnavailableSelectedExternalStylePreservesSettingsAndCanRecover(t *testi
 				ConfigureCatalog(s, func(selected string) (map[string]display.Theme, error) { return styles.Catalog(added, selected) })
 			}
 			for range 3 {
-				if _, err := s.Get(); err == nil {
-					t.Fatal("unavailable selection was silently replaced")
+				view, err := s.Get()
+				if err != nil || view.LimitStyle != "external" || slices.Contains(view.CompatibleThemeIDs, "external") || !slices.Contains(view.CompatibleThemeIDs, "gauges-35-landscape") {
+					t.Fatalf("unavailable selection blocked usable choices: %+v, %v", view, err)
 				}
 				if _, err := DisplayConfiguration(s); err == nil {
 					t.Fatal("unavailable style was allowed to render")

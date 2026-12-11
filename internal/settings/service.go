@@ -157,7 +157,8 @@ func (s *Service) Get() (view View, err error) {
 	if err != nil {
 		return View{}, err
 	}
-	if err := s.loadThemes(themeID(saved.LimitStyle)); err != nil {
+	// Keep the saved ID and usable choices visible even if recovery could not be saved.
+	if err := s.loadThemes(""); err != nil {
 		return View{}, err
 	}
 	devices, err := s.list()
