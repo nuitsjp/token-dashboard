@@ -1,4 +1,4 @@
-import { useEffect, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Events } from '@wailsio/runtime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Card, Group, Text } from '@mantine/core';
@@ -157,7 +157,13 @@ function LimitRow({ window }: { window: ThemeWindow }) {
       <span className={styles.truncate} title={window.label}>{window.label}</span>
       <div className={styles.limitBar} aria-hidden="true"><span className={tone} style={{ width: `${window.remainingPercent ?? 0}%` }} /></div>
       <span className={styles.rowValue} title="Remaining">{window.percentText}</span>
-      <span className={styles.rowMeta} title="Resets in">{window.resetText}</span>
+      <span className={styles.rowMeta} title="Resets in">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden>
+          <circle cx="8" cy="8" r="6.4" />
+          <path d="M8 4v4l2.5 1.5" />
+        </svg>
+        {window.resetText}
+      </span>
     </div>
   );
 }
@@ -165,10 +171,10 @@ function LimitRow({ window }: { window: ThemeWindow }) {
 function ProviderCard({ plan }: { plan: ThemeContract }) {
   return (
     <article className={styles.providerCard}>
-      <div className={styles.providerHeading}>
+      <header className={styles.providerHeading}>
         <span className={styles.providerName} title={plan.provider}>{plan.provider}</span>
         {plan.plan && <span className={styles.providerPlan} title={plan.plan}>{plan.plan.replaceAll('_', ' ')}</span>}
-      </div>
+      </header>
       <div className={styles.allowances}>
         {plan.windows?.map((window, i) => <LimitRow key={window.id + i} window={window} />)}
       </div>
@@ -177,13 +183,54 @@ function ProviderCard({ plan }: { plan: ThemeContract }) {
 }
 
 function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
-  const plans = analytics?.plans ?? [];
+  const plans = analytics?.plans;
+  const list = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [below, setBelow] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const area = list.current;
+    const button = more.current;
+    if (!area || !button) return;
+    const headings = Array.from(area.querySelectorAll('header'));
+    const update = () => {
+      if (area.scrollHeight - area.clientHeight - area.scrollTop <= 1) {
+        setBelow(null);
+        return;
+      }
+      // A partially visible plan can have more limits even if all names are visible.
+      const edge = button.getBoundingClientRect().top;
+      setBelow(headings.filter(h => h.getBoundingClientRect().bottom > edge).length);
+    };
+    update();
+    area.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      area.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [plans]);
+
   return (
     <Panel view="limits">
-      {plans.length === 0 ? <EmptyState>No usage limits reported</EmptyState> :
-        <div className={styles.scrollArea} aria-label="Usage limits list">
+      {!plans?.length ? <EmptyState>No usage limits reported</EmptyState> : <>
+        <div className={styles.scrollArea} ref={list} aria-label="Usage limits list" tabIndex={0}>
           {plans.map((plan, i) => <ProviderCard key={plan.provider + plan.plan + i} plan={plan} />)}
-        </div>}
+        </div>
+        <button type="button" ref={more} className={styles.more} aria-hidden={below == null}
+          onClick={event => {
+            const area = list.current;
+            const heading = area?.querySelector('header');
+            if (area && heading) {
+              area.scrollBy({ top: area.clientHeight - event.currentTarget.offsetHeight - heading.offsetHeight });
+            }
+          }}>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M3 6l5 5 5-5" />
+          </svg>
+          {below ? `${below} more ${below === 1 ? 'plan' : 'plans'}` : 'More limits'}
+        </button>
+      </>}
     </Panel>
   );
 }

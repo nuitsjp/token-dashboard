@@ -128,6 +128,27 @@ describe('DesktopWidget compact views', () => {
     expect(screen.getByText('$0.95')).toBeVisible();
   });
 
+  it('shows a scroll cue only while plans or limits remain below the viewport', async () => {
+    mocks.settings.widget.view = 'limits';
+    renderWidget();
+    const list = await screen.findByLabelText('Usage limits list');
+    const cue = /more (plan|limits)/i;
+    expect(screen.queryByRole('button', { name: cue })).toBeNull();
+
+    // jsdom does not lay out the widget. Simulate a title moving above the fold.
+    const title = screen.getByText('Max').parentElement!;
+    const rect = vi.spyOn(title, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 10, 100, 20));
+    Object.defineProperties(list, { clientHeight: { value: 120 }, scrollHeight: { value: 200 } });
+    fireEvent.resize(window);
+    expect(screen.getByRole('button', { name: '1 more plan' })).toBeVisible();
+
+    rect.mockReturnValue(new DOMRect(0, -40, 100, 20));
+    fireEvent.scroll(list, { target: { scrollTop: 50 } });
+    expect(screen.getByRole('button', { name: 'More limits' })).toBeVisible();
+    fireEvent.scroll(list, { target: { scrollTop: 80 } });
+    expect(screen.queryByRole('button', { name: cue })).toBeNull();
+  });
+
   it('keeps all views in a native keyboard-accessible selector', async () => {
     renderWidget();
     const select = await screen.findByRole('combobox', { name: 'Widget view' });
