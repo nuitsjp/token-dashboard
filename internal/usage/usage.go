@@ -57,23 +57,24 @@ type Window struct {
 	WindowMinutes *float64 `json:"windowMinutes"`
 }
 
-// TokenBreakdown holds the 5-way token breakdown.
+// TokenBreakdown holds the token breakdown, including unclassified historical usage.
 type TokenBreakdown struct {
-	Input      int64 `json:"input"`
-	Output     int64 `json:"output"`
-	CacheRead  int64 `json:"cacheRead"`
-	CacheWrite int64 `json:"cacheWrite"`
-	Reasoning  int64 `json:"reasoning"`
+	Input        int64 `json:"input"`
+	Output       int64 `json:"output"`
+	CacheRead    int64 `json:"cacheRead"`
+	CacheWrite   int64 `json:"cacheWrite"`
+	Reasoning    int64 `json:"reasoning"`
+	Unclassified int64 `json:"unclassified,omitempty"`
 }
 
-// TotalWithoutReasoning returns the 4-way sum used by TURZX displays.
+// TotalWithoutReasoning returns the sum excluding reasoning used by TURZX displays.
 func (t TokenBreakdown) TotalWithoutReasoning() int64 {
-	return t.Input + t.Output + t.CacheRead + t.CacheWrite
+	return t.Input + t.Output + t.CacheRead + t.CacheWrite + t.Unclassified
 }
 
-// Total returns the 5-way sum including reasoning tokens.
+// Total returns the sum including reasoning tokens.
 func (t TokenBreakdown) Total() int64 {
-	return t.Input + t.Output + t.CacheRead + t.CacheWrite + t.Reasoning
+	return t.Input + t.Output + t.CacheRead + t.CacheWrite + t.Unclassified + t.Reasoning
 }
 
 // BreakdownEntry holds tokens and estimated cost for a single client or model.
@@ -404,21 +405,23 @@ func FromStoreLimits(in hubstore.Limits) Limits {
 
 func fromStoreTokens(t hubstore.TokenCounts) TokenBreakdown {
 	return TokenBreakdown{
-		Input:      t.Input,
-		Output:     t.Output,
-		CacheRead:  t.CacheRead,
-		CacheWrite: t.CacheWrite,
-		Reasoning:  t.Reasoning,
+		Input:        t.Input,
+		Output:       t.Output,
+		CacheRead:    t.CacheRead,
+		CacheWrite:   t.CacheWrite,
+		Reasoning:    t.Reasoning,
+		Unclassified: t.Unclassified,
 	}
 }
 
 func addTokenBreakdown(a, b TokenBreakdown) TokenBreakdown {
 	return TokenBreakdown{
-		Input:      a.Input + b.Input,
-		Output:     a.Output + b.Output,
-		CacheRead:  a.CacheRead + b.CacheRead,
-		CacheWrite: a.CacheWrite + b.CacheWrite,
-		Reasoning:  a.Reasoning + b.Reasoning,
+		Input:        a.Input + b.Input,
+		Output:       a.Output + b.Output,
+		CacheRead:    a.CacheRead + b.CacheRead,
+		CacheWrite:   a.CacheWrite + b.CacheWrite,
+		Reasoning:    a.Reasoning + b.Reasoning,
+		Unclassified: a.Unclassified + b.Unclassified,
 	}
 }
 

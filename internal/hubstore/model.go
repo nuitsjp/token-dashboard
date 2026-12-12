@@ -28,17 +28,22 @@ func ValidateID(id string) error {
 	return nil
 }
 
-// TokenCounts holds the 5-way token breakdown for a day, tool, or model.
+// TokenCounts holds the token breakdown, including unclassified historical usage for a day, tool, or model.
 type TokenCounts struct {
-	Input      int64 `json:"input"`
-	Output     int64 `json:"output"`
-	CacheRead  int64 `json:"cacheRead"`
-	CacheWrite int64 `json:"cacheWrite"`
-	Reasoning  int64 `json:"reasoning"`
+	Input        int64 `json:"input"`
+	Output       int64 `json:"output"`
+	CacheRead    int64 `json:"cacheRead"`
+	CacheWrite   int64 `json:"cacheWrite"`
+	Reasoning    int64 `json:"reasoning"`
+	Unclassified int64 `json:"unclassified,omitempty"`
+}
+
+func (t TokenCounts) totalWithoutReasoning() int64 {
+	return t.Input + t.Output + t.CacheRead + t.CacheWrite + t.Unclassified
 }
 
 func (t TokenCounts) validate() error {
-	if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 || t.Reasoning < 0 {
+	if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 || t.Reasoning < 0 || t.Unclassified < 0 {
 		return fmt.Errorf("%w: token counts must be non-negative", ErrInvalidInput)
 	}
 	return nil

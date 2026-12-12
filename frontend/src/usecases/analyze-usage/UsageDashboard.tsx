@@ -1,3 +1,4 @@
+import type { TokenBreakdown } from '@bindings/token-monitor-turzx/internal/usage/models';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Card, Group, Progress, Select, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
@@ -12,6 +13,10 @@ function formatTokens(n: number): string {
 
 function formatCost(usd: number): string {
   return `$${usd.toFixed(2)}`;
+}
+
+export function totalVisibleTokens(tokens: TokenBreakdown): number {
+  return tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite + (tokens.unclassified ?? 0);
 }
 
 function heatColor(ratio: number): string {
@@ -39,13 +44,11 @@ export function UsageDashboard() {
   const filteredDaily = useMemo(() => {
     return daily.map(d => {
       if (clientFilter === 'all') {
-        const total = d.tokens.input + d.tokens.output + d.tokens.cacheRead + d.tokens.cacheWrite;
-        return { date: d.date, tokens: total, costUsd: d.costUsd };
+        return { date: d.date, tokens: totalVisibleTokens(d.tokens), costUsd: d.costUsd };
       }
       const entry = d.clients?.[clientFilter];
       if (!entry) return { date: d.date, tokens: 0, costUsd: 0 };
-      const total = entry.tokens.input + entry.tokens.output + entry.tokens.cacheRead + entry.tokens.cacheWrite;
-      return { date: d.date, tokens: total, costUsd: entry.costUsd };
+      return { date: d.date, tokens: totalVisibleTokens(entry.tokens), costUsd: entry.costUsd };
     });
   }, [daily, clientFilter]);
 
@@ -112,6 +115,7 @@ export function UsageDashboard() {
             <Badge variant="outline" size="sm">Out {formatTokens(tokens.output)}</Badge>
             <Badge variant="outline" size="sm" color="teal">Cache Read {formatTokens(tokens.cacheRead)}</Badge>
             <Badge variant="outline" size="sm" color="grape">Reasoning {formatTokens(tokens.reasoning)}</Badge>
+            {!!tokens.unclassified && <Badge variant="outline" size="sm" color="orange">Unclassified {formatTokens(tokens.unclassified)}</Badge>}
           </Group>
         )}
       </Group>

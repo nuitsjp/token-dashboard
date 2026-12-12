@@ -254,6 +254,11 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 
 	deltaDays := make(map[string]DailyUsage, len(in.Days))
 	for date, day := range in.Days {
+		// A rescan can lack logs or reprice the same historical usage.
+		old := merged.Days[date].Tokens
+		if old.Unclassified > 0 && day.Tokens.totalWithoutReasoning() <= old.totalWithoutReasoning() {
+			continue
+		}
 		cloned := day.clone()
 		merged.Days[date] = cloned
 		deltaDays[date] = cloned.clone()

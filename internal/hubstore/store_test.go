@@ -319,3 +319,42 @@ func TestStoreConcurrentIngestAndSlowSubscriberNonBlocking(t *testing.T) {
 		t.Fatalf("expected 1 node after concurrent ingest, got %d", len(snap.Nodes))
 	}
 }
+
+func TestUnclassifiedTokens(t *testing.T) {
+	if (TokenCounts{Unclassified: -1}).validate() == nil {
+		t.Fatal("accepted negative unclassified tokens")
+	}
+	dir := t.TempDir()
+	store, err := Open(dir, "hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := NodeSnapshot{NodeID: "pc", UpdatedAt: time.Now(), Days: map[string]DailyUsage{"2026-01-01": {Tokens: TokenCounts{Unclassified: 123}}}}
+	if _, err = store.Ingest(IngestRequest{Nodes: []NodeSnapshot{n}}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(dir, "hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.Snapshot().Nodes[0].Days["2026-01-01"].Tokens; got != (TokenCounts{Unclassified: 123}) {
+		t.Fatalf("restore: %+v", got)
+	}
+}
+
+func TestImportedDaySurvivesIncompleteRescan(t *testing.T) {
+	const date = "2026-05-19"
+	old := NodeSnapshot{Days: map[string]DailyUsage{date: {Tokens: TokenCounts{Unclassified: 100}, CostUSD: 2}}}
+	for _, n := range []int64{99, 100, 101, 70} {
+		incoming := DailyUsage{Tokens: TokenCounts{Input: n, Reasoning: 9}, CostUSD: 1}
+		next, delta := mergeNode(old, true, NodeSnapshot{Days: map[string]DailyUsage{date: incoming}}, time.Now())
+		if n <= 100 && old.Days[date].Tokens.Unclassified > 0 {
+			if len(delta.Days) != 0 || !reflect.DeepEqual(next.Days, old.Days) {
+				t.Fatalf("incomplete scan replaced history: %+v", next)
+			}
+		} else if !reflect.DeepEqual(next.Days[date], incoming) || !reflect.DeepEqual(delta.Days[date], incoming) {
+			t.Fatalf("expected replacement for %d: %+v", n, next)
+		}
+		old = next
+	}
+}

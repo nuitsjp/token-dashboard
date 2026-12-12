@@ -8,7 +8,7 @@
 | Collector 収集 | 自端末の `tokscale` から日別のトークン5種内訳、ツール別・モデル別内訳、推定コスト、利用枠（有効時）、直近消費速度を収集し、自ノードのスナップショットを生成する | `internal/collector/collector.go`、`internal/collector/tokscale.go`、`internal/collector/platform_windows.go`、`internal/collector/platform_other.go`、`cmd/token-dashboard-agent/main.go` |
 | Antigravity 同期 | 収集開始時と収集周期ごとに IDE の接続を確認し、同期されたキャッシュを次の集計で取り込む。利用枠の取得が無効でも動作する。デスクトップで Local 取得を併用するときは [Local 側](UCP-1.md) だけが同じキャッシュを同期する | `internal/antigravity/sync.go`、`internal/collector/collector.go`、`main.go` |
 | Hub 受信 API | `GET /healthz` と `POST /api/v1/ingest` を提供する。Ingest Bearer トークン、入力形式、`via` による循環有無を検査し、受理したノードスナップショット群を Hub ストアへ渡す | `internal/hubserver/server.go`、`internal/hubstore/model.go` |
-| Hub ストア | `nodeId` ごとの状態をメモリとデータディレクトリ配下のノード別 JSON ファイルで管理する。書き込みはロック下で日別レコードを累積マージ（受信日の上書き＋未送信過去日の保持）し、一時ファイルへの書き込みと置換成功をもって確定する。全ノードの利用枠から同一 `provider`＋`accountLabel` を最新取得時刻で統合し、確定差分を SSE 配信と Upstream Link へ通知する | `internal/hubstore/store.go`、`internal/hubstore/model.go` |
+| Hub ストア | `nodeId` ごとの状態をメモリとデータディレクトリ配下のノード別 JSON ファイルで管理する。書き込みはロック下で日別レコードを累積マージ（[移行履歴と未送信日の保持規則](data.md#hub-保存と復元の規則)に従う）し、一時ファイルへの書き込みと置換成功をもって確定する。全ノードの利用枠から同一 `provider`＋`accountLabel` を最新取得時刻で統合し、確定差分を SSE 配信と Upstream Link へ通知する | `internal/hubstore/store.go`、`internal/hubstore/model.go` |
 | Hub SSE 配信 | `GET /api/v1/stream` で Read Bearer トークンを検証し、接続時に Hub ストアの全ノード全履歴スナップショットを送る。以後、確定した更新差分と30秒ごとの `: hb` を各購読接続へ非ブロッキングで送出する | `internal/hubserver/server.go`、`internal/hubstore/store.go` |
 | Upstream Link 送信 | 自ノードの収集結果または Hub ストアの更新を受け、自身の `hubId` を `via` に追記して上位 Hub の `POST /api/v1/ingest` へ Outbound Push する。失敗時はローカル状態を保ち指数バックオフで再試行し、再接続時に未同期の日別履歴を含めて送信する | `internal/hubupstream/forwarder.go`、`cmd/token-dashboard-agent/main.go` |
 

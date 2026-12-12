@@ -150,10 +150,10 @@
 | `updatedAt` | 文字列 | 必須 | ノード側でスナップショットを生成した RFC3339 時刻 |
 | `lastSeenAt` | 文字列 | 必須 | この Hub が最後に受信・確定した RFC3339（UTC）時刻 |
 | `days` | オブジェクト | 必須 | 日付（`YYYY-MM-DD`）をキー、日別利用レコードを値とする辞書（空オブジェクト可） |
-| `days[日付].tokens` | オブジェクト | 必須 | `input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`（各0以上の64ビット整数） |
+| `days[日付].tokens` | オブジェクト | 必須 | `input`・`output`・`cacheRead`・`cacheWrite`・`reasoning` と、履歴のうち内訳が判明しない分だけを表す任意の `unclassified`（各0以上の64ビット整数）。内訳不明分は総数に含め、入力・出力・キャッシュ・推論に割り振らない |
 | `days[日付].costUsd` | 数値 | 必須 | 当日の推定コスト（0以上の浮動小数点数） |
-| `days[日付].clients` | オブジェクト | 任意 | ツール ID をキーとし、`tokens`（上記5種）と `costUsd` を持つ辞書 |
-| `days[日付].models` | オブジェクト | 任意 | モデル名をキーとし、`tokens`（上記5種）と `costUsd` を持つ辞書 |
+| `days[日付].clients` | オブジェクト | 任意 | ツール ID をキーとし、`tokens`（日別と同じ内訳）と `costUsd` を持つ辞書 |
+| `days[日付].models` | オブジェクト | 任意 | モデル名をキーとし、`tokens`（日別と同じ内訳）と `costUsd` を持つ辞書 |
 | `limitsUpdatedAt` | 文字列 | 任意 | このノードが利用枠を取得した RFC3339 時刻 |
 | `limits` | オブジェクト | 任意 | `providers[]` を持つ利用枠情報（各要素は `provider`・`accountLabel`・`planLabel`・`windows[]`［`kind`・`label`・`showMeter`・`remainingPercent`・`usedPercent`・`resetsAt`・`windowMinutes`］） |
 | `burnRate` | オブジェクト | 任意 | 直近消費速度（`tokensPerMin`・`costUsdPerHour`・`windowMinutes`・`computedAt`） |
@@ -161,7 +161,7 @@
 ### Hub 保存と復元の規則
 
 - 書き込みは `<dataDir>/hub/nodes/` 配下の一時ファイルへ書いて同期（`Sync`）してから `<nodeId>.json` へ置き換えます。置き換え成功をもって確定とし、失敗時は既存ファイルとメモリ状態を変更せず `500` を返します。
-- `POST /api/v1/ingest` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。
+- `POST /api/v1/ingest` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。ただし、内訳不明分を含む移行日について、再収集した日別合計（推論を除く）が保存値以下の場合は、元の費用と内訳を含めてその日の履歴を保持します。合計が増えた場合は再収集した内訳に置き換えます。
 - `limits` は、受信データに `limitsUpdatedAt` と `limits` が含まれ、かつ既存の `limitsUpdatedAt` 以上（または未保持）のときに更新します。受信で省略された場合は保存済みの `limits` と `limitsUpdatedAt` を保持します。
 - 全ノード横断の統合済み利用枠（`provider`＋`accountLabel` ごとに `limitsUpdatedAt` が最新のものを採用し、同時刻は `nodeId` 昇順で選択）は保存ファイルへ重複保存せず、読み込み・更新時にメモリ上で導出します。
 - Hub 起動時は `<dataDir>/hub/nodes/*.json` を全件読み込んでメモリ状態を復元します（一時ファイルの残骸は読み飛ばして削除します）。既存のノードファイルが破損して読めない場合は、履歴欠損を隠さず起動エラーで停止します。
