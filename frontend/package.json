@@ -46,9 +46,5 @@
     "typescript-eslint": "8.46.1",
     "vite": "8.0.13",
     "vitest": "4.1.0"
-  },
-  "optionalDependencies": {
-    "@tokscale/cli-win32-arm64-msvc": "4.25.0",
-    "@tokscale/cli-win32-x64-msvc": "4.25.0"
   }
 }

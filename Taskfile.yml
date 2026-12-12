@@ -61,6 +61,7 @@ tasks:
       - npm --prefix frontend run lint
       - npm --prefix frontend run test
       - task: build:server
+      - node scripts/build.mjs test-tokscale
   check:go:
     cmds: [go test ./internal/... ./cmd/release/... ./cmd/token-dashboard-agent/...]
   check:vet:

@@ -82,7 +82,7 @@ v1.0.0 では独自の Hub を使います。従来の Token Monitor Hub には�
 ##### ① Hub と収集端末の設定
 
 1. 集約先で [Hub の起動手順](docs/project.md#agent) に従い、`token-dashboard-agent` を起動します。デスクトップアプリの **Built-in Hub** でも受信できます。
-2. 収集端末では **Collector** と **Upstream Link** を有効にし、集約先の URL と送信用トークンを設定します。画面のない端末ではデーモンの設定ファイルを使います。収集には OS に対応した `tokscale` 4.25.0 を使います。
+2. 収集端末では **Collector** と **Upstream Link** を有効にし、集約先の URL と送信用トークンを設定します。画面のない端末ではデーモンの設定ファイルを使います。収集には [OS に対応した `tokscale` 4.25.0](docs/project.md#agent) を使います。
 3. 表示する PC には、集約先の URL と読み取り用トークンを用意します。
 
 ##### ② Token Dashboard 側の設定

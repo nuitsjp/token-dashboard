@@ -51,7 +51,7 @@
 
 ### tokscale
 
-- 情報源は [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/v4.25.0) です。npm のプラットフォーム別パッケージとして Windows 用（`@tokscale/cli-win32-x64-msvc` 等）と Linux 用（`@tokscale/cli-linux-x64-gnu` 等）のネイティブ実行ファイルが配布されています。
+- [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/292f84c4881560a3a77c492b2409b45fa56ac4a1) を使います。Windows の同梱版は[ビルド時](../native/tokscale/build.mjs)にこのコミットを取得し、[検出処理の変更](../native/tokscale/antigravity.patch)と[ローカル接続の確認処理](../native/tokscale/windows_hub.rs)を適用します。Windows PowerShell からプロセス情報を UTF-8 で受け取り、Antigravity が `daemon/hub_*.json` に登録したプロセスとループバックの HTTPS 待ち受けを照合し、応答する接続だけを数えます。
 - [Antigravity の CLI 実装](https://github.com/junhoyeo/tokscale/blob/v4.25.0/crates/tokscale-cli/src/antigravity.rs) では、`antigravity status --json` の `detectedConnections` で稼働中の接続数を取得できます。`antigravity sync` は一部のセッションを保存してもエラーを返すことがあります。
 - `graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた期間集計が `--today --json`・`--month --json`・`--json` の合計と一致し、日別の `clients[]` がツールごとの `tokens`（`reasoning` を含む5種）と `cost` を持つことを確認済みです。
 - 利用枠（`usage --json`）はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ち、`cursor sync --json` は終了コード0の JSON（`synced`・`error`）で同期結果を返します。
@@ -65,7 +65,7 @@
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
-作業ディレクトリはリポジトリのルートです。Go 1.25以上、Rust（`cargo`）、`.nvmrc` と一致する Node.js、Python 3、WebView2 Runtime を用意します。インストーラーの作成には NSIS 3.11以上も必要です。
+作業ディレクトリはリポジトリのルートです。Go 1.25以上、Git、Rust（`rustup` と `cargo`）、`.nvmrc` と一致する Node.js、Python 3、WebView2 Runtime を用意します。Windows 版の初回ビルドには MSVC の C++ ビルドツールと、GitHub・Rust ツールチェーン・依存パッケージを取得できるネットワーク接続が必要です。tokscale は取得したソースの `rust-toolchain.toml` と `Cargo.lock` を使います。インストーラーの作成には NSIS 3.11以上も必要です。
 
 段階5の起動環境は [エージェント行動指針](../AGENTS.md) に従います。ゲージ配置の完成系監査では、インストール済みアプリを終了してから、保存済みの実 Hub 接続設定を監査用ディレクトリへ複製し、今回の変更を含むデスクトップアプリを起動します。
 
@@ -88,10 +88,11 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 
 | 目的 | コマンド | 期待結果 |
 | --- | --- | --- |
-| 環境構築 | `node scripts/run.mjs setup` | Wails CLI を `.tools/` に導入し、Go と npm の依存（同梱用 tokscale を含む）、Go バインディング、ルートツリーを生成します |
+| 環境構築 | `node scripts/run.mjs setup` | Wails CLI を `.tools/` に導入し、Go と npm の依存を取得して Go バインディングとルートツリーを生成します |
+| Windows 版の収集ツールだけをビルド | `node scripts/build.mjs tokscale` | デスクトップ版と同じ `bin/tokscale.exe` を作ります。デスクトップ版と検証用サーバーの Windows ビルド時には自動で実行します |
 | 開発起動 | `node scripts/run.mjs dev` | 開発用の Vite はポート 9345 を使います（Wails の既定の 9245 は、ほかの Wails プロジェクトと重なりやすいため変えています）。アプリがタスクトレイに常駐します。ウィンドウは最初は表示せず、トレイのアイコンのクリックか、トレイのメニューの `Open` で開きます |
 | 終了 | トレイのメニューの `Exit`、または起動したターミナルで Ctrl+C | `Exit` でアプリが終了します。`dev` では、変更を監視する `wails3 dev` と Vite が `Exit` の後も残るため、ターミナルで Ctrl+C を押して止めます。ウィンドウの閉じるボタンではウィンドウを破棄してタスクトレイ常駐を続けます |
-| 全体検証 | `node scripts/run.mjs verify` | 生成、型検査、Lint、単体テスト、Go のテストと vet、文書検査、E2E がすべて合格します。生成のあと、画面の検査と検証用サーバーのビルド、Go のテスト、vet、文書検査を並列に実行し、出力の各行に `[check:go]` のようにタスク名を付けます |
+| 全体検証 | `node scripts/run.mjs verify` | 生成、型検査、Lint、単体テスト、Go のテストと vet、文書検査、E2E がすべて合格します。Windows では同梱版 tokscale の Antigravity 関連テストも実行します。生成のあと、画面の検査と検証用サーバーのビルド、Go のテスト、vet、文書検査を並列に実行し、出力の各行に `[check:go]` のようにタスク名を付けます |
 | TURZX 実機の列挙 | `$env:TURZX_DEVICE_TEST='1'; go test -run TestListConnected -v ./internal/turzx` | 接続中の TURZX が `TURZX1.0 (633A6E01)` の形式の表示名で列挙されます。TURZX を接続した PC で手動で実行します |
 | 文書検査 | `python scripts/doc_check.py .` | NG が0件です |
 | 更新の E2E | `node scripts/run.mjs test:desktop` | 「起動時に取得した新版で更新して再起動する」の E2E が合格します。v0.1.0 と v0.2.0 のインストーラーを作り、実際にインストールして更新し、最後にアンインストールします。動いている Token Dashboard をすべて止め、インストールしていない状態で、手元で実行します。`verify` には含めません |
@@ -206,7 +207,7 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 
 環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`（送信用）と `TOKEN_DASHBOARD_READ_TOKEN`（表示用）に別々の秘密値を設定し、Windows では `.\token-dashboard-agent.exe --config agent.json`、Linux では `./token-dashboard-agent --config agent.json` を実行します。別の端末から接続する場合は `hub.listen` のホストをその端末から到達できるプライベートネットワーク上のアドレスに変更します。
 
-この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` 4.25.0 を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。[デーモンの設定項目](design/data.md)も参照してください。
+この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` 4.25.0 を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。Windows で Antigravity IDE と同期する場合はデスクトップ版に同梱した `tokscale.exe` または[同じソースからビルドしたもの](#commands)を使います。[デーモンの設定項目](design/data.md)も参照してください。
 
 1. `GET http://127.0.0.1:17321/healthz` が `200 OK` と `hubId` を返すことを確認します。
 2. `Authorization: Bearer <readToken>` で `GET /api/v1/stream` へ接続し、空の `snapshot` イベントを受信します。
