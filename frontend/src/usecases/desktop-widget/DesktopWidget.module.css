@@ -1,4 +1,5 @@
 .widget, .themeWidget {
+  --custom-contextmenu: widget;
   --edge: #ffffff17;
   --muted: #abb8c5;
   --mint: #53d4ad;
@@ -29,11 +30,27 @@
   gap: 6px;
 }
 .dragHeader {
-  padding: 0 11px;
+  padding: 0 4px 0 11px;
   user-select: none;
   justify-content: space-between;
   color: var(--muted);
 }
+.status { margin-left: auto; }
+.expand {
+  --wails-draggable: no-drag;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid #53d4ad45;
+  border-radius: 6px;
+  color: var(--mint);
+  background: #53d4ad13;
+  cursor: pointer;
+}
+.expand:hover, .expand:focus-visible { color: #101419; background: var(--mint); }
 .brandName { color: #dbe6ee; font-weight: 650; }
 .brandMark, .statusDot, .deviceDot {
   width: 6px; height: 6px; flex: none;

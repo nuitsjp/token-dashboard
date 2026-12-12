@@ -243,7 +243,7 @@ func run() error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 
-	openWindow := func() {
+	showMain := func(route string) {
 		windowMu.Lock()
 		existing := window
 		windowMu.Unlock()
@@ -251,11 +251,17 @@ func run() error {
 			existing.Show()
 			existing.Restore()
 			existing.Focus()
+			if route != "" {
+				existing.EmitEvent("main:navigate", route)
+			}
 			return
+		}
+		if route == "" {
+			route = "/dashboard"
 		}
 		title := cfg.Name + " v" + cfg.Version
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Title: title, Width: 1330, Height: 880, URL: "/#/dashboard",
+			Title: title, Width: 1330, Height: 880, URL: "/#" + route,
 			Windows: application.WindowsWindow{Theme: application.Dark},
 		})
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -275,6 +281,7 @@ func run() error {
 		w.Focus()
 	}
 
+	openWindow := func() { showMain("") }
 	openPopover := func() {
 		windowMu.Lock()
 		existing := popoverWin
@@ -484,7 +491,7 @@ func run() error {
 		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.Add("Open").OnClick(func(*application.Context) { application.InvokeSync(openWindow) })
 		menu.AddSeparator()
-		menu.Add("Exit").OnClick(func(*application.Context) {
+		exitApp := func(*application.Context) {
 			if err := state.PrepareExit(); err != nil {
 				application.InvokeSync(openWindow)
 				emit(desktop.CloseRequested, nil)
@@ -492,7 +499,22 @@ func run() error {
 			}
 			controls.ApproveQuit()
 			app.Quit()
+		}
+		menu.Add("Exit").OnClick(exitApp)
+
+		openDashboard := func() { showMain("/dashboard") }
+		app.Event.On("widget:open-dashboard", func(*application.CustomEvent) {
+			application.InvokeSync(openDashboard)
 		})
+		widgetMenu := app.ContextMenu.New()
+		widgetMenu.Add("Open dashboard").OnClick(func(*application.Context) { application.InvokeSync(openDashboard) })
+		widgetMenu.Add("Settings").OnClick(func(*application.Context) {
+			application.InvokeSync(func() { showMain("/settings") })
+		})
+		widgetMenu.AddSeparator()
+		widgetMenu.Add("Exit").OnClick(exitApp)
+		app.ContextMenu.Add("widget", widgetMenu)
+
 		sysTray := app.SystemTray.New()
 		initial := tray.Summarize(usageState.Latest())
 		sysTray.SetTooltip(initial.Tooltip)

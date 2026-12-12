@@ -5,6 +5,23 @@
   grid-template-columns: 202px minmax(0, 1fr);
   background: var(--mantine-color-dark-7);
 }
+.shrink {
+  position: absolute;
+  top: 7px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #53d4ad45;
+  border-radius: 7px;
+  background: #53d4ad13;
+  color: #53d4ad;
+  cursor: pointer;
+}
+.shrink:hover, .shrink:focus-visible { color: #101419; background: #53d4ad; }
+.shell:has(.shrink) .main { padding-top: 40px; }
 .side {
   display: flex;
   flex-direction: column;
@@ -82,6 +99,8 @@
   .side :global(.mantine-NavLink-root), .mini { flex: 1 0 auto; width: auto; padding: 6px 8px; min-height: 34px; font-size: 13px; }
   .side :global(.mantine-NavLink-section) { margin-right: 6px; }
   .main { padding: 14px; height: 100%; }
+  .shell:has(.shrink) .side { padding-right: 54px; }
+  .shell:has(.shrink) .main { padding-top: 14px; }
   .mini { gap: 6px; }
 }
 @media(max-width: 570px) {

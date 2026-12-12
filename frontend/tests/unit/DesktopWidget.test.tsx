@@ -71,9 +71,10 @@ const mocks = vi.hoisted(() => {
     },
     notifications: [],
   };
-  return { settings, draft, analytics };
+  return { settings, draft, analytics, emit: vi.fn() };
 });
 
+vi.mock('@wailsio/runtime', () => ({ Events: { Emit: mocks.emit } }));
 vi.mock('../../src/features/analytics/queries', () => ({
   analyticsKey: ['analytics'],
   getAnalytics: () => ({ queryKey: ['analytics'], queryFn: () => Promise.resolve(mocks.analytics) }),
@@ -109,6 +110,22 @@ describe('DesktopWidget compact views', () => {
     mocks.settings.widget = { enabled: true, mode: 'compact', view: 'usage' };
     mocks.draft.widget = mocks.settings.widget;
     mocks.draft.setWidget.mockClear();
+    mocks.emit.mockClear();
+  });
+
+  it.each(['compact', 'theme'])('opens the dashboard from the arrow and background in %s mode', async mode => {
+    mocks.settings.widget.mode = mode;
+    renderWidget();
+    const open = await screen.findByRole('button', { name: 'Open dashboard' });
+    expect(open).toHaveAttribute('title', 'Open dashboard');
+    fireEvent.click(open);
+    expect(mocks.emit).toHaveBeenCalledWith('widget:open-dashboard', null);
+    fireEvent.doubleClick(screen.getByLabelText('Desktop widget'));
+    expect(mocks.emit).toHaveBeenCalledTimes(2);
+    fireEvent.doubleClick(open);
+    if (mode === 'compact') fireEvent.doubleClick(screen.getByRole('tab', { name: 'Limits' }));
+    expect(mocks.emit).toHaveBeenCalledTimes(2);
+    expect(mocks.draft.setWidget).not.toHaveBeenCalled();
   });
 
   it('defaults to Usage and keeps the compact summary readable', async () => {

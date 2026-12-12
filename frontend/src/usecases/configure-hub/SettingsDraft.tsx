@@ -150,7 +150,11 @@ function useDraft(saved: View) {
         widget: change.widget,
         notifications: change.notifications,
       });
-    } catch { setFailed(change.serviceCycleSeconds === undefined ? 'display' : 'service-interval'); } finally { setPending({}); }
+      return true;
+    } catch {
+      setFailed(change.serviceCycleSeconds === undefined ? 'display' : 'service-interval');
+      return false;
+    } finally { setPending({}); }
   }
 
   function setPresentation(change: Partial<Presentation>) {
@@ -225,7 +229,7 @@ function useDraft(saved: View) {
     setCycleSeconds: (cycleSeconds: number) => void applyDisplay({ cycleSeconds }),
     setServiceCycleSeconds: (serviceCycleSeconds: number) => void applyDisplay({ serviceCycleSeconds }),
     setAwayMinutes: (awayMinutes: number) => void applyDisplay({ awayMinutes }),
-    setWidget: (change: Partial<WidgetConfig>) => void applyDisplay({ widget: { ...currentWidget, ...change } }),
+    setWidget: (change: Partial<WidgetConfig>) => applyDisplay({ widget: { ...currentWidget, ...change } }),
     setNotifications: (change: Partial<NotificationConfig>) => void applyDisplay({ notifications: { ...currentNotifications, ...change } }),
     setPresentation, setService,
     serviceLayout: saved.themes?.find(theme => theme.id === (pending.style ?? saved.limitStyle))?.dataLayout.startsWith('service-') ?? false,

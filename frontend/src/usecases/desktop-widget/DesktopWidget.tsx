@@ -1,4 +1,5 @@
-import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Events } from '@wailsio/runtime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Card, Group, Text } from '@mantine/core';
 import type { View as AnalyticsView } from '@bindings/token-monitor-turzx/internal/analytics/models';
@@ -11,6 +12,22 @@ import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import styles from './DesktopWidget.module.css';
 
 export type WidgetView = 'usage' | 'limits' | 'devices';
+
+function openDashboard() {
+  void Events.Emit('widget:open-dashboard', null);
+}
+
+function openFromBackground(event: MouseEvent) {
+  if (event.target instanceof Element && !event.target.closest('button, a, input, [role="tab"]')) openDashboard();
+}
+
+function OpenDashboard() {
+  return <button className={styles.expand} type="button" title="Open dashboard" aria-label="Open dashboard" onClick={openDashboard}>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M6 18 18 6M7 6h11v11" />
+    </svg>
+  </button>;
+}
 
 const widgetViews: readonly { id: WidgetView; label: string }[] = [
   { id: 'usage', label: 'Usage' },
@@ -87,6 +104,7 @@ function DragHeader({ tray }: { tray?: TraySummary }) {
         <span className={styles.statusDot} aria-hidden="true" />
         <span>{status}</span>
       </div>
+      <OpenDashboard />
     </div>
   );
 }
@@ -250,7 +268,7 @@ function DevicesView({ analytics }: { analytics?: AnalyticsView }) {
 function CompactWidget({ analytics, view, onViewChange }: { analytics?: AnalyticsView; view: WidgetView; onViewChange: (view: WidgetView) => void }) {
   const tray = analytics?.tray;
   return (
-    <div className={styles.widget} aria-label="Desktop widget">
+    <div className={styles.widget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
       <DragHeader tray={tray} />
       <ViewTabs active={view} onChange={onViewChange} />
       <main className={styles.content}>
@@ -278,10 +296,11 @@ export function DesktopWidget() {
   }, [queryClient]);
 
   if (mode === 'theme') {
-    return <Card withBorder padding="xs" className={styles.themeWidget} aria-label="Desktop widget">
+    return <Card withBorder padding="xs" className={styles.themeWidget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
       <Group justify="space-between" mb={4} className={styles.themeHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
         <Text size="xs" fw={600}>Token Dashboard</Text>
-        <Badge size="xs" variant="light">Theme</Badge>
+        <Badge size="xs" variant="light" ml="auto">Theme</Badge>
+        <OpenDashboard />
       </Group>
       {preview ? (
         <img className={styles.themePreview} src={preview} alt="Desktop widget theme preview" />
