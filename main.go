@@ -435,6 +435,7 @@ func run() error {
 
 	sourceChanged := make(chan struct{}, 1)
 	notifySourceChanged := func() {
+		usageState.InvalidateConnection()
 		select {
 		case sourceChanged <- struct{}{}:
 		default:
@@ -616,6 +617,15 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 				if s, openErr := hubstore.Open(dataDir, storeHubID); openErr != nil {
 					logger.Warn("builtin_hub_store_failed", "cause", openErr)
+					if roles.HubEnabled {
+						state.ListenResult(false)
+					}
+					if roles.UpstreamEnabled {
+						state.SendResult(false)
+					}
+					if roles.CollectorEnabled {
+						state.CollectResult(false)
+					}
 				} else {
 					store = s
 				}
@@ -627,10 +637,13 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					IngestToken: roles.HubIngestToken,
 					ReadToken:   roles.HubReadToken,
 				}, store, logger); srvErr != nil {
+					state.ListenResult(false)
 					logger.Warn("builtin_hub_init_failed", "cause", srvErr)
 				} else if ln, listenErr := net.Listen("tcp", roles.HubListen); listenErr != nil {
+					state.ListenResult(false)
 					logger.Warn("builtin_hub_listen_failed", "cause", listenErr)
 				} else {
+					state.ListenResult(true)
 					httpSrv := &http.Server{
 						Handler:           srv.Handler(),
 						ReadHeaderTimeout: 10 * time.Second,
@@ -644,6 +657,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 							_ = httpSrv.Shutdown(sCtx)
 						}()
 						if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+							state.ListenResult(false)
 							logger.Warn("builtin_hub_serve_failed", "cause", serveErr)
 						}
 					})
@@ -660,7 +674,9 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					BaseURL:     roles.UpstreamURL,
 					IngestToken: roles.UpstreamToken,
 					HubID:       fwdHubID,
+					OnResult:    state.SendResult,
 				}, store, logger); fwdErr != nil {
+					state.SendResult(false)
 					logger.Warn("upstream_forwarder_init_failed", "cause", fwdErr)
 				} else {
 					wg.Go(func() { fwd.Run(child) })
@@ -678,6 +694,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				if col, colErr := collector.New(collector.Config{
 					NodeID:            roles.NodeID,
 					NodeName:          roles.NodeName,
+					OnResult:          state.CollectResult,
 					DataDir:           dataDir,
 					TokscalePath:      tokPath,
 					CollectLimits:     roles.CollectLimits,
@@ -688,6 +705,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					_, ingestErr := store.Ingest(hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{snap}})
 					return ingestErr
 				}, logger); colErr != nil {
+					state.CollectResult(false)
 					logger.Warn("builtin_collector_init_failed", "cause", colErr)
 				} else {
 					wg.Go(func() { col.Run(child) })
@@ -700,13 +718,17 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				wg.Go(func() {
 					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
 				})
-			case store != nil && roles.HubEnabled:
+			case roles.HubEnabled && store == nil:
+				// A local-only reading would misrepresent the selected Hub total.
+				state.ReadResult(false)
+			case roles.HubEnabled:
 				// Display the aggregated state of the built-in Hub (local + subordinate nodes).
 				wg.Go(func() {
 					snap, updatesCh, unsub := store.Subscribe()
 					defer unsub()
 					publishStore := func(s hubstore.StreamSnapshot) {
 						state.Set(usage.BuildStatsFromHub(s.HubID, s.Nodes, s.Limits, time.Now()))
+						state.ReadResult(true)
 					}
 					if len(snap.Nodes) > 0 {
 						publishStore(snap)
@@ -727,6 +749,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				wg.Go(func() {
 					tokPath := tokscaleSiblingPath()
 					if tokPath == "" {
+						state.ReadResult(false)
 						logger.Warn("local_usage_unavailable")
 						return
 					}

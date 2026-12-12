@@ -4,6 +4,13 @@ import * as Analytics from '@bindings/token-monitor-turzx/internal/analytics/ser
 
 export const analyticsKey = ['analytics'] as const;
 
+export const getConnection = (generation: number) =>
+  queryOptions({
+    queryKey: [...analyticsKey, 'connection', generation],
+    queryFn: () => Analytics.GetConnection(),
+    refetchInterval: 2_000,
+  });
+
 export const getDashboard = (hub: string, device: string) =>
   queryOptions({
     queryKey: [...analyticsKey, 'dashboard', hub, device],

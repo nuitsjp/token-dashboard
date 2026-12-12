@@ -116,10 +116,9 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
       // Precondition: the Hub connection is saved. Then the app starts as at sign-in.
       await openApp(page, server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Hub' }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
-      await page.getByLabel(/Access token/).fill(token);
+      await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await server.stop();

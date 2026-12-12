@@ -40,6 +40,7 @@ type Config struct {
 	Env            []string
 	// The desktop Local reader syncs Antigravity when it shares this cache.
 	LocalReaderActive bool
+	OnResult          func(ok bool)
 }
 
 // Collector runs tokscale periodically to build hubstore.NodeSnapshot records and passes them to a sink.
@@ -100,7 +101,13 @@ func New(cfg Config, sink func(hubstore.NodeSnapshot) error, logger *slog.Logger
 
 // Run collects usage on startup and periodically until ctx is canceled.
 func (c *Collector) Run(ctx context.Context) {
+	reportResult := func(ok bool) {
+		if ctx.Err() == nil && c.cfg.OnResult != nil {
+			c.cfg.OnResult(ok)
+		}
+	}
 	if err := os.MkdirAll(c.configDir, 0o700); err != nil {
+		reportResult(false)
 		c.logger.Warn("collector_config_dir_failed", "cause", err)
 		return
 	}
@@ -123,7 +130,7 @@ func (c *Collector) Run(ctx context.Context) {
 		cursorEnabled = true
 	)
 
-	publish := func() {
+	publish := func(reportGraph bool) {
 		if lastDays == nil {
 			return
 		}
@@ -146,10 +153,14 @@ func (c *Collector) Run(ctx context.Context) {
 			snap.Days = map[string]hubstore.DailyUsage{}
 		}
 		if err := c.sink(snap); err != nil {
+			reportResult(false)
 			c.logger.Warn("collector_publish_failed", "cause", err)
 			return
 		}
 		publishedDays = lastDays
+		if reportGraph {
+			reportResult(true)
+		}
 	}
 
 	readGraph := func() {
@@ -167,18 +178,20 @@ func (c *Collector) Run(ctx context.Context) {
 		raw, err := c.runCmd(ctx, "graph", "--no-spinner")
 		if err != nil {
 			if ctx.Err() == nil {
+				reportResult(false)
 				c.logger.Warn("collector_graph_failed", "cause", err)
 			}
 			return
 		}
 		days, _, err := ParseGraph(raw)
 		if err != nil {
+			reportResult(false)
 			c.logger.Warn("collector_graph_parse_failed", "cause", err)
 			return
 		}
 		lastDays = days
 		samples = recordBurnSample(samples, c.now().UTC(), days)
-		publish()
+		publish(true)
 	}
 
 	readLimits := func() {
@@ -201,7 +214,7 @@ func (c *Collector) Run(ctx context.Context) {
 		now := c.now().UTC()
 		lastLimits = &merged
 		lastLimitsAt = &now
-		publish()
+		publish(false)
 	}
 
 	// Initial collection on startup.

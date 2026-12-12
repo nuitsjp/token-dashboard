@@ -21,6 +21,14 @@ type DisplayChange = {
 };
 export const automatic = '__automatic__';
 
+function preferSharedHub(view: View) {
+  const target = view.roles?.upstreamUrl;
+  if (!target || view.roles?.useDisplayHub) return true;
+  // An actively configured pair of independent fields stays independent.
+  if (view.source === 'Hub' && view.roles.upstreamEnabled) return false;
+  return !view.url || view.url === target;
+}
+
 function useDraft(saved: View) {
   const save = useSaveSettings();
   const [source, setSource] = useState(saved.source || 'Local');
@@ -40,7 +48,8 @@ function useDraft(saved: View) {
   const [upstreamEnabled, setUpstreamEnabled] = useState(saved.roles?.upstreamEnabled ?? false);
   const [upstreamUrl, setUpstreamUrl] = useState(saved.roles?.upstreamUrl ?? '');
   const [upstreamToken, setUpstreamToken] = useState('');
-  const [useDisplayHub, setUseDisplayHub] = useState(saved.roles?.useDisplayHub ?? false);
+  // Offer a single URL on first setup, but never silently redirect a configured sender.
+  const [useDisplayHub, setUseDisplayHub] = useState(preferSharedHub(saved));
   // Keep the separate URL draft intact. Local and disabled roles never use a hidden display edit.
   const shared = source === 'Hub' && useDisplayHub;
   const destination = shared ? url : upstreamUrl;
@@ -114,7 +123,7 @@ function useDraft(saved: View) {
         setHubListen(view.roles.hubListen);
         setUpstreamEnabled(view.roles.upstreamEnabled);
         setUpstreamUrl(view.roles.upstreamUrl);
-        setUseDisplayHub(view.roles.useDisplayHub);
+        setUseDisplayHub(preferSharedHub(view));
       }
       setHubIngestToken('');
       setHubReadToken('');
@@ -165,6 +174,7 @@ function useDraft(saved: View) {
     collectorEnabled, collectLimits, nodeId, nodeName,
     hubEnabled, hubId, hubListen, hubIngestToken, hubReadToken,
     upstreamEnabled, upstreamUrl, upstreamToken, shared, destinationChanged,
+    sameHub: source === 'Hub' && (shared || (!!url.trim() && url.trim().replace(/\/$/, '') === upstreamUrl.trim().replace(/\/$/, ''))),
     setCollectorEnabled: edit(setCollectorEnabled),
     setCollectLimits: edit(setCollectLimits),
     setNodeId: edit(setNodeId),
@@ -174,12 +184,19 @@ function useDraft(saved: View) {
     setHubListen: edit(setHubListen),
     setHubIngestToken: edit(setHubIngestToken),
     setHubReadToken: edit(setHubReadToken),
-    setUpstreamEnabled: edit(setUpstreamEnabled),
+    setUpstreamEnabled: edit((enabled: boolean) => {
+      if (enabled && !hubEnabled) setCollectorEnabled(true);
+      setUpstreamEnabled(enabled);
+    }),
     setUseDisplayHub: edit((value: boolean) => {
       changeDestination(value ? url : upstreamUrl);
       setUseDisplayHub(value);
     }),
-    setUpstreamUrl: edit((value: string) => { changeDestination(value); setUpstreamUrl(value); }),
+    setUpstreamUrl: edit((value: string) => {
+      changeDestination(value);
+      if (source === 'Local' && url && value !== url) setUseDisplayHub(false);
+      setUpstreamUrl(value);
+    }),
     setUpstreamToken: edit(setUpstreamToken),
     display: pending.display ?? (saved.displayID || automatic),
     style: pending.style ?? (saved.limitStyle || 'Gauges'),
@@ -190,7 +207,13 @@ function useDraft(saved: View) {
     widget: currentWidget,
     notifications: currentNotifications,
     setSource: edit((value: string) => {
-      changeDestination(value === 'Hub' && useDisplayHub ? url : upstreamUrl);
+      if (upstreamEnabled && value === 'Local' && shared && !upstreamUrl) {
+        setUpstreamUrl(url);
+      } else if (upstreamEnabled && value === 'Hub' && useDisplayHub && !url) {
+        setURL(upstreamUrl);
+      } else {
+        changeDestination(value === 'Hub' && useDisplayHub ? url : upstreamUrl);
+      }
       setSource(value);
     }),
     setURL: edit((value: string) => { if (shared) changeDestination(value); setURL(value); }),
@@ -212,7 +235,7 @@ function useDraft(saved: View) {
   };
 }
 
-type Draft = ReturnType<typeof useDraft>;
+export type Draft = ReturnType<typeof useDraft>;
 const Context = createContext<Draft | null>(null);
 
 function Provider({ saved, children }: { saved: View; children: ReactNode }) {

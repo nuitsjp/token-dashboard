@@ -127,6 +127,7 @@ func (r *Reader) Run(ctx context.Context) {
 	defer l.wg.Wait()
 	defer cancel()
 	if err := os.MkdirAll(r.configDir, 0o700); err != nil {
+		r.state.ReadResult(false)
 		r.logger.Warn("local_usage_unavailable", "cause", err)
 		return
 	}
@@ -181,19 +182,29 @@ func (r *Reader) Run(ctx context.Context) {
 			case graphJob:
 				l.busy = false
 				if res.err != nil {
+					r.state.ReadResult(false)
 					r.logger.Warn("local_usage_graph_failed", "cause", res.err)
 					graphRetry = time.After(r.intervals.Poll)
 				} else {
 					l.periods = &res.periods
 					l.days = res.days
+					if l.limits != nil {
+						r.state.ReadResult(true)
+					}
 					l.publish()
 					l.checkClients(res.clients)
 				}
 			case usageJob:
 				l.usageRunning = false
 				if res.err != nil {
+					if l.limits == nil {
+						r.state.ReadResult(false)
+					}
 					r.logger.Warn("local_usage_limits_failed", "cause", res.err)
 				} else {
+					if l.limits == nil && l.periods != nil {
+						r.state.ReadResult(true)
+					}
 					merged := mergeLimits(l.limits, res.limits)
 					l.limits = &merged
 					l.publish()

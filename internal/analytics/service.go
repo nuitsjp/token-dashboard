@@ -30,6 +30,11 @@ func New(state *usage.State, alerts *notifications.Engine) *Service {
 	return &Service{state: state, alerts: alerts}
 }
 
+// GetConnection omits histories, account limits, URLs and credentials.
+func (s *Service) GetConnection() usage.Connection {
+	return s.state.Connection()
+}
+
 // Dashboard combines the device picker and its filtered results from a single
 // generation. Per-device histories stay in Go, outside the widget and tray payloads.
 type Dashboard struct {

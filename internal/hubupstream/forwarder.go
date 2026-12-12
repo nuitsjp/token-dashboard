@@ -31,6 +31,7 @@ type Config struct {
 	FirstDelay  time.Duration
 	MaxDelay    time.Duration
 	Client      *http.Client
+	OnResult    func(ok bool)
 }
 
 // Forwarder subscribes to a local hubstore.Store and asynchronously pushes unsynced node snapshots
@@ -44,6 +45,7 @@ type Forwarder struct {
 	client      *http.Client
 	store       *hubstore.Store
 	logger      *slog.Logger
+	onResult    func(ok bool)
 
 	mu      sync.Mutex
 	pending map[string]*pendingEntry
@@ -91,6 +93,7 @@ func New(cfg Config, store *hubstore.Store, logger *slog.Logger) (*Forwarder, er
 		client:      client,
 		store:       store,
 		logger:      logger,
+		onResult:    cfg.OnResult,
 		pending:     make(map[string]*pendingEntry),
 		wakeup:      make(chan struct{}, 1),
 	}, nil
@@ -142,32 +145,38 @@ func (f *Forwarder) Run(ctx context.Context) {
 		}
 		switch outcome {
 		case sendOK:
+			f.reportResult(ctx, true)
 			f.acknowledge(batch)
 			delay = f.firstDelay
 		case sendPermanent:
 			if len(batch) == 1 {
 				f.logger.Warn("upstream_forward_rejected", "nodeId", batch[0].node.NodeID)
+				f.reportResult(ctx, false)
 				f.acknowledge(batch)
 				delay = f.firstDelay
 				continue
 			}
 			// Isolate permanently rejected nodes without dropping healthy nodes in the same batch.
 			transient := false
+			allOK := true
 			for _, item := range batch {
 				single := []pendingEntry{item}
 				switch f.sendBatch(ctx, single) {
 				case sendOK:
 					f.acknowledge(single)
 				case sendPermanent:
+					allOK = false
 					f.logger.Warn("upstream_forward_rejected", "nodeId", item.node.NodeID)
 					f.acknowledge(single)
 				case sendTransient:
+					allOK = false
 					transient = true
 				}
 				if ctx.Err() != nil {
 					return
 				}
 			}
+			f.reportResult(ctx, allOK)
 			if transient {
 				if !sleepContext(ctx, delay) {
 					return
@@ -177,12 +186,19 @@ func (f *Forwarder) Run(ctx context.Context) {
 				delay = f.firstDelay
 			}
 		case sendTransient:
+			f.reportResult(ctx, false)
 			f.logger.Warn("upstream_forward_retry", "retryIn", delay.String(), "nodes", len(batch))
 			if !sleepContext(ctx, delay) {
 				return
 			}
 			delay = min(delay*2, f.maxDelay)
 		}
+	}
+}
+
+func (f *Forwarder) reportResult(ctx context.Context, ok bool) {
+	if ctx.Err() == nil && f.onResult != nil {
+		f.onResult(ok)
 	}
 }
 

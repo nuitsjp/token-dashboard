@@ -88,10 +88,9 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection', exact: true }).click();
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Hub', exact: true }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
-      await page.getByLabel(/Access token/).fill('service-e2e-token');
+      await page.getByLabel(/Read token/).fill('service-e2e-token');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
@@ -402,14 +401,12 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
 
       // Local and Hub keep the same interval across connection saves.
       await page.getByRole('link', { name: 'Connection', exact: true }).click();
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Local', exact: true }).click();
+      await page.getByRole('button', { name: 'This PC only', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(() => file().source).toBe('Local');
       await expect.poll(() => hub.streams()).toBe(0);
       expect(file().serviceCycleSeconds).toBe(3600);
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Hub', exact: true }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(() => file().source).toBe('Hub');
       await expect.poll(() => hub.streams()).toBe(1);

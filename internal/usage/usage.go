@@ -481,6 +481,7 @@ type State struct {
 	mu      sync.Mutex
 	latest  *Stats
 	source  string
+	links   Connection
 	changed chan struct{}
 	subs    map[chan struct{}]struct{}
 }
@@ -541,6 +542,7 @@ func (s *State) SetSource(source string) {
 	s.mu.Lock()
 	s.source = source
 	s.latest = nil
+	s.links = Connection{Source: source}
 	s.notifyLocked()
 	s.mu.Unlock()
 }

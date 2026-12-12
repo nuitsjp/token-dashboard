@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Badge, Button, Card, Checkbox, Divider, Group, NumberInput, PasswordInput, Select, Stack, Text, TextInput, Title } from '@mantine/core';
+import { ConnectionFlow } from './ConnectionFlow';
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { automatic, useSettingsDraft } from './SettingsDraft';
@@ -44,19 +45,39 @@ function TokenField({ label, isSet, placeholder, value, error, onChange }: {
       {label}
       <Badge size="sm" variant="light" color={isSet ? 'green' : 'gray'}>{isSet ? 'Set' : 'Not set'}</Badge>
     </Group>}
-    placeholder={isSet ? 'Leave blank to keep the saved token' : placeholder}
+    placeholder={isSet ? 'Blank keeps saved token' : placeholder}
     onChange={event => onChange(event.currentTarget.value)} />;
 }
 
 export function ConnectionSettings() {
   const draft = useSettingsDraft();
+  const [advanced, setAdvanced] = useState(false);
+  const [focus, setFocus] = useState('');
+  const error = draft?.errorFor('connection');
+  const advancedError = error && draft && Object.keys(draft.fields).some(key => /^roles\.(node|hub)/.test(key));
+  useEffect(() => {
+    if (advancedError) setAdvanced(true);
+  }, [advancedError, error]);
+  useEffect(() => {
+    if (!focus) return;
+    const field = document.getElementById(focus);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
+    setFocus('');
+  }, [focus]);
   if (!draft) return null;
-  const { fields, saved, saving, shared } = draft;
+  const { fields, saved, saving, shared, upstreamEnabled: send, hubEnabled: host } = draft;
   const fromHub = draft.source === 'Hub';
-  const localDescription = draft.hubEnabled
-    ? 'Show usage collected by the Hub server on this PC.'
-    : 'Show usage from this PC on the dashboard, widget and display.';
-
+  const separate = send && !shared;
+  function editNode(target: 'pc' | 'server' | 'read' | 'send') {
+    if (target === 'pc' || target === 'server') setAdvanced(true);
+    switch (target) {
+      case 'pc': setFocus('local-role'); break;
+      case 'server': setFocus('hub-id'); break;
+      case 'read': setFocus('read-url'); break;
+      case 'send': setFocus(separate ? 'send-url' : 'read-url'); break;
+    }
+  }
   return <div className={styles.connection}>
     <Group justify="space-between" className={styles.saveHeader}>
       <Title order={2}>Connection settings</Title>
@@ -67,72 +88,78 @@ export function ConnectionSettings() {
         <Button loading={saving} onClick={draft.submitConnection}>Save</Button>
       </Group>
     </Group>
-    <ErrorNotice error={draft.errorFor('connection')} />
+    <ErrorNotice error={error} />
     <fieldset disabled={saving} className={styles.connectionForm}>
-      <Title order={3} className={styles.roleGroup}>Usage source</Title>
-      <ConnectionCard title={fromHub ? 'Hub connection' : 'Local usage'} icon="M3 4h18v12H3zM8 20h8M12 16v4"
-        description={fromHub ? 'Show usage from devices connected to this Hub.' : localDescription}
-        control={<Select aria-label="Data source" data={['Local', 'Hub']} value={draft.source} allowDeselect={false}
-          disabled={saving} error={fields.source} className={styles.sourceSelect}
-          onChange={value => { if (value) draft.setSource(value); }} />}>
-        {fromHub && <>
-          <TextInput label="Hub URL" placeholder="https://hub.example.com" value={draft.url} error={fields.url}
-            onChange={event => draft.setURL(event.currentTarget.value)} />
-          <TokenField label="Access token" isSet={saved.tokenSet} placeholder="Enter the Hub read token"
-            value={draft.token} error={fields.token} onChange={draft.setToken} />
-        </>}
-      </ConnectionCard>
-
-      <Title order={3} className={styles.roleGroup}>Node &amp; Sync Roles</Title>
-      <ConnectionCard title="Local collector" icon="M4 4h16v12H4zM2 20h20M8 12v-2m4 2V7m4 5V9"
-        description="Collect this PC’s usage for sharing with a Hub."
-        control={<SwitchButton role="switch" label="Local collector" checked={draft.collectorEnabled ? 'true' : 'false'} disabled={saving}
-          onClick={() => draft.setCollectorEnabled(!draft.collectorEnabled)} />}>
-        {draft.collectorEnabled && <>
-          <TextInput label="Node ID" placeholder="home-pc" value={draft.nodeId} error={fields['roles.nodeId']}
-            onChange={event => draft.setNodeId(event.currentTarget.value)} />
-          <TextInput label="Node name" placeholder="Optional name on the dashboard" value={draft.nodeName}
-            onChange={event => draft.setNodeName(event.currentTarget.value)} />
-          <Group gap="sm" className={styles.fullRow}>
-            <SwitchButton role="switch" label="Collect usage limits" checked={draft.collectLimits ? 'true' : 'false'} disabled={saving}
-              onClick={() => draft.setCollectLimits(!draft.collectLimits)} />
-            <Text size="sm">Collect usage limits</Text>
-          </Group>
-        </>}
-      </ConnectionCard>
-
-      <ConnectionCard title="Forward to an upstream Hub" icon="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"
-        description="Send usage from this PC and any devices connected to its Hub server."
-        control={<SwitchButton role="switch" label="Upstream Link" checked={draft.upstreamEnabled ? 'true' : 'false'} disabled={saving}
-          onClick={() => draft.setUpstreamEnabled(!draft.upstreamEnabled)} />}>
-        {draft.upstreamEnabled && <>
-          {fromHub && <Checkbox label="Use the same Hub as the display source" radius="sm" checked={shared}
-            className={shared ? styles.sameHub : styles.fullRow}
-            onChange={event => draft.setUseDisplayHub(event.currentTarget.checked)} />}
-          {!shared && <TextInput label="Upstream Hub URL" placeholder="https://upstream.example.com"
+      <ConnectionFlow draft={draft} onEdit={editNode} />
+      {(fromHub || send) && <Card component="section" withBorder className={styles.connectionCard}>
+        <Group justify="space-between" gap="xs">
+          <Title order={3} size="md">Hub connection</Title>
+          <Text size="xs" c="dimmed">{fromHub && send ? draft.sameHub ? 'Read and send' : 'Separate Hubs' : fromHub ? 'Read only' : 'Send only'}</Text>
+        </Group>
+        <div className={styles.credentials} data-shared={send && shared}>
+          {fromHub && <>
+            <TextInput id="read-url" label="Hub URL" placeholder="https://hub.example.com" value={draft.url}
+              error={fields.url} onChange={event => draft.setURL(event.currentTarget.value)} />
+            <TokenField label="Read token" isSet={saved.tokenSet} placeholder="Enter the Hub read token"
+              value={draft.token} error={fields.token} onChange={draft.setToken} />
+          </>}
+          {separate && <TextInput id="send-url" label="Upstream Hub URL" placeholder="https://hub.example.com"
             value={draft.upstreamUrl} error={fields['roles.upstreamUrl']}
             onChange={event => draft.setUpstreamUrl(event.currentTarget.value)} />}
-          <TokenField label="Upstream ingest token" isSet={saved.roles?.upstreamTokenSet && !draft.destinationChanged}
+          {send && <TokenField label="Send token" isSet={saved.roles?.upstreamTokenSet && !draft.destinationChanged}
             placeholder={draft.destinationChanged && saved.roles?.upstreamTokenSet ? 'Enter the token for the new destination' : 'Enter the Hub ingest token'}
-            value={draft.upstreamToken} error={fields['roles.upstreamToken']} onChange={draft.setUpstreamToken} />
-        </>}
-      </ConnectionCard>
-
-      <ConnectionCard title="Built-in Hub server" icon="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"
-        description="Receive usage from other devices and share it from this PC."
-        control={<SwitchButton role="switch" label="Built-in Hub" checked={draft.hubEnabled ? 'true' : 'false'} disabled={saving}
-          onClick={() => draft.setHubEnabled(!draft.hubEnabled)} />}>
-        {draft.hubEnabled && <>
-          <TextInput label="Hub ID" placeholder="work-hub" value={draft.hubId} error={fields['roles.hubId']}
-            onChange={event => draft.setHubId(event.currentTarget.value)} />
-          <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
-            onChange={event => draft.setHubListen(event.currentTarget.value)} />
-          <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet} placeholder="For devices that send usage"
-            value={draft.hubIngestToken} error={fields['roles.hubIngestToken']} onChange={draft.setHubIngestToken} />
-          <TokenField label="Hub read token" isSet={saved.roles?.hubReadTokenSet} placeholder="For devices that read usage"
-            value={draft.hubReadToken} error={fields['roles.hubReadToken']} onChange={draft.setHubReadToken} />
-        </>}
-      </ConnectionCard>
+            value={draft.upstreamToken} error={fields['roles.upstreamToken']} onChange={draft.setUpstreamToken} />}
+        </div>
+      </Card>}
+      <div className={styles.advanced}>
+        <button type="button" aria-expanded={advanced} aria-controls="advanced-settings" className={styles.disclosure}
+          onClick={() => setAdvanced(!advanced)}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+            <path d="M3 6h4m4 0h10M3 18h10m4 0h4M3 12h10m4 0h4M8 4v4m8 2v4m0 2v4" />
+          </svg>
+          Advanced settings
+          <span aria-hidden>{host ? 'Built-in Hub on' : 'Device name, forwarding & hosting'}</span>
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><path d="m5 8 5 5 5-5" /></svg>
+        </button>
+        <div id="advanced-settings" hidden={!advanced}>
+          <Title order={3} className={styles.roleGroup}>Node &amp; Sync Roles</Title>
+          {fromHub && send && <Checkbox label="Use the same Hub as the display source" radius="sm" checked={shared}
+            className={styles.sameHub} onChange={event => draft.setUseDisplayHub(event.currentTarget.checked)} />}
+          <div id="local-role" tabIndex={-1}>
+            <ConnectionCard title="Local collector" icon="M4 4h16v12H4zM2 20h20M8 12v-2m4 2V7m4 5V9"
+              description="Include this PC’s usage when sending or hosting."
+              control={<SwitchButton role="switch" label="Local collector" checked={draft.collectorEnabled ? 'true' : 'false'} disabled={saving}
+                onClick={() => draft.setCollectorEnabled(!draft.collectorEnabled)} />}>
+              {draft.collectorEnabled && <>
+                <TextInput label="Node ID" placeholder="home-pc" value={draft.nodeId} error={fields['roles.nodeId']}
+                  onChange={event => draft.setNodeId(event.currentTarget.value)} />
+                <TextInput label="Node name" placeholder="Optional name on the dashboard" value={draft.nodeName}
+                  onChange={event => draft.setNodeName(event.currentTarget.value)} />
+                <Group gap="sm" className={styles.fullRow}>
+                  <SwitchButton role="switch" label="Collect usage limits" checked={draft.collectLimits ? 'true' : 'false'} disabled={saving}
+                    onClick={() => draft.setCollectLimits(!draft.collectLimits)} />
+                  <Text size="sm">Collect usage limits</Text>
+                </Group>
+              </>}
+            </ConnectionCard>
+          </div>
+          <ConnectionCard title="Built-in Hub server" icon="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01"
+            description="Receive usage from other devices on this PC."
+            control={<SwitchButton role="switch" label="Built-in Hub" checked={host ? 'true' : 'false'} disabled={saving}
+              onClick={() => draft.setHubEnabled(!host)} />}>
+            {host && <>
+              <TextInput id="hub-id" label="Hub ID" placeholder="work-hub" value={draft.hubId} error={fields['roles.hubId']}
+                onChange={event => draft.setHubId(event.currentTarget.value)} />
+              <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
+                onChange={event => draft.setHubListen(event.currentTarget.value)} />
+              <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet} placeholder="For devices that send usage"
+                value={draft.hubIngestToken} error={fields['roles.hubIngestToken']} onChange={draft.setHubIngestToken} />
+              <TokenField label="Hub read token" isSet={saved.roles?.hubReadTokenSet} placeholder="For devices that read usage"
+                value={draft.hubReadToken} error={fields['roles.hubReadToken']} onChange={draft.setHubReadToken} />
+            </>}
+          </ConnectionCard>
+        </div>
+      </div>
     </fieldset>
   </div>;
 }

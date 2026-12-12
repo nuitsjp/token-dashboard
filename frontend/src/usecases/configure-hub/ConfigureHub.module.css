@@ -41,7 +41,35 @@
   color: #75dfbe;
   background: #53d4ad14;
 }
-.sourceSelect { width: 148px; }
+.credentials {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin-top: 10px;
+}
+.credentials[data-shared=true] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.credentials :global(.mantine-InputWrapper-label) { margin-bottom: 4px; }
+.credentials :global(.mantine-Input-input) { background: var(--mantine-color-dark-7); border-radius: 9px; }
+.disclosure {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 18px;
+  color: #d6dbe3;
+  background: #ffffff03;
+  border: 1px solid #ffffff1f;
+  border-radius: 12px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.disclosure:hover { background: #ffffff08; }
+.disclosure span { margin-left: auto; color: #a6aeba; font-size: 13px; font-weight: 400; }
+.disclosure[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.advanced > div:not([hidden]) { display: grid; gap: 10px; padding-top: 10px; }
+.advanced :focus-visible { outline: 2px solid var(--mantine-color-violet-4); outline-offset: -2px; }
 .roleFields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -55,12 +83,21 @@
 .roleFields :global(.mantine-Input-input:focus-within) { border-color: var(--mantine-color-violet-4); }
 .roleFields :global(.mantine-Checkbox-label) { cursor: pointer; }
 .fullRow { grid-column: 1 / -1; }
-.sameHub { align-self: center; }
+.sameHub { margin: 4px 0 8px; }
+.sameHub :global(.mantine-Checkbox-label) { cursor: pointer; }
+@container (max-width: 820px) {
+  .credentials[data-shared=true] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .credentials[data-shared=true] > :first-child { grid-column: 1 / -1; }
+}
 @container (max-width: 680px) {
   .connectionCard { padding: 14px; }
   .roleFields { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
   .roleHeader { gap: 10px; }
-  .sourceSelect { width: 106px; }
+}
+@container (max-width: 560px) {
+  .credentials, .credentials[data-shared=true] { grid-template-columns: minmax(0, 1fr); }
+  .disclosure span { display: none; }
+  .disclosure svg:last-child { margin-left: auto; }
 }
 @container (max-width: 480px) {
   .roleIcon { display: none; }

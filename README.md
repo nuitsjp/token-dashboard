@@ -79,38 +79,26 @@ USB ディスプレイを接続しなくても利用できます。**Dashboard**
 
 ### 2. 利用状況の取得元を設定する
 
-左メニューの **Connection** で、表示するデータの取得元、ローカル収集、上位 Hub への転送、内蔵 Hub サーバーを設定します。表示元に `Local` を選んだまま、この PC の利用状況を別の Hub に送ることもできます。使わない機能はスイッチをオフにすると入力欄が閉じます。
+左メニューの **Connection** を開き、画面に表示する範囲と、この PC の利用量を Hub に送るかを選びます。初期状態ではこの PC だけを表示し、Hub への送信はオフです。
 
-#### パターン A: Local モード（手軽に単体で使う）
+| 使い方 | **Usage source** | **Send this PC’s usage to a Hub** | 必要な接続情報 |
+| --- | --- | --- | --- |
+| この PC だけで使う | This PC only | オフ | なし |
+| この PC を表示しながら Hub にも送る | This PC only | オン | Upstream Hub URL、Send token |
+| Hub に集まった利用量を見る | All devices | オフ | Hub URL、Read token |
+| この PC も含めて Hub で集計し、合計を見る | All devices | オン | Hub URL、Read token、Send token |
 
-`token-dashboard-agent` を別途導入せず、手軽に使い始めたい場合におすすめです。同梱の取得ツール（tokscale）を用いて、この PC ローカルで動作している AI ツール（Claude Code, Codex 等）の利用ログを直接読み取ります。
+1. 図で矢印の向きを確認します。**Replay flow** で流れを再生できます。**Preview** は未保存の構成で、**Example tokens** は説明用の数値です。
+2. Hub を使う場合は、Hub のアイコンを押して接続先を入力します。**Read token** は読み取り用、**Send token** は送信用です。送信先を変更する場合は新しい送信用トークンが必要です。
+3. **Save** で反映します。図に当日の利用量と経路ごとの状態が表示されます。受信が途切れた場合、**Last known usage** は最後に取得できた数値です。送信をオフにしても Hub に保存済みの履歴は残ります。
 
-1. 左メニューの **Connection** を開きます。
-2. **Usage source** の右側で `Local` を選択します。
-3. **Save** をクリックします。
+この PC の利用量は同梱の `tokscale` が端末内の AI ツールの利用ログから読み取ります。別途エージェントをインストールする必要はありません。集計できるツールと利用枠は各端末のログと設定によって異なります。**Antigravity** は Local と Collector のどちらでも自動で集計します。IDE の言語サーバーに接続できると、tokscale が端末内のキャッシュを更新します。IDE を後から起動した場合も再検出します。Antigravity CLI と IDE 拡張機能の対応データベースは IDE との同期に関係なく直接集計します。
 
-集計できるツールと利用枠は各端末のログと tokscale の設定によって異なります。
+#### Hub を用意する場合と高度な設定
 
-**Antigravity** は Local と Collector のどちらでも自動で集計します。IDE の言語サーバーに接続できると、tokscale が端末内のキャッシュを更新します。IDE を後から起動した場合も再検出します。Antigravity CLI と IDE 拡張機能が保存する対応形式のデータベースは、IDE との同期に関係なく直接集計します。
-
-#### パターン B: Hub モード（複数の端末をまとめる）
-
-v1.0.0 では独自の Hub を使います。従来の Token Monitor Hub には接続できません。
-
-##### ① Hub と収集端末の設定
-
-1. 集約先で [Hub の起動手順](docs/project.md#agent) に従い、`token-dashboard-agent` を起動します。Windows PC を集約先にする場合は、デスクトップアプリの **Built-in Hub server** でも受信できます。
-2. 利用状況を送る PC では **Local collector** と **Forward to an upstream Hub** を有効にします。画面のない端末ではデーモンの設定ファイルを使います。収集には [OS に対応した `tokscale` 4.25.0](docs/project.md#agent) を使います。
-3. 表示する PC には、集約先の URL と読み取り用トークンを用意します。
-
-##### ② Token Dashboard 側の設定
-
-1. 左メニューの **Connection** を開きます。
-2. **Usage source** の右側で `Hub` を選択します。
-3. **Hub URL** に、手順 ① で確認した接続先 URL（例: `http://192.168.0.17:17321`）を入力します。
-4. **Access token** に、手順 ① の読み取り用トークンを入力します。
-5. この PC からも送信する場合、**Forward to an upstream Hub** で **Use the same Hub as the display source** にチェックを入れると、表示用の URL を転送にも使えます。別の Hub に送る場合は **Upstream Hub URL** を入力します。どちらの場合も **Upstream ingest token** に送信用トークンを入力します。転送先を変更したときは、新しい転送先の送信用トークンを入力し直してください。
-6. **Save** をクリックします。正常に接続されると、プレビュー画面および TURZX ディスプレイにリアルタイムなデータが反映されます。
+- 集約先のマシンで [Hub の起動手順](docs/project.md#agent) に従い、`token-dashboard-agent` を起動します。従来の Token Monitor Hub には接続できません。
+- **Advanced settings** で **Local collector** の端末名や ID を編集できます。Windows PC 自体を集約先にする場合は **Built-in Hub server** を有効にします。このとき表示元はこの PC で集計した **Built-in Hub** と別の端末の **Remote Hub** から選びます。
+- 表示元と転送先を分ける場合は **Advanced settings** の **Use the same Hub as the display source** をオフにして、**Upstream Hub URL** を入力します。内蔵 Hub で集計した分をさらに転送する場合は **Forward to an upstream Hub** をオンにします。
 
 Hub は配下ノードごとの日別利用履歴と最新の利用枠をデータディレクトリへ無期限に保存します。デスクトップに保存する Hub の URL とトークンは Windows の DPAPI でユーザー単位に保護されます。
 
