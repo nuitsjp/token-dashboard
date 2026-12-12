@@ -34,8 +34,7 @@
   gap: 6px;
 }
 .dragHeader {
-  border-bottom: 1px solid var(--edge);
-  padding: 0 9px 0 13px;
+  padding: 0 9px 1px 13px;
   user-select: none;
   gap: 8px;
 }
@@ -72,10 +71,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 17px 0 13px;
+  padding: 1px 17px 0 13px;
   gap: 8px;
   position: relative;
-  border-top: 1px solid var(--edge);
   color: var(--muted);
   font-size: 11px;
 }
