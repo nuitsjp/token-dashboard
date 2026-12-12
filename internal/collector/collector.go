@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -143,14 +143,10 @@ func (c *Collector) Run(ctx context.Context) {
 			Timezone:        c.cfg.Timezone,
 			UpdatedAt:       now,
 			LastSeenAt:      now,
-			Days:            lastDays,
+			Days:            changedDays(publishedDays, lastDays),
 			LimitsUpdatedAt: lastLimitsAt,
 			Limits:          lastLimits,
 			BurnRate:        burn,
-		}
-		// The Hub advances lastSeenAt on ingest even when daily usage is unchanged.
-		if reflect.DeepEqual(publishedDays, lastDays) {
-			snap.Days = map[string]hubstore.DailyUsage{}
 		}
 		if err := c.sink(snap); err != nil {
 			reportResult(false)
@@ -243,6 +239,23 @@ func (c *Collector) Run(ctx context.Context) {
 			readLimits()
 		}
 	}
+}
+
+// Compare against the last successful publication. Omitted dates are retained
+// by the Hub, and an empty update still renews lastSeenAt.
+func changedDays(previous, current map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
+	if previous == nil {
+		return current
+	}
+	changes := make(map[string]hubstore.DailyUsage)
+	for date, day := range current {
+		old, ok := previous[date]
+		if !ok || old.Tokens != day.Tokens || old.CostUSD != day.CostUSD ||
+			!maps.Equal(old.Clients, day.Clients) || !maps.Equal(old.Models, day.Models) {
+			changes[date] = day
+		}
+	}
+	return changes
 }
 
 func (c *Collector) runCmd(ctx context.Context, args ...string) ([]byte, error) {

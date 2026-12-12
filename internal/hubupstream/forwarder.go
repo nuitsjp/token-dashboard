@@ -244,7 +244,10 @@ func (f *Forwarder) sendBatch(ctx context.Context, batch []pendingEntry) sendOut
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return sendOK
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
+		resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		// Retain unacknowledged dates while the upstream credentials are being
+		// rotated. Later deltas need not contain those dates again.
 		f.logger.Warn("upstream_transient_status", "status", resp.StatusCode)
 		return sendTransient
 	default:
