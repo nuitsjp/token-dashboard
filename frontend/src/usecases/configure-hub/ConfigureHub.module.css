@@ -1,6 +1,73 @@
 .row { display: grid; grid-template-columns: 240px 1fr; gap: 24px; align-items: center; padding: 14px 0; border-top: 1px solid var(--mantine-color-dark-5); }
 .row:first-of-type { border-top: 0; }
-.bar { border-top: 1px solid var(--mantine-color-dark-5); }
+.connection { container-type: inline-size; }
+.saveHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0 0 12px;
+  background: var(--mantine-color-dark-7);
+}
+.connectionForm {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.roleGroup {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dark-1);
+}
+.connectionCard { padding: 16px 20px; }
+.roleHeader {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+.roleIcon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: #75dfbe;
+  background: #53d4ad14;
+}
+.sourceSelect { width: 148px; }
+.roleFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px 20px;
+  margin: 12px 0 2px 50px;
+}
+.roleFields > * { min-width: 0; }
+.roleFields :global(.mantine-InputWrapper-label) { margin-bottom: 4px; }
+.roleFields :global(.mantine-Input-input) { background-color: var(--mantine-color-dark-7); border-radius: 9px; }
+.roleFields :global(.mantine-Input-input:focus-within) { border-color: var(--mantine-color-violet-4); }
+.roleFields :global(.mantine-Checkbox-label) { cursor: pointer; }
+.fullRow { grid-column: 1 / -1; }
+.sameHub { align-self: center; }
+@container (max-width: 680px) {
+  .connectionCard { padding: 14px; }
+  .roleFields { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
+  .roleHeader { gap: 10px; }
+  .sourceSelect { width: 106px; }
+}
+@container (max-width: 480px) {
+  .roleIcon { display: none; }
+  .roleHeader { grid-template-columns: minmax(0, 1fr) auto; }
+  .saveHeader { gap: 6px; flex-wrap: wrap; }
+  .saveHeader h2 { font-size: 20px; }
+}
 .styleInput:not(:disabled) { color: var(--mantine-color-text); background: var(--mantine-color-dark-6); border-color: var(--mantine-color-dark-3); cursor: pointer; }
 .styleInput:not(:disabled):hover { border-color: var(--mantine-color-violet-4); }
 .styleInput:not(:disabled):focus { border-color: var(--mantine-color-violet-4); outline: 2px solid var(--mantine-color-violet-4); outline-offset: 2px; }

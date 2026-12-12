@@ -80,7 +80,7 @@ func TestSaveRolesWidgetAndNotificationsEncryptsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"secret-hub-ingest", "secret-hub-read", "secret-up-ingest"} {
+	for _, secret := range []string{"secret-hub-ingest", "secret-hub-read", "secret-up-ingest", "100.64.0.1"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("settings.json leaked plaintext secret %q", secret)
 		}

@@ -196,6 +196,102 @@ func TestSaveEncryptsAndKeepsTokenWhenBlank(t *testing.T) {
 	}
 }
 
+func TestSharedHubKeepsSeparateTokensAndPinsForwardingDestination(t *testing.T) {
+	s, path := newService(t, &[]turzx.Device{})
+	roles := &RolesSave{UpstreamEnabled: true, UseDisplayHub: true, UpstreamURL: "https://unused.example.com"}
+	req := SaveRequest{Source: "Hub", URL: "https://one.example.com/", Token: "read-one", Roles: roles}
+	if fieldErrors(t, mustFail(t, s, req))["roles.upstreamToken"] == "" {
+		t.Fatal("a read token cannot replace the ingest token")
+	}
+	roles.UpstreamToken = "send-one"
+	view, err := s.Save(req)
+	if err != nil || !view.Roles.UseDisplayHub || view.Roles.UpstreamURL != "https://one.example.com" {
+		t.Fatalf("failed to share the normalized display URL: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(raw), "example.com") || strings.Contains(string(raw), "read-one") || strings.Contains(string(raw), "send-one") {
+		t.Fatalf("expected protected URLs and tokens: %v", err)
+	}
+
+	// Saving a different display Hub must not silently send a saved ingest token to it.
+	req.URL, req.Token, roles.UpstreamToken = "https://two.example.com", "read-two", ""
+	if fieldErrors(t, mustFail(t, s, req))["roles.upstreamToken"] == "" {
+		t.Fatal("a destination change must require its ingest token")
+	}
+	reopened := New(path, "test.app", func() ([]turzx.Device, error) { return nil, nil }, slog.Default())
+	check, err := reopened.Get()
+	if err != nil || !check.Roles.UseDisplayHub || check.Roles.UpstreamURL != check.URL {
+		t.Fatalf("shared destination was not restored: %v", err)
+	}
+	url, token, err := Connection(reopened)
+	if err != nil || url != "https://one.example.com" || token != "read-one" {
+		t.Fatalf("failed save changed the display connection: %v", err)
+	}
+	runtime, err := Roles(reopened)
+	if err != nil || runtime.UpstreamURL != url || runtime.UpstreamToken != "send-one" {
+		t.Fatalf("failed save changed forwarding: %v", err)
+	}
+	roles.UpstreamToken = "send-two"
+	if _, err := reopened.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	roles.UseDisplayHub, roles.UpstreamURL, roles.UpstreamToken = false, req.URL+"/", ""
+	independent, err := reopened.Save(req)
+	if err != nil || independent.Roles.UseDisplayHub || independent.Roles.UpstreamURL != req.URL {
+		t.Fatalf("an explicitly separate URL must stay separate even when equal: %v", err)
+	}
+	if _, err := reopened.Save(SaveRequest{Source: "Local", Roles: roles}); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err = Roles(reopened)
+	if err != nil || runtime.UpstreamURL != req.URL || runtime.UpstreamToken != "send-two" {
+		t.Fatalf("local display lost the independent forwarding credentials: %v", err)
+	}
+}
+
+func TestExistingForwardingPairSurvivesConnectionEdits(t *testing.T) {
+	s, path := newService(t, &[]turzx.Device{})
+	const url = "https://shared.example.com"
+	req := SaveRequest{Source: "Hub", URL: url, Token: "read"}
+	if _, err := s.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := s.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The existing profile has a separate URL and an encrypted ingest token.
+	saved.Roles = &storedRoles{UpstreamEnabled: true, UpstreamURL: url}
+	saved.RolesSecrets, err = s.sealRolesSecrets(rolesSecrets{UpstreamToken: "send"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.write(saved); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Get()
+	if err != nil || !v.Roles.UseDisplayHub || v.Roles.UpstreamURL != url || !v.Roles.UpstreamTokenSet {
+		t.Fatalf("matching destinations were not recognized: %v", err)
+	}
+	req.Token = ""
+	req.Roles = &RolesSave{UpstreamEnabled: true, UseDisplayHub: true}
+	if _, err := s.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(raw), url) {
+		t.Fatalf("shared destination still stored in plaintext: %v", err)
+	}
+	req.Roles = &RolesSave{UpstreamEnabled: false, UpstreamURL: "https://other.example.com", UpstreamToken: "hidden-edit"}
+	if _, err := s.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := Roles(s)
+	if err != nil || rt.UpstreamEnabled || rt.UpstreamURL != url || rt.UpstreamToken != "send" {
+		t.Fatalf("disabled forwarding changed the saved credentials: %v", err)
+	}
+}
+
 func TestUnreadableFileIsNotOverwritten(t *testing.T) {
 	devices := []turzx.Device{}
 	s, path := newService(t, &devices)

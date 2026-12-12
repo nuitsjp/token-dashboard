@@ -135,8 +135,12 @@ func (s *Service) configuration(saved file, devices []turzx.Device, theme displa
 
 func (s *Service) view(saved file, conn connection, devices []turzx.Device) View {
 	view := viewOf(saved, conn, devices)
-	rolesSec, _ := s.readRolesSecrets(saved.RolesSecrets)
+	rolesSec, _ := s.readRolesSecrets(saved)
 	view.Roles = rolesViewOf(saved, rolesSec)
+	// Existing configurations may already point both roles at the same Hub.
+	if saved.Roles != nil && saved.Roles.UpstreamURL != "" {
+		view.Roles.UseDisplayHub = saved.Roles.UpstreamURL == conn.URL
+	}
 	view.Widget = widgetOf(saved)
 	view.Notifications = notificationsOf(saved)
 	if s.themes == nil {

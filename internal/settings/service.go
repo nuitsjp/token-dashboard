@@ -277,10 +277,13 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	next := file{Source: req.Source, Connection: saved.Connection, DisplayID: req.DisplayID, LimitStyle: saved.LimitStyle, HiddenLimits: saved.HiddenLimits,
 		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, Presentation: display.ClonePresentation(saved.Presentation),
 		Roles: saved.Roles, RolesSecrets: saved.RolesSecrets, Widget: saved.Widget, Notifications: saved.Notifications}
-	prevRolesSec, _ := s.readRolesSecrets(saved.RolesSecrets)
+	prevRolesSec, err := s.readRolesSecrets(saved)
+	if err != nil {
+		return View{}, fault.New("SETTINGS_UNREADABLE", "The saved role settings cannot be read.")
+	}
 	nextRolesSec := prevRolesSec
 	if req.Roles != nil {
-		validatedRoles, updatedSec := validateRolesSave(req.Roles, prevRolesSec, fields)
+		validatedRoles, updatedSec := validateRolesSave(req.Roles, origin, prevRolesSec, fields)
 		next.Roles = &validatedRoles
 		nextRolesSec = updatedSec
 	}

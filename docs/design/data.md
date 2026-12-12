@@ -21,8 +21,8 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
-| `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`・`upstreamUrl`） |
-| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および上位転送用 `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
+| `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`）。`useDisplayHub` は表示元の Hub と転送先で URL を共有する選択 |
+| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
 | `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `usage`（既定）・`limits`・`devices`、任意の座標 `x`・`y`） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
@@ -45,6 +45,7 @@
 - 保存は、同じディレクトリの一時ファイルへ書いてから置き換えます。置き換えに成功した時点を保存の確定とし、失敗したときは既存のファイルを残します。
 - `Local` の保存では Hub の接続情報を要求しません。保存済みの `connection` があれば暗号化された値を保持します。
 - `Hub` の保存で認証トークンの入力が空なら、保存済みのトークンを復号して、新しい接続先 URL と組にして暗号化し直します。
+- 上位転送では、URL を共有するときも送信用トークンを読み取り用とは別に保存します。転送先が変わる場合は送信用トークンの再入力が必要です。`Local` への切り替え時は転送先の URL を独立して保持します。既存の `roles.upstreamUrl` はロール設定の保存時に `rolesSecrets` へ移します。
 - ファイルを読めないとき、または復号できないとき（別の Windows ユーザーや別の PC でコピーしたファイルなど）は、エラーを返します。ファイルは上書きも削除もしません。
 - 表示スタイルの保存は、取得元・接続設定・表示先の保存値を変えません。同じファイルの1回の置き換えで、ほかの項目は現在の値を保ちます。
 - 表示設定の保存も同じファイルの1回の置き換えで確定し、成功後にだけ表示へ反映します。失敗した場合は設定、画像、現在ページ、巡回期限を保持します。型や選択値が不正な表示設定はエラーとし、既存ファイルを上書きしません。

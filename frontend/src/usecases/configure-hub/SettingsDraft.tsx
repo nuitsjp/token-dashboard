@@ -40,6 +40,11 @@ function useDraft(saved: View) {
   const [upstreamEnabled, setUpstreamEnabled] = useState(saved.roles?.upstreamEnabled ?? false);
   const [upstreamUrl, setUpstreamUrl] = useState(saved.roles?.upstreamUrl ?? '');
   const [upstreamToken, setUpstreamToken] = useState('');
+  const [useDisplayHub, setUseDisplayHub] = useState(saved.roles?.useDisplayHub ?? false);
+  // Keep the separate URL draft intact. Local and disabled roles never use a hidden display edit.
+  const shared = source === 'Hub' && useDisplayHub;
+  const destination = shared ? url : upstreamUrl;
+  const destinationChanged = destination.trim().replace(/\/$/, '') !== (saved.roles?.upstreamUrl ?? '');
 
   const [pending, setPending] = useState<DisplayChange>({});
   const [done, setDone] = useState(false);
@@ -56,17 +61,23 @@ function useDraft(saved: View) {
     hubIngestToken !== '' ||
     hubReadToken !== '' ||
     upstreamEnabled !== (saved.roles?.upstreamEnabled ?? false) ||
-    upstreamUrl !== (saved.roles?.upstreamUrl ?? '') ||
-    upstreamToken !== '';
+    (upstreamEnabled && (
+      shared !== (saved.roles?.useDisplayHub ?? false) ||
+      destination !== (saved.roles?.upstreamUrl ?? '') ||
+      upstreamToken !== ''
+    ));
 
   const connectionDirty = source !== (saved.source || 'Local') || (source === 'Hub' && (url !== saved.url || token !== '')) || rolesDirty;
   useDraftDirty(connectionDirty);
   const edit = <T,>(set: (value: T) => void) => (value: T) => { set(value); setDone(false); };
+  function changeDestination(next: string) {
+    if (next !== destination) setUpstreamToken('');
+  }
 
   async function submitConnection() {
     setDone(false);
     setFailed(null);
-    const roles: RolesSave | undefined = rolesDirty ? {
+    const roles: RolesSave | undefined = rolesDirty || upstreamEnabled ? {
       collectorEnabled,
       collectLimits,
       nodeId,
@@ -74,11 +85,12 @@ function useDraft(saved: View) {
       hubEnabled,
       hubId,
       hubListen,
-      hubIngestToken,
-      hubReadToken,
+      hubIngestToken: hubEnabled ? hubIngestToken : '',
+      hubReadToken: hubEnabled ? hubReadToken : '',
       upstreamEnabled,
-      upstreamUrl,
-      upstreamToken,
+      useDisplayHub: shared,
+      upstreamUrl: shared ? '' : upstreamUrl,
+      upstreamToken: upstreamEnabled ? upstreamToken : '',
     } : undefined;
     try {
       const view = await save.mutateAsync({
@@ -102,6 +114,7 @@ function useDraft(saved: View) {
         setHubListen(view.roles.hubListen);
         setUpstreamEnabled(view.roles.upstreamEnabled);
         setUpstreamUrl(view.roles.upstreamUrl);
+        setUseDisplayHub(view.roles.useDisplayHub);
       }
       setHubIngestToken('');
       setHubReadToken('');
@@ -151,7 +164,7 @@ function useDraft(saved: View) {
     saved, source, url, token, connectionDirty, done,
     collectorEnabled, collectLimits, nodeId, nodeName,
     hubEnabled, hubId, hubListen, hubIngestToken, hubReadToken,
-    upstreamEnabled, upstreamUrl, upstreamToken,
+    upstreamEnabled, upstreamUrl, upstreamToken, shared, destinationChanged,
     setCollectorEnabled: edit(setCollectorEnabled),
     setCollectLimits: edit(setCollectLimits),
     setNodeId: edit(setNodeId),
@@ -162,7 +175,11 @@ function useDraft(saved: View) {
     setHubIngestToken: edit(setHubIngestToken),
     setHubReadToken: edit(setHubReadToken),
     setUpstreamEnabled: edit(setUpstreamEnabled),
-    setUpstreamUrl: edit(setUpstreamUrl),
+    setUseDisplayHub: edit((value: boolean) => {
+      changeDestination(value ? url : upstreamUrl);
+      setUseDisplayHub(value);
+    }),
+    setUpstreamUrl: edit((value: string) => { changeDestination(value); setUpstreamUrl(value); }),
     setUpstreamToken: edit(setUpstreamToken),
     display: pending.display ?? (saved.displayID || automatic),
     style: pending.style ?? (saved.limitStyle || 'Gauges'),
@@ -172,7 +189,12 @@ function useDraft(saved: View) {
     awayMinutes: saved.awayMinutes,
     widget: currentWidget,
     notifications: currentNotifications,
-    setSource: edit(setSource), setURL: edit(setURL), setToken: edit(setToken),
+    setSource: edit((value: string) => {
+      changeDestination(value === 'Hub' && useDisplayHub ? url : upstreamUrl);
+      setSource(value);
+    }),
+    setURL: edit((value: string) => { if (shared) changeDestination(value); setURL(value); }),
+    setToken: edit(setToken),
     setDisplay: (display: string) => void applyDisplay({ display }),
     setStyle: (style: string) => void applyDisplay({ style }),
     setCycle: (cycle: boolean) => void applyDisplay({ cycle }),
