@@ -81,8 +81,8 @@ function DragHeader({ tray }: { tray?: TraySummary }) {
     <div className={styles.dragHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
       <div className={styles.brand}>
         <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
-          <rect width="24" height="24" rx="7" fill="#65e0b9" />
-          <path d="M6 17v-5m6 5V6m6 11V9" stroke="#10231f" strokeWidth="2.5" strokeLinecap="round" />
+          <rect width="24" height="24" rx="7" fill="var(--accent)" />
+          <path d="M6 17v-5m6 5V6m6 11V9" stroke="var(--surface)" strokeWidth="2.5" strokeLinecap="round" />
         </svg>
         <span className={styles.brandName}>Token <span>Dashboard</span></span>
       </div>
@@ -169,7 +169,9 @@ function ProviderCard({ plan }: { plan: ThemeContract }) {
         <span className={styles.providerName} title={plan.provider}>{plan.provider}</span>
         {plan.plan && <span className={styles.providerPlan} title={plan.plan}>{plan.plan.replaceAll('_', ' ')}</span>}
       </div>
-      {plan.windows?.map((window, i) => <LimitRow key={window.id + i} window={window} />)}
+      <div className={styles.allowances}>
+        {plan.windows?.map((window, i) => <LimitRow key={window.id + i} window={window} />)}
+      </div>
     </article>
   );
 }
@@ -223,7 +225,10 @@ function CompactWidget({ analytics, view, onViewChange }: { analytics?: Analytic
         <select aria-label="Widget view" value={view} onChange={event => onViewChange(normalizeWidgetView(event.target.value))}>
           {widgetViews.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
-        {tray?.ready && view !== 'usage' && <span title="Today">{compact(tray.todayTokens)} tokens · <strong>{cost(tray.todayCostUsd)}</strong></span>}
+        {tray?.ready && view !== 'usage' && <span className={styles.today} title="Today">
+          <span>{compact(tray.todayTokens)} tokens</span>
+          <strong>{cost(tray.todayCostUsd)}</strong>
+        </span>}
         <span className={styles.grip} aria-hidden="true" />
       </footer>
     </div>
@@ -251,7 +256,7 @@ export function DesktopWidget() {
     return <Card withBorder padding="xs" className={styles.themeWidget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
       <Group justify="space-between" mb={4} className={styles.themeHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
         <Text size="xs" fw={600}>Token Dashboard</Text>
-        <Badge size="xs" variant="light" ml="auto">Theme</Badge>
+        <Badge size="xs" color="gray" variant="light" ml="auto">Theme</Badge>
         <OpenDashboard />
       </Group>
       {preview ? (
