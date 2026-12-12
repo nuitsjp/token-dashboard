@@ -51,10 +51,9 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
     await test.step('開始条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Hub' }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
-      await page.getByLabel(/Access token/).fill(token);
+      await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
@@ -120,7 +119,7 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
     await test.step('受け入れ条件', async () => {
       // The shift saves nothing: the saved values stay as the Connection screen left them.
       await page.getByRole('link', { name: 'Connection' }).click();
-      await expect(page.getByRole('textbox', { name: 'Data source' })).toHaveValue('Hub');
+      await expect(page.getByRole('button', { name: 'All devices', exact: true })).toHaveAttribute('aria-pressed', 'true');
     });
   } finally {
     watcher.stop();

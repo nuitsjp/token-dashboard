@@ -2,8 +2,10 @@
 package analytics
 
 import (
+	"slices"
 	"time"
 
+	"token-monitor-turzx/internal/display"
 	"token-monitor-turzx/internal/notifications"
 	"token-monitor-turzx/internal/tray"
 	"token-monitor-turzx/internal/usage"
@@ -30,6 +32,11 @@ func New(state *usage.State, alerts *notifications.Engine) *Service {
 	return &Service{state: state, alerts: alerts}
 }
 
+// GetConnection omits histories, account limits, URLs and credentials.
+func (s *Service) GetConnection() usage.Connection {
+	return s.state.Connection()
+}
+
 // Dashboard combines the device picker and its filtered results from a single
 // generation. Per-device histories stay in Go, outside the widget and tray payloads.
 type Dashboard struct {
@@ -41,7 +48,21 @@ type Dashboard struct {
 
 func (s *Service) GetDashboard(hub, device string) Dashboard {
 	stats, source := s.state.Snapshot()
-	result := Dashboard{Source: source, Stats: stats.Scope(hub, device, time.Now())}
+	now := time.Now()
+	result := Dashboard{Source: source}
+	if scoped := stats.Scope(hub, device, now); scoped != nil {
+		// Scope can return the shared snapshot. Annotate only the dashboard's copy.
+		view := *scoped
+		view.Limits.Providers = slices.Clone(scoped.Limits.Providers)
+		for i := range view.Limits.Providers {
+			p := &view.Limits.Providers[i]
+			p.Windows = slices.Clone(p.Windows)
+			for j, w := range p.Windows {
+				p.Windows[j].Tone = display.LimitTone(w, now)
+			}
+		}
+		result.Stats = &view
+	}
 	if stats != nil && stats.Details != nil {
 		result.HubID = stats.Details.HubID
 		result.Devices = stats.Details.Nodes
@@ -77,6 +98,27 @@ func (s *Service) Get() View {
 		Tray:          tray.Summarize(stats),
 		Notifications: alerts,
 	}
+}
+
+type WidgetView struct {
+	Tray     tray.Summary            `json:"tray"`
+	Plans    []display.ThemeContract `json:"plans"`
+	Daily    []usage.DayPoint        `json:"daily"`
+	BurnRate *usage.BurnRate         `json:"burnRate,omitempty"`
+	Nodes    []usage.NodeSummary     `json:"nodes"`
+}
+
+func (s *Service) GetWidget() WidgetView {
+	stats, _ := s.state.Snapshot()
+	view := WidgetView{Tray: tray.Summarize(stats)}
+	if stats != nil {
+		view.Plans = display.WidgetPlans(stats.Limits, time.Now())
+		if d := stats.Details; d != nil {
+			view.Daily = d.Daily[max(0, len(d.Daily)-12):]
+			view.BurnRate, view.Nodes = d.BurnRate, d.Nodes
+		}
+	}
+	return view
 }
 
 // ClearNotifications empties the in-memory notification history.

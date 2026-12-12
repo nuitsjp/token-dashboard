@@ -91,7 +91,7 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       await page.getByRole('textbox', { name: 'Display style' }).click();
       await page.getByRole('option', { name: 'Bars', exact: true }).click();
       await page.getByRole('link', { name: 'Connection' }).click();
-      await expect(page.getByRole('textbox', { name: 'Data source' })).toHaveValue('Local');
+      await expect(page.getByRole('button', { name: 'This PC only', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await page.getByRole('link', { name: 'Display' }).click();
       // Until both the tokens and the limits arrive, the image has no values and no divider.
       expect((await inspect(page)).divider).toEqual(background);
@@ -135,11 +135,9 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
 
     await test.step('手順6', async () => {
       await page.getByRole('link', { name: 'Connection' }).click();
-      const source = page.getByRole('textbox', { name: 'Data source' });
-      await source.click();
-      await page.getByRole('option', { name: 'Hub' }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
-      await page.getByLabel(/Access token/).fill('e2e-hub-token');
+      await page.getByLabel(/Read token/).fill('e2e-hub-token');
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await page.getByRole('link', { name: 'Display' }).click();

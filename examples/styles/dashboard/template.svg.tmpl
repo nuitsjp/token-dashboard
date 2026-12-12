@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="462" viewBox="0 0 1920 462" class="dashboard">
+  <rect width="1920" height="462" class="background" />
+  {{- if .Available}}
+  <rect x="15" y="14" width="1890" height="76" rx="16" class="panel" />
+  {{- range $i, $t := .Tokens}}
+  <g transform="translate({{add 15 (mul $i 630)}} 14)">
+    {{- if $i}}<path d="M0 16V60" class="separator" />{{end}}
+    <text x="22" y="46" class="secondary" font-size="22">{{xml $t.Label}}</text>
+    {{- $countWidth := textWidth "Yu Gothic" 700 32 $t.TokensText}}
+    {{- $costWidth := textWidth "Yu Gothic" 700 28 $t.CostText}}
+    {{- $scale := minf 1 (divf 450 (maxf 1 (addf $countWidth $costWidth)))}}
+    <text x="108" y="49" font-size="{{fmt1 (mulf 32 $scale)}}" class="strong">{{xml $t.TokensText}}</text>
+    <text x="608" y="48" text-anchor="end" font-size="{{fmt1 (mulf 28 $scale)}}" class="strong{{if eq $i 0}} today{{end}}">{{xml $t.CostText}}</text>
+  </g>
+  {{- end}}
+  {{- range $pi, $p := .GaugePanels}}
+  {{- $pw := panelWidth $p.Span}}
+  <g transform="translate({{panelOffsetX $.GaugePanels $pi}} 104)">
+    <rect width="{{$pw}}" height="344" rx="16" class="panel" />
+    {{- $icon := iconURL $p.Icon}}
+    {{- $hx := 16}}
+    {{- if $icon}}
+    <image x="16" y="15" width="28" height="28" href="{{$icon}}" />
+    {{- $hx = 54}}
+    {{- end}}
+    {{- $titleW := sub $pw (add $hx 16)}}
+    {{- $title := truncate "Yu Gothic" 700 24 $titleW $p.Provider}}
+    {{- $planW := subf $titleW (addf (textWidth "Yu Gothic" 700 24 $title) 10)}}
+    <text x="{{$hx}}" y="38" font-size="24" class="strong">{{xml $title}}</text>
+    {{- if and $p.Plan (gt $planW 18.0)}}
+    <text x="{{sub $pw 16}}" y="37" text-anchor="end" class="plan" font-size="19">{{xml (truncate "Yu Gothic" 500 19 $planW $p.Plan)}}</text>
+    {{- end}}
+    <path d="M16 55H{{sub $pw 16}}" class="separator" />
+    {{- range $ci, $c := $p.Circles}}
+    <g transform="translate({{add 129 (mul $ci 272)}} 168)">
+      {{- if $ci}}<path d="M-136 -94V153" class="separator" />{{end}}
+      {{- range $wi, $w := $c.Windows}}
+      {{- $rad := 89}}{{if $wi}}{{$rad = 71}}{{end}}
+      <g data-window-id="{{xml $w.ID}}">
+        <path class="track" d="{{arcPath 0 0 $rad 100}}" />
+        {{- if $w.HasRemaining}}
+        <path class="gauge {{xml $w.Tone}}" d="{{arcPath 0 0 $rad (deref $w.RemainingPercent)}}" />
+        {{- end}}
+        {{- $y := 14}}{{$sz := 39}}{{if $c.Double}}{{$sz = 28}}{{$y = add -4 (mul 35 $wi)}}{{end}}
+        <text y="{{$y}}" font-size="{{$sz}}" text-anchor="middle" class="value {{xml $w.Tone}}">{{xml $w.PercentText}}<tspan dx="5" class="secondary" font-size="17" font-weight="500">{{xml (truncate "Yu Gothic" 500 17 51 $w.DurationLabel)}}</tspan></text>
+        <g transform="translate(0 {{if $c.Double}}{{add 115 (mul 33 $wi)}}{{else}}131{{end}})">
+          <text x="-108" y="7" font-size="20" class="secondary">{{xml (truncate "Yu Gothic" 500 20 77 $w.DurationLabel)}}</text>
+          <g class="clock"><circle cx="-12" r="8" /><path d="M-12 -5V0l3.5 2" /></g>
+          <text x="108" y="7" font-size="21" text-anchor="end">{{xml (truncate "Yu Gothic" 500 21 105 $w.ResetText)}}</text>
+        </g>
+      </g>
+      {{- end}}
+      {{- if $c.ShowName}}
+      <text y="86" font-size="18" text-anchor="middle">{{xml (truncate "Yu Gothic" 500 18 220 $c.Name)}}</text>
+      {{- end}}
+    </g>
+    {{- end}}
+  </g>
+  {{- else}}
+  <text x="960" y="290" text-anchor="middle" font-size="34" class="secondary">No usage limits to display</text>
+  {{- end}}
+  {{- else}}
+  <text x="960" y="248" text-anchor="middle" class="secondary" font-size="52">{{xml .WaitingMessage}}</text>
+  {{- end}}
+</svg>

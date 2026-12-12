@@ -25,6 +25,7 @@ type RolesView struct {
 	HubIngestTokenSet bool   `json:"hubIngestTokenSet"`
 	HubReadTokenSet   bool   `json:"hubReadTokenSet"`
 	UpstreamEnabled   bool   `json:"upstreamEnabled"`
+	UseDisplayHub     bool   `json:"useDisplayHub"`
 	UpstreamURL       string `json:"upstreamUrl"`
 	UpstreamTokenSet  bool   `json:"upstreamTokenSet"`
 }
@@ -41,6 +42,7 @@ type RolesSave struct {
 	HubIngestToken   string `json:"hubIngestToken"`
 	HubReadToken     string `json:"hubReadToken"`
 	UpstreamEnabled  bool   `json:"upstreamEnabled"`
+	UseDisplayHub    bool   `json:"useDisplayHub"`
 	UpstreamURL      string `json:"upstreamUrl"`
 	UpstreamToken    string `json:"upstreamToken"`
 }
@@ -70,12 +72,14 @@ type storedRoles struct {
 	HubID            string `json:"hubId,omitempty"`
 	HubListen        string `json:"hubListen,omitempty"`
 	UpstreamEnabled  bool   `json:"upstreamEnabled,omitempty"`
+	UseDisplayHub    bool   `json:"useDisplayHub,omitempty"`
 	UpstreamURL      string `json:"upstreamUrl,omitempty"`
 }
 
 type rolesSecrets struct {
 	HubIngestToken string `json:"hubIngestToken,omitempty"`
 	HubReadToken   string `json:"hubReadToken,omitempty"`
+	UpstreamURL    string `json:"upstreamUrl,omitempty"`
 	UpstreamToken  string `json:"upstreamToken,omitempty"`
 }
 
@@ -86,6 +90,8 @@ type WidgetConfig struct {
 	View    string `json:"view"`
 	X       *int   `json:"x,omitempty"`
 	Y       *int   `json:"y,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
 }
 
 // NotificationConfig controls Windows native alert rules.
@@ -123,7 +129,7 @@ func defaultNodeID() string {
 }
 
 func defaultWidget() WidgetConfig {
-	return WidgetConfig{Mode: "compact", View: "usage"}
+	return WidgetConfig{Mode: "compact", View: "limits"}
 }
 
 func validWidgetView(view string) bool {
@@ -150,7 +156,7 @@ func widgetOf(saved file) WidgetConfig {
 		w.Mode = "compact"
 	}
 	if !validWidgetView(w.View) {
-		w.View = "usage"
+		w.View = defaultWidget().View
 	}
 	return w
 }
@@ -207,16 +213,22 @@ func rolesViewOf(saved file, sec rolesSecrets) RolesView {
 		HubIngestTokenSet: sec.HubIngestToken != "",
 		HubReadTokenSet:   sec.HubReadToken != "",
 		UpstreamEnabled:   r.UpstreamEnabled,
-		UpstreamURL:       r.UpstreamURL,
+		UseDisplayHub:     r.UseDisplayHub,
+		UpstreamURL:       sec.UpstreamURL,
 		UpstreamTokenSet:  sec.UpstreamToken != "",
 	}
 }
 
-func (s *Service) readRolesSecrets(encoded string) (rolesSecrets, error) {
-	if encoded == "" {
-		return rolesSecrets{}, nil
+func (s *Service) readRolesSecrets(saved file) (rolesSecrets, error) {
+	var sec rolesSecrets
+	if saved.Roles != nil {
+		// An existing standalone destination moves into the sealed pair on the next role save.
+		sec.UpstreamURL = saved.Roles.UpstreamURL
 	}
-	sealed, err := base64.StdEncoding.DecodeString(encoded)
+	if saved.RolesSecrets == "" {
+		return sec, nil
+	}
+	sealed, err := base64.StdEncoding.DecodeString(saved.RolesSecrets)
 	if err != nil {
 		return rolesSecrets{}, err
 	}
@@ -224,7 +236,6 @@ func (s *Service) readRolesSecrets(encoded string) (rolesSecrets, error) {
 	if err != nil {
 		return rolesSecrets{}, err
 	}
-	var sec rolesSecrets
 	if err := json.Unmarshal(plain, &sec); err != nil {
 		return rolesSecrets{}, err
 	}
@@ -232,7 +243,7 @@ func (s *Service) readRolesSecrets(encoded string) (rolesSecrets, error) {
 }
 
 func (s *Service) sealRolesSecrets(sec rolesSecrets) (string, error) {
-	if sec.HubIngestToken == "" && sec.HubReadToken == "" && sec.UpstreamToken == "" {
+	if sec == (rolesSecrets{}) {
 		return "", nil
 	}
 	plain, err := json.Marshal(sec)
@@ -268,7 +279,7 @@ func validListenAddress(value string) bool {
 	return true
 }
 
-func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
+func validateRolesSave(req *RolesSave, displayURL string, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
 	ce := req.CollectorEnabled
 	cl := req.CollectLimits
 	nodeID := strings.TrimSpace(req.NodeID)
@@ -294,14 +305,6 @@ func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]
 			sec.HubReadToken = t
 		}
 	}
-	if t := strings.TrimSpace(req.UpstreamToken); t != "" {
-		if strings.ContainsFunc(t, unicode.IsControl) {
-			fields["roles.upstreamToken"] = "Token must not contain control characters."
-		} else {
-			sec.UpstreamToken = t
-		}
-	}
-
 	hubID := strings.TrimSpace(req.HubID)
 	hubListen := strings.TrimSpace(req.HubListen)
 	if req.HubEnabled {
@@ -319,16 +322,28 @@ func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]
 		}
 	}
 
-	upstreamURL := strings.TrimSpace(req.UpstreamURL)
 	if req.UpstreamEnabled {
-		origin, ok := parseOrigin(upstreamURL)
-		if !ok {
-			fields["roles.upstreamUrl"] = "Enter an http:// or https:// URL with a host and an optional port."
-		} else {
-			upstreamURL = origin
+		origin := displayURL
+		if !req.UseDisplayHub {
+			var ok bool
+			origin, ok = parseOrigin(req.UpstreamURL)
+			if !ok {
+				fields["roles.upstreamUrl"] = "Enter an http:// or https:// URL with a host and an optional port."
+			}
+		} else if origin == "" && fields["url"] == "" {
+			fields["roles.upstreamUrl"] = "Choose Hub as the display source to share its URL."
 		}
-		if sec.UpstreamToken == "" {
+		sec.UpstreamURL = origin
+		token := strings.TrimSpace(req.UpstreamToken)
+		switch {
+		case strings.ContainsFunc(token, unicode.IsControl):
+			fields["roles.upstreamToken"] = "Token must not contain control characters."
+		case token != "":
+			sec.UpstreamToken = token
+		case existing.UpstreamToken == "":
 			fields["roles.upstreamToken"] = "Enter the upstream ingest token."
+		case origin != "" && origin != existing.UpstreamURL:
+			fields["roles.upstreamToken"] = "Enter the ingest token for the new destination."
 		}
 	}
 
@@ -341,7 +356,7 @@ func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]
 		HubID:            hubID,
 		HubListen:        hubListen,
 		UpstreamEnabled:  req.UpstreamEnabled,
-		UpstreamURL:      upstreamURL,
+		UseDisplayHub:    req.UseDisplayHub,
 	}, sec
 }
 
@@ -353,7 +368,7 @@ func Roles(s *Service) (RolesRuntime, error) {
 	if err != nil {
 		return RolesRuntime{}, err
 	}
-	sec, err := s.readRolesSecrets(saved.RolesSecrets)
+	sec, err := s.readRolesSecrets(saved)
 	if err != nil {
 		return RolesRuntime{}, err
 	}
@@ -385,9 +400,8 @@ func WidgetSetting(s *Service) WidgetConfig {
 	return widgetOf(saved)
 }
 
-// SaveWidgetPosition runs after a native drag. It only changes placement, so
-// other settings and the running collector don't need to be refreshed.
-func SaveWidgetPosition(s *Service, x, y int) error {
+// SaveWidgetBounds updates native geometry without restarting any roles.
+func SaveWidgetBounds(s *Service, x, y, width, height int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	saved, _, err := s.read()
@@ -395,10 +409,17 @@ func SaveWidgetPosition(s *Service, x, y int) error {
 		return err
 	}
 	w := widgetOf(saved)
-	if !w.Enabled || (w.X != nil && w.Y != nil && *w.X == x && *w.Y == y) {
+	if !w.Enabled {
+		return nil
+	}
+	if w.Mode == "theme" {
+		width, height = w.Width, w.Height
+	}
+	if w.X != nil && w.Y != nil && *w.X == x && *w.Y == y && w.Width == width && w.Height == height {
 		return nil
 	}
 	w.X, w.Y = &x, &y
+	w.Width, w.Height = width, height
 	saved.Widget = &w
 	return s.write(saved)
 }

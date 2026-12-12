@@ -65,3 +65,25 @@ func TestDashboardScopesAreIndependentAndKeepHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardAndWidgetShareLimitColorsWithoutChangingSnapshot(t *testing.T) {
+	state := usage.NewState()
+	api := New(state, nil)
+	percent := 45.0
+	reset := time.Now().Add(5 * time.Hour)
+	stats := &usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{{
+		Provider: "Codex",
+		Windows:  []usage.Window{{Kind: "session", ShowMeter: true, RemainingPercent: &percent, ResetsAt: &reset}},
+	}}}}
+	state.Set(stats)
+
+	// Even with 45% left, spending over half of a fresh window is critical.
+	window := api.GetDashboard("", "").Stats.Limits.Providers[0].Windows[0]
+	widget := api.GetWidget().Plans[0].Windows[0]
+	if window.Tone != "danger" || window.Tone != widget.Tone {
+		t.Fatalf("dashboard %q, widget %q", window.Tone, widget.Tone)
+	}
+	if state.Latest().Limits.Providers[0].Windows[0].Tone != "" {
+		t.Fatal("dashboard changed the shared snapshot")
+	}
+}

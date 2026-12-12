@@ -83,6 +83,7 @@ type Window struct {
 	ResetsAt         *time.Time `json:"resetsAt"`
 	// WindowMinutes is the length of the window; nil when the source does not report it.
 	WindowMinutes *float64 `json:"windowMinutes"`
+	Tone          string   `json:"tone,omitempty"`
 }
 
 // TokenBreakdown holds the token breakdown, including unclassified historical usage.
@@ -478,18 +479,21 @@ func nodeStatus(lastSeen, now time.Time) string {
 
 // State is the in-memory latest Stats. Nil means no snapshot has arrived yet.
 type State struct {
-	mu      sync.Mutex
-	latest  *Stats
-	source  string
-	changed chan struct{}
-	subs    map[chan struct{}]struct{}
+	mu                sync.Mutex
+	latest            *Stats
+	source            string
+	links             Connection
+	connectionChanged chan struct{}
+	changed           chan struct{}
+	subs              map[chan struct{}]struct{}
 }
 
 func NewState() *State {
 	return &State{
-		source:  "Local",
-		changed: make(chan struct{}, 1),
-		subs:    make(map[chan struct{}]struct{}),
+		source:            "Local",
+		connectionChanged: make(chan struct{}, 1),
+		changed:           make(chan struct{}, 1),
+		subs:              make(map[chan struct{}]struct{}),
 	}
 }
 
@@ -541,6 +545,7 @@ func (s *State) SetSource(source string) {
 	s.mu.Lock()
 	s.source = source
 	s.latest = nil
+	s.links = Connection{Source: source}
 	s.notifyLocked()
 	s.mu.Unlock()
 }

@@ -95,10 +95,9 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       // The Hub connection is saved. Until the first usage arrives, the list is empty and says so.
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Hub' }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
-      await page.getByLabel(/Access token/).fill(token);
+      await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);

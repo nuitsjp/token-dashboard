@@ -1,0 +1,10 @@
+{
+  "formatVersion": 2,
+  "id": "dashboard",
+  "name": "Dashboard",
+  "width": 1920,
+  "height": 462,
+  "dataLayout": "gauges",
+  "template": "template.svg.tmpl",
+  "stylesheet": "style.css"
+}

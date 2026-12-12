@@ -277,10 +277,21 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	next := file{Source: req.Source, Connection: saved.Connection, DisplayID: req.DisplayID, LimitStyle: saved.LimitStyle, HiddenLimits: saved.HiddenLimits,
 		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, Presentation: display.ClonePresentation(saved.Presentation),
 		Roles: saved.Roles, RolesSecrets: saved.RolesSecrets, Widget: saved.Widget, Notifications: saved.Notifications}
-	prevRolesSec, _ := s.readRolesSecrets(saved.RolesSecrets)
+	prevRolesSec, err := s.readRolesSecrets(saved)
+	if err != nil {
+		return View{}, fault.New("SETTINGS_UNREADABLE", "The saved role settings cannot be read.")
+	}
 	nextRolesSec := prevRolesSec
 	if req.Roles != nil {
-		validatedRoles, updatedSec := validateRolesSave(req.Roles, prevRolesSec, fields)
+		// Local forwarding can retain sharing only when its explicit destination
+		// matches the saved display Hub. Ignore the inactive display URL in req.
+		displayURL := origin
+		if req.Source == "Local" && req.Roles.UseDisplayHub {
+			if target, ok := parseOrigin(req.Roles.UpstreamURL); ok && target == conn.URL {
+				displayURL = target
+			}
+		}
+		validatedRoles, updatedSec := validateRolesSave(req.Roles, displayURL, prevRolesSec, fields)
 		next.Roles = &validatedRoles
 		nextRolesSec = updatedSec
 	}
@@ -290,11 +301,12 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		// coordinates from before the last drag when it saves a tab change.
 		current := widgetOf(saved)
 		w.X, w.Y = current.X, current.Y
+		w.Width, w.Height = current.Width, current.Height
 		if w.Mode == "" {
 			w.Mode = "compact"
 		}
 		if w.View == "" {
-			w.View = "usage"
+			w.View = defaultWidget().View
 		}
 		if w.Mode != "compact" && w.Mode != "theme" {
 			fields["widget.mode"] = "Choose compact or theme."

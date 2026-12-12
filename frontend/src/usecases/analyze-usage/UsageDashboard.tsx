@@ -57,7 +57,7 @@ function UsageLimits({ stats }: { stats: Stats }) {
                 <b>{remaining == null ? 'Unknown' : Math.round(remaining) + '% left'}</b>
               </div>
               {remaining != null && <progress max={100} value={remaining} aria-label={provider.provider + ' ' + (window.label || window.kind)}
-                data-level={remaining <= 5 ? 'low' : remaining <= 20 ? 'warning' : 'ok'} />}
+                data-level={window.tone} />}
               {window.resetsAt && <small>Resets {new Date(window.resetsAt).toLocaleString('en-US',
                 { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>}
             </div>;

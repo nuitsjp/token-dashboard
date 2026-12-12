@@ -62,6 +62,9 @@ func (r *Receiver) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if err != nil {
+			r.state.ReadResult(false)
+		}
 		if received {
 			delay = firstDelay
 		}
@@ -151,6 +154,7 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 		stats := usage.BuildStatsFromHub(hubID, nodeList, mergedLimits, r.now())
 		if force || lastStats == nil || !sameDisplayStats(lastStats, stats) {
 			r.state.Set(stats)
+			r.state.ReadResult(true)
 			lastStats = stats
 		}
 	}

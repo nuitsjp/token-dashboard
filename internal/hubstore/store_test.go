@@ -13,6 +13,41 @@ import (
 
 func floatPtr(v float64) *float64 { return &v }
 
+func TestSlowSubscriberRetainsMissedDates(t *testing.T) {
+	store, err := Open(t.TempDir(), "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ch, unsubscribe := store.Subscribe()
+	defer unsubscribe()
+	now := time.Now()
+	ingest := func(date string, tokens int64) {
+		t.Helper()
+		_, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+			NodeID: "pc", UpdatedAt: now, Days: map[string]DailyUsage{date: {Tokens: TokenCounts{Input: tokens}}},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range cap(ch) {
+		ingest("2026-05-01", int64(i+1))
+	}
+	ingest("2026-05-02", 123)
+	ingest("2026-05-01", 456)
+	seen := map[string]int64{}
+	for len(ch) > 0 {
+		for _, n := range (<-ch).Nodes {
+			for date, day := range n.Days {
+				seen[date] = day.Tokens.Input
+			}
+		}
+	}
+	if seen["2026-05-02"] != 123 || seen["2026-05-01"] != 456 {
+		t.Fatalf("subscriber missed committed changes: %v", seen)
+	}
+}
+
 func TestStoreCumulativeMergeAndRestartRestore(t *testing.T) {
 	dir := t.TempDir()
 	store, err := Open(dir, "home-ubuntu")

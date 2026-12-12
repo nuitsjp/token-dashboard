@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,45 @@ import (
 
 	"token-monitor-turzx/internal/hubstore"
 )
+
+func TestChangedDaysRetainsCorrectionsAndSkipsUnchangedDates(t *testing.T) {
+	old := hubstore.DailyUsage{
+		Tokens: hubstore.TokenCounts{Input: 10}, CostUSD: 1,
+		Clients: map[string]hubstore.Breakdown{"agent": {CostUSD: 1}},
+		Models:  map[string]hubstore.Breakdown{"model": {CostUSD: 1}},
+	}
+	previous := map[string]hubstore.DailyUsage{
+		"2026-04-01": old, "2026-04-02": old, "2026-04-03": old, "2026-04-04": old,
+		"2026-04-05": old, "2026-04-06": old,
+	}
+	current := maps.Clone(previous)
+	delete(current, "2026-04-01")
+	cost := old
+	cost.CostUSD = 0.75
+	current["2026-04-02"] = cost
+	tool := old
+	tool.Clients = map[string]hubstore.Breakdown{"new": {CostUSD: 1}}
+	current["2026-04-03"] = tool
+	model := old
+	model.Models = map[string]hubstore.Breakdown{"other": {CostUSD: 1}}
+	current["2026-04-04"] = model
+	tokens := old
+	tokens.Tokens.Output = 1
+	current["2026-04-05"] = tokens
+	current["2026-04-07"] = hubstore.DailyUsage{}
+	if initial := changedDays(nil, current); len(initial) != len(current) {
+		t.Fatalf("initial publication omitted days: %v", initial)
+	}
+	delta := changedDays(previous, current)
+	if len(delta) != 5 {
+		t.Fatalf("expected four corrections and a new day: %v", delta)
+	}
+	for _, date := range []string{"2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-07"} {
+		if _, ok := delta[date]; !ok {
+			t.Errorf("missing correction or new day: %s", date)
+		}
+	}
+}
 
 func TestParseGraphPreservesTokensClientsModels(t *testing.T) {
 	raw := []byte(`{

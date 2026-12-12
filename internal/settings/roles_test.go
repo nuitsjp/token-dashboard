@@ -13,8 +13,8 @@ import (
 func TestWidgetView(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	svc := New(path, "app", func() ([]turzx.Device, error) { return nil, nil }, slog.Default())
-	if WidgetSetting(svc).View != "usage" {
-		t.Fatal("new widget should show usage")
+	if WidgetSetting(svc).View != "limits" {
+		t.Fatal("new widget should show limits")
 	}
 	for _, view := range []string{"limits", "devices", "usage"} {
 		cfg := &WidgetConfig{Enabled: true, Mode: "compact", View: view}
@@ -28,11 +28,11 @@ func TestWidgetView(t *testing.T) {
 	if WidgetSetting(svc).View != "usage" || !WidgetSetting(svc).Enabled {
 		t.Fatal("invalid widget view changed the saved configuration")
 	}
-	if err := SaveWidgetPosition(svc, -440, 47); err != nil {
+	if err := SaveWidgetBounds(svc, -440, 47, 310, 405); err != nil {
 		t.Fatal(err)
 	}
 	view, err := svc.Save(SaveRequest{Source: "Local", Widget: &WidgetConfig{Enabled: true, View: "limits"}})
-	if err != nil || view.Widget.X == nil || *view.Widget.X != -440 || view.Widget.Y == nil || *view.Widget.Y != 47 || view.Widget.View != "limits" {
+	if err != nil || view.Widget.X == nil || *view.Widget.X != -440 || view.Widget.Y == nil || *view.Widget.Y != 47 || view.Widget.Width != 310 || view.Widget.Height != 405 || view.Widget.View != "limits" {
 		t.Fatalf("changing tabs after moving the widget lost its placement: %+v %v", view.Widget, err)
 	}
 }
@@ -80,7 +80,7 @@ func TestSaveRolesWidgetAndNotificationsEncryptsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"secret-hub-ingest", "secret-hub-read", "secret-up-ingest"} {
+	for _, secret := range []string{"secret-hub-ingest", "secret-hub-read", "secret-up-ingest", "100.64.0.1"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("settings.json leaked plaintext secret %q", secret)
 		}

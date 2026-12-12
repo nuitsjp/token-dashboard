@@ -21,6 +21,24 @@ func themeProvider(name string, values ...float64) usage.Provider {
 	return p
 }
 
+func TestWidgetPlansMatchGauges(t *testing.T) {
+	now := time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC)
+	reset := now.Add(24 * time.Hour)
+	fast := themeProvider("fast", 48)
+	fast.Windows[0].ResetsAt = &reset
+	plans := WidgetPlans(usage.Limits{Providers: []usage.Provider{
+		themeProvider("normal", 85), fast, themeProvider("warning", 40), themeProvider("low", 24), themeProvider("unknown", -1),
+	}}, now)
+	var got []string
+	for _, p := range plans {
+		got = append(got, p.Provider+":"+p.Windows[0].Tone)
+	}
+	want := []string{"low:danger", "warning:warning", "fast:danger", "normal:normal", "unknown:normal"}
+	if !reflect.DeepEqual(got, want) || plans[2].Windows[0].ResetText != "1d 0h" {
+		t.Fatalf("plans = %+v", plans)
+	}
+}
+
 // Nil snapshots must display the selected source's waiting message, without invented statistics.
 func TestThemeDataWaiting(t *testing.T) {
 	for _, source := range []string{"Hub", "Local"} {

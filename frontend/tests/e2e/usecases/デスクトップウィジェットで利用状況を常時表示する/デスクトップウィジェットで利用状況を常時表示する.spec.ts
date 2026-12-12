@@ -33,10 +33,9 @@ test('デスクトップウィジェットで利用状況を常時表示する',
     await test.step('開始条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('textbox', { name: 'Data source' }).click();
-      await page.getByRole('option', { name: 'Hub' }).click();
+      await page.getByRole('button', { name: 'All devices', exact: true }).click();
       await page.getByRole('textbox', { name: 'Hub URL' }).fill(hub.url);
-      await page.getByLabel('Access token').fill('widget-read-token');
+      await page.getByLabel('Read token').fill('widget-read-token');
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
@@ -55,29 +54,29 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(true);
 
       await page.goto(`${server.url}/#/widget`);
-      await page.setViewportSize({ width: 344, height: 192 });
+      await page.setViewportSize({ width: 296, height: 432 });
       await expect(page.getByRole('navigation', { name: 'Menu' })).toHaveCount(0);
       const widget = page.getByLabel('Desktop widget', { exact: true });
       await expect(widget).toContainText('$0.95');
       await expect(widget).toContainText('68%');
       await expect(widget.getByText('68%', { exact: true })).toBeInViewport({ ratio: 1 });
-      expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(192);
-      for (const [view, value] of [['Limits', '68%'], ['Devices', 'Test Node']]) {
-        await page.getByRole('tab', { name: view }).click();
-        await expect(page.getByRole('tabpanel')).toContainText(value);
-        await expect(page.getByRole('tabpanel').getByText(value, { exact: true })).toBeInViewport({ ratio: 1 });
+      expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(432);
+      for (const [view, value] of [['Usage', '$0.95'], ['Limits', '68%'], ['Devices', 'Test Node']]) {
+        await page.getByRole('combobox', { name: 'Widget view' }).selectOption(view.toLowerCase());
+        await expect(page.getByRole('main')).toContainText(value);
+        await expect(page.getByRole('main').getByText(value, { exact: true })).toBeInViewport({ ratio: 1 });
         if (view === 'Limits') {
-          const color = await page.getByRole('tabpanel').getByText('68%', { exact: true }).evaluate(el => {
+          const color = await page.getByRole('main').getByText('68%', { exact: true }).evaluate(el => {
             const style = getComputedStyle(el);
             return { foreground: style.color, background: style.backgroundColor };
           });
           expect(color.foreground).not.toBe(color.background);
         }
         await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.view).toBe(view.toLowerCase());
-        expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([344, 192]);
+        expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([296, 432]);
       }
       await page.reload();
-      await expect(page.getByRole('tab', { name: 'Devices' })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('combobox', { name: 'Widget view' })).toHaveValue('devices');
       await page.setViewportSize({ width: 1280, height: 720 });
     });
 

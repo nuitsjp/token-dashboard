@@ -52,7 +52,8 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate transient 503 for first 2 attempts, then accept and record received batches.
+	// A temporary outage and an upstream credential rotation must not discard
+	// pending dates. Later updates may contain only a different day.
 	var attempts atomic.Int32
 	var mu sync.Mutex
 	var received []hubstore.IngestRequest
@@ -61,8 +62,15 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if attempts.Add(1) <= 2 {
+		switch attempts.Add(1) {
+		case 1:
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case 2:
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		case 3:
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		var req hubstore.IngestRequest
@@ -97,7 +105,8 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 		fwd.Run(ctx)
 	}()
 
-	// While upstream is returning 503, add a second day's update so both days merge into the retry payload.
+	// Add a second day while the initial snapshot is waiting for retry.
+	waitCondition(t, 3*time.Second, func() bool { return attempts.Load() > 0 }, "initial sync attempt")
 	if _, err := lowerStore.Ingest(hubstore.IngestRequest{
 		Nodes: []hubstore.NodeSnapshot{{
 			NodeID:    "work-win-b",

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, Outlet, useRouterState } from '@tanstack/react-router';
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Events, Window } from '@wailsio/runtime';
 import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { Alert, Button, Group, Modal, NavLink, Stack, Text } from '@mantine/core';
 import { appInfo, confirmQuit, ready, subscribeClose } from '../features/application/queries';
@@ -24,6 +25,15 @@ function MiniMode() {
 function Content() {
   const pathname = useRouterState({ select: s => s.location.pathname });
   const info = useQuery(appInfo());
+  const navigate = useNavigate();
+  const draft = useSettingsDraft();
+  const main = pathname !== '/widget' && pathname !== '/popover';
+  useEffect(() => {
+    if (!main) return;
+    return Events.On('main:navigate', ({ data }) => {
+      if (data === '/dashboard' || data === '/settings') void navigate({ to: data });
+    });
+  }, [main, navigate]);
   const { dirty } = useExit();
   const busy = useIsMutating() > 0;
   const [closing, setClosing] = useState(false);
@@ -33,15 +43,25 @@ function Content() {
     void ready().catch(setError);
     return off;
   }, []);
-  if (pathname === '/widget' || pathname === '/popover') {
+  if (!main) {
     return <Outlet />;
   }
   async function close() { try { await confirmQuit(); } catch (failure) { setError(failure); } }
+  async function switchToWidget() {
+    if (!draft) return;
+    if (!draft.widget.enabled && !await draft.setWidget({ enabled: true })) return;
+    await Window.Minimise();
+  }
   return <div className={styles.shell}>
+    {info.data && !info.data.server && <button type="button" className={styles.shrink}
+      title="Switch to mini mode" aria-label="Switch to mini mode" disabled={!draft || busy}
+      onClick={() => void switchToWidget().catch(setError)}>
+      {icon('M18 6 6 18M17 18H6V7')}
+    </button>}
     <nav className={styles.side} aria-label="Menu">
       <div className={styles.brand}>
         <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden>
-          <rect width="28" height="28" rx="8" fill="#53d4ad" />
+          <rect width="28" height="28" rx="8" fill="var(--dashboard-brand)" />
           <path d="M7 18v-5m7 8V7m7 9v-6" stroke="#112922" strokeWidth="3.5" strokeLinecap="round" />
         </svg>
         <span>Token Dashboard</span>

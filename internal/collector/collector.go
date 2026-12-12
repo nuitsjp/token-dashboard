@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -40,6 +40,7 @@ type Config struct {
 	Env            []string
 	// The desktop Local reader syncs Antigravity when it shares this cache.
 	LocalReaderActive bool
+	OnResult          func(ok bool)
 }
 
 // Collector runs tokscale periodically to build hubstore.NodeSnapshot records and passes them to a sink.
@@ -100,7 +101,13 @@ func New(cfg Config, sink func(hubstore.NodeSnapshot) error, logger *slog.Logger
 
 // Run collects usage on startup and periodically until ctx is canceled.
 func (c *Collector) Run(ctx context.Context) {
+	reportResult := func(ok bool) {
+		if ctx.Err() == nil && c.cfg.OnResult != nil {
+			c.cfg.OnResult(ok)
+		}
+	}
 	if err := os.MkdirAll(c.configDir, 0o700); err != nil {
+		reportResult(false)
 		c.logger.Warn("collector_config_dir_failed", "cause", err)
 		return
 	}
@@ -123,7 +130,7 @@ func (c *Collector) Run(ctx context.Context) {
 		cursorEnabled = true
 	)
 
-	publish := func() {
+	publish := func(reportGraph bool) {
 		if lastDays == nil {
 			return
 		}
@@ -136,20 +143,20 @@ func (c *Collector) Run(ctx context.Context) {
 			Timezone:        c.cfg.Timezone,
 			UpdatedAt:       now,
 			LastSeenAt:      now,
-			Days:            lastDays,
+			Days:            changedDays(publishedDays, lastDays),
 			LimitsUpdatedAt: lastLimitsAt,
 			Limits:          lastLimits,
 			BurnRate:        burn,
 		}
-		// The Hub advances lastSeenAt on ingest even when daily usage is unchanged.
-		if reflect.DeepEqual(publishedDays, lastDays) {
-			snap.Days = map[string]hubstore.DailyUsage{}
-		}
 		if err := c.sink(snap); err != nil {
+			reportResult(false)
 			c.logger.Warn("collector_publish_failed", "cause", err)
 			return
 		}
 		publishedDays = lastDays
+		if reportGraph {
+			reportResult(true)
+		}
 	}
 
 	readGraph := func() {
@@ -167,18 +174,20 @@ func (c *Collector) Run(ctx context.Context) {
 		raw, err := c.runCmd(ctx, "graph", "--no-spinner")
 		if err != nil {
 			if ctx.Err() == nil {
+				reportResult(false)
 				c.logger.Warn("collector_graph_failed", "cause", err)
 			}
 			return
 		}
 		days, _, err := ParseGraph(raw)
 		if err != nil {
+			reportResult(false)
 			c.logger.Warn("collector_graph_parse_failed", "cause", err)
 			return
 		}
 		lastDays = days
 		samples = recordBurnSample(samples, c.now().UTC(), days)
-		publish()
+		publish(true)
 	}
 
 	readLimits := func() {
@@ -201,7 +210,7 @@ func (c *Collector) Run(ctx context.Context) {
 		now := c.now().UTC()
 		lastLimits = &merged
 		lastLimitsAt = &now
-		publish()
+		publish(false)
 	}
 
 	// Initial collection on startup.
@@ -230,6 +239,23 @@ func (c *Collector) Run(ctx context.Context) {
 			readLimits()
 		}
 	}
+}
+
+// Compare against the last successful publication. Omitted dates are retained
+// by the Hub, and an empty update still renews lastSeenAt.
+func changedDays(previous, current map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
+	if previous == nil {
+		return current
+	}
+	changes := make(map[string]hubstore.DailyUsage)
+	for date, day := range current {
+		old, ok := previous[date]
+		if !ok || old.Tokens != day.Tokens || old.CostUSD != day.CostUSD ||
+			!maps.Equal(old.Clients, day.Clients) || !maps.Equal(old.Models, day.Models) {
+			changes[date] = day
+		}
+	}
+	return changes
 }
 
 func (c *Collector) runCmd(ctx context.Context, args ...string) ([]byte, error) {

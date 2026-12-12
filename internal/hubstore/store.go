@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,7 +122,7 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 	for _, in := range req.Nodes {
 		existing, hasExisting := s.nodes[in.NodeID]
 		merged, delta := mergeNode(existing, hasExisting, in, now)
-		encoded, err := json.MarshalIndent(merged, "", "  ")
+		encoded, err := json.Marshal(merged)
 		if err != nil {
 			return StreamUpdate{}, fmt.Errorf("marshal node %s: %w", in.NodeID, err)
 		}
@@ -201,10 +202,42 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 		select {
 		case ch <- update:
 		default:
-			// Never block ingest or other subscribers on a slow stream reader.
+			// The store lock excludes other writers and unsubscribe. Draining
+			// the buffered channel makes room without waiting for the reader.
+			ch <- coalesceUpdates(ch, update)
 		}
 	}
 	return update, nil
+}
+
+// A slow reader still needs every changed date. Retain the last value for
+// each date and the newest metadata, without changing other readers' updates.
+func coalesceUpdates(ch <-chan StreamUpdate, latest StreamUpdate) StreamUpdate {
+	nodes := make(map[string]NodeSnapshot)
+	merge := func(update StreamUpdate) {
+		for _, n := range update.Nodes {
+			days := nodes[n.NodeID].Days
+			if days == nil {
+				days = make(map[string]DailyUsage)
+			}
+			maps.Copy(days, n.Days)
+			n.Days = days
+			nodes[n.NodeID] = n
+		}
+	}
+	for {
+		select {
+		case queued := <-ch:
+			merge(queued)
+		default:
+			merge(latest)
+			latest.Nodes = make([]NodeSnapshot, 0, len(nodes))
+			for _, id := range sortedKeys(nodes) {
+				latest.Nodes = append(latest.Nodes, nodes[id])
+			}
+			return latest
+		}
+	}
 }
 
 func (s *Store) snapshotLocked() StreamSnapshot {
@@ -229,7 +262,6 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		Timezone:      in.Timezone,
 		UpdatedAt:     in.UpdatedAt.UTC(),
 		LastSeenAt:    now,
-		Days:          make(map[string]DailyUsage),
 	}
 	if len(in.Via) > 0 {
 		merged.Via = append([]string(nil), in.Via...)
@@ -241,8 +273,11 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		if merged.Timezone == "" {
 			merged.Timezone = existing.Timezone
 		}
-		for date, day := range existing.Days {
-			merged.Days[date] = day.clone()
+		// Stored days are immutable: only incoming days are replaced. A heartbeat
+		// can reuse the entire map, while a write needs only a shallow copy.
+		merged.Days = existing.Days
+		if len(in.Days) != 0 {
+			merged.Days = maps.Clone(existing.Days)
 		}
 		merged.Limits = existing.Limits.clone()
 		if existing.LimitsUpdatedAt != nil {
@@ -252,6 +287,9 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		merged.BurnRate = existing.BurnRate.clone()
 	}
 
+	if merged.Days == nil {
+		merged.Days = make(map[string]DailyUsage, len(in.Days))
+	}
 	deltaDays := make(map[string]DailyUsage, len(in.Days))
 	for date, day := range in.Days {
 		// A rescan can lack logs or reprice the same historical usage.

@@ -243,7 +243,7 @@ func run() error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 
-	openWindow := func() {
+	showMain := func(route string) {
 		windowMu.Lock()
 		existing := window
 		windowMu.Unlock()
@@ -251,11 +251,17 @@ func run() error {
 			existing.Show()
 			existing.Restore()
 			existing.Focus()
+			if route != "" {
+				existing.EmitEvent("main:navigate", route)
+			}
 			return
+		}
+		if route == "" {
+			route = "/dashboard"
 		}
 		title := cfg.Name + " v" + cfg.Version
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Title: title, Width: 1330, Height: 880, URL: "/#/dashboard",
+			Title: title, Width: 1330, Height: 880, URL: "/#" + route,
 			Windows: application.WindowsWindow{Theme: application.Dark},
 		})
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -275,6 +281,7 @@ func run() error {
 		w.Focus()
 	}
 
+	openWindow := func() { showMain("") }
 	openPopover := func() {
 		windowMu.Lock()
 		existing := popoverWin
@@ -305,6 +312,7 @@ func run() error {
 		w.Focus()
 	}
 
+	var widgetMode string
 	syncWidgetWindow := func() {
 		if serverMode || app == nil {
 			return
@@ -319,15 +327,27 @@ func run() error {
 			}
 			return
 		}
+		if existing != nil && widgetMode == wCfg.Mode {
+			return
+		}
+		widgetMode = wCfg.Mode
+		width, height := 296, 432
+		if wCfg.Width >= 264 && wCfg.Height >= 192 {
+			width, height = wCfg.Width, wCfg.Height
+		}
+		if wCfg.Mode == "theme" {
+			width, height = 344, 192
+		}
 		if existing != nil {
+			existing.SetSize(width, height)
 			return
 		}
 		opts := application.WebviewWindowOptions{
-			Title: "Token Dashboard Widget", Width: 344, Height: 192, URL: "/#/widget",
-			DisableResize: true,
-			AlwaysOnTop:   true,
-			Frameless:     true,
-			Windows:       application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350},
+			Title: "Token Dashboard Widget", Width: width, Height: height, URL: "/#/widget",
+			MinWidth: 264, MinHeight: 192,
+			AlwaysOnTop: true,
+			Frameless:   true,
+			Windows:     application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350},
 		}
 		if screen := app.Screen.GetPrimary(); screen != nil {
 			area := screen.WorkArea
@@ -341,24 +361,39 @@ func run() error {
 				x, y := *wCfg.X+opts.Width/2, *wCfg.Y+12
 				if x >= area.X && x < area.X+area.Width && y >= area.Y && y < area.Y+area.Height {
 					opts.InitialPosition = application.WindowXY
-					opts.X, opts.Y = *wCfg.X, *wCfg.Y
+					opts.X = max(area.X, min(*wCfg.X, area.X+area.Width-width))
+					opts.Y = max(area.Y, min(*wCfg.Y, area.Y+area.Height-height))
 					break
 				}
 			}
 		}
 		w := app.Window.NewWithOptions(opts)
-		w.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
-			windowMu.Lock()
-			active := widgetWin == w
-			windowMu.Unlock()
-			if !active {
+		var pendingBounds *time.Timer
+		saveBounds := func(*application.WindowEvent) {
+			x, y := w.Position()
+			width, height := w.Size()
+			if width < 264 || height < 192 {
 				return
 			}
-			x, y := w.Position()
-			if err := settings.SaveWidgetPosition(settingsService, x, y); err != nil {
-				logger.Warn("widget_position_save_failed")
+			windowMu.Lock()
+			defer windowMu.Unlock()
+			if pendingBounds != nil {
+				pendingBounds.Stop()
 			}
-		})
+			pendingBounds = time.AfterFunc(250*time.Millisecond, func() {
+				windowMu.Lock()
+				active := widgetWin == w
+				windowMu.Unlock()
+				if !active {
+					return
+				}
+				if err := settings.SaveWidgetBounds(settingsService, x, y, width, height); err != nil {
+					logger.Warn("widget_bounds_save_failed")
+				}
+			})
+		}
+		w.OnWindowEvent(events.Common.WindowDidMove, saveBounds)
+		w.OnWindowEvent(events.Common.WindowDidResize, saveBounds)
 		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 			windowMu.Lock()
 			if widgetWin == w {
@@ -435,6 +470,7 @@ func run() error {
 
 	sourceChanged := make(chan struct{}, 1)
 	notifySourceChanged := func() {
+		usageState.InvalidateConnection()
 		select {
 		case sourceChanged <- struct{}{}:
 		default:
@@ -483,7 +519,7 @@ func run() error {
 		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.Add("Open").OnClick(func(*application.Context) { application.InvokeSync(openWindow) })
 		menu.AddSeparator()
-		menu.Add("Exit").OnClick(func(*application.Context) {
+		exitApp := func(*application.Context) {
 			if err := state.PrepareExit(); err != nil {
 				application.InvokeSync(openWindow)
 				emit(desktop.CloseRequested, nil)
@@ -491,7 +527,22 @@ func run() error {
 			}
 			controls.ApproveQuit()
 			app.Quit()
+		}
+		menu.Add("Exit").OnClick(exitApp)
+
+		openDashboard := func() { showMain("/dashboard") }
+		app.Event.On("widget:open-dashboard", func(*application.CustomEvent) {
+			application.InvokeSync(openDashboard)
 		})
+		widgetMenu := app.ContextMenu.New()
+		widgetMenu.Add("Open dashboard").OnClick(func(*application.Context) { application.InvokeSync(openDashboard) })
+		widgetMenu.Add("Settings").OnClick(func(*application.Context) {
+			application.InvokeSync(func() { showMain("/settings") })
+		})
+		widgetMenu.AddSeparator()
+		widgetMenu.Add("Exit").OnClick(exitApp)
+		app.ContextMenu.Add("widget", widgetMenu)
+
 		sysTray := app.SystemTray.New()
 		initial := tray.Summarize(usageState.Latest())
 		sysTray.SetTooltip(initial.Tooltip)
@@ -583,6 +634,8 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 		case <-ch:
 			emit("usage:changed", nil)
 			evaluate()
+		case <-state.ConnectionChanged():
+			emit("connection:changed", nil)
 		case <-cfgChanged:
 			evaluate()
 		case now := <-ticker.C:
@@ -616,6 +669,15 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 				if s, openErr := hubstore.Open(dataDir, storeHubID); openErr != nil {
 					logger.Warn("builtin_hub_store_failed", "cause", openErr)
+					if roles.HubEnabled {
+						state.ListenResult(false)
+					}
+					if roles.UpstreamEnabled {
+						state.SendResult(false)
+					}
+					if roles.CollectorEnabled {
+						state.CollectResult(false)
+					}
 				} else {
 					store = s
 				}
@@ -627,10 +689,13 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					IngestToken: roles.HubIngestToken,
 					ReadToken:   roles.HubReadToken,
 				}, store, logger); srvErr != nil {
+					state.ListenResult(false)
 					logger.Warn("builtin_hub_init_failed", "cause", srvErr)
 				} else if ln, listenErr := net.Listen("tcp", roles.HubListen); listenErr != nil {
+					state.ListenResult(false)
 					logger.Warn("builtin_hub_listen_failed", "cause", listenErr)
 				} else {
+					state.ListenResult(true)
 					httpSrv := &http.Server{
 						Handler:           srv.Handler(),
 						ReadHeaderTimeout: 10 * time.Second,
@@ -644,6 +709,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 							_ = httpSrv.Shutdown(sCtx)
 						}()
 						if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+							state.ListenResult(false)
 							logger.Warn("builtin_hub_serve_failed", "cause", serveErr)
 						}
 					})
@@ -660,7 +726,9 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					BaseURL:     roles.UpstreamURL,
 					IngestToken: roles.UpstreamToken,
 					HubID:       fwdHubID,
+					OnResult:    state.SendResult,
 				}, store, logger); fwdErr != nil {
+					state.SendResult(false)
 					logger.Warn("upstream_forwarder_init_failed", "cause", fwdErr)
 				} else {
 					wg.Go(func() { fwd.Run(child) })
@@ -678,6 +746,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				if col, colErr := collector.New(collector.Config{
 					NodeID:            roles.NodeID,
 					NodeName:          roles.NodeName,
+					OnResult:          state.CollectResult,
 					DataDir:           dataDir,
 					TokscalePath:      tokPath,
 					CollectLimits:     roles.CollectLimits,
@@ -688,6 +757,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					_, ingestErr := store.Ingest(hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{snap}})
 					return ingestErr
 				}, logger); colErr != nil {
+					state.CollectResult(false)
 					logger.Warn("builtin_collector_init_failed", "cause", colErr)
 				} else {
 					wg.Go(func() { col.Run(child) })
@@ -700,13 +770,17 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				wg.Go(func() {
 					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
 				})
-			case store != nil && roles.HubEnabled:
+			case roles.HubEnabled && store == nil:
+				// A local-only reading would misrepresent the selected Hub total.
+				state.ReadResult(false)
+			case roles.HubEnabled:
 				// Display the aggregated state of the built-in Hub (local + subordinate nodes).
 				wg.Go(func() {
 					snap, updatesCh, unsub := store.Subscribe()
 					defer unsub()
 					publishStore := func(s hubstore.StreamSnapshot) {
 						state.Set(usage.BuildStatsFromHub(s.HubID, s.Nodes, s.Limits, time.Now()))
+						state.ReadResult(true)
 					}
 					if len(snap.Nodes) > 0 {
 						publishStore(snap)
@@ -727,6 +801,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				wg.Go(func() {
 					tokPath := tokscaleSiblingPath()
 					if tokPath == "" {
+						state.ReadResult(false)
 						logger.Warn("local_usage_unavailable")
 						return
 					}
