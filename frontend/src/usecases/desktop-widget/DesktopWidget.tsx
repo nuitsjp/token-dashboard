@@ -88,9 +88,9 @@ function DragHeader({ tray }: { tray?: TraySummary }) {
   return (
     <div className={styles.dragHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
       <div className={styles.brand}>
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-          <rect width="24" height="24" rx="7" fill="var(--accent)" />
-          <path d="M6 17v-5m6 5V6m6 11V9" stroke="var(--surface)" strokeWidth="2.5" strokeLinecap="round" />
+        <svg width="18" height="18" viewBox="0 0 28 28" aria-hidden="true">
+          <rect width="28" height="28" rx="8" fill="var(--dashboard-brand)" />
+          <path d="M7 18v-5m7 8V7m7 9v-6" stroke="#112922" strokeWidth="3.5" strokeLinecap="round" />
         </svg>
         <span className={styles.brandName}>Token <span>Dashboard</span></span>
       </div>

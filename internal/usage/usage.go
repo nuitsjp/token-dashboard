@@ -83,6 +83,7 @@ type Window struct {
 	ResetsAt         *time.Time `json:"resetsAt"`
 	// WindowMinutes is the length of the window; nil when the source does not report it.
 	WindowMinutes *float64 `json:"windowMinutes"`
+	Tone          string   `json:"tone,omitempty"`
 }
 
 // TokenBreakdown holds the token breakdown, including unclassified historical usage.

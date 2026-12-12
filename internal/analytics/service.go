@@ -2,6 +2,7 @@
 package analytics
 
 import (
+	"slices"
 	"time"
 
 	"token-monitor-turzx/internal/display"
@@ -47,7 +48,21 @@ type Dashboard struct {
 
 func (s *Service) GetDashboard(hub, device string) Dashboard {
 	stats, source := s.state.Snapshot()
-	result := Dashboard{Source: source, Stats: stats.Scope(hub, device, time.Now())}
+	now := time.Now()
+	result := Dashboard{Source: source}
+	if scoped := stats.Scope(hub, device, now); scoped != nil {
+		// Scope can return the shared snapshot. Annotate only the dashboard's copy.
+		view := *scoped
+		view.Limits.Providers = slices.Clone(scoped.Limits.Providers)
+		for i := range view.Limits.Providers {
+			p := &view.Limits.Providers[i]
+			p.Windows = slices.Clone(p.Windows)
+			for j, w := range p.Windows {
+				p.Windows[j].Tone = display.LimitTone(w, now)
+			}
+		}
+		result.Stats = &view
+	}
 	if stats != nil && stats.Details != nil {
 		result.HubID = stats.Details.HubID
 		result.Devices = stats.Details.Nodes

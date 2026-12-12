@@ -1,0 +1,10 @@
+{
+  "formatVersion": 2,
+  "id": "dashboard-35-landscape",
+  "name": "Dashboard 3.5\" Landscape",
+  "width": 480,
+  "height": 320,
+  "dataLayout": "service-gauges",
+  "template": "template.svg.tmpl",
+  "stylesheet": "style.css"
+}

@@ -1,0 +1,17 @@
+.dashboard { font-family: "Yu Gothic"; font-weight: 500; fill: #eff4f8; }
+.background { fill: #16171b; }
+.panel { fill: #1c222b; stroke: #2d333b; }
+.separator { stroke: #36404e; }
+.secondary { fill: #a3afbf; }
+.plan { fill: #85b9fa; }
+.today { fill: #62dcb7; }
+.strong { font-weight: 700; }
+.track, .gauge { fill: none; stroke-width: 11; stroke-linecap: round; }
+.track { stroke: #36404e; }
+.gauge.normal { stroke: #62dcb7; }
+.gauge.warning { stroke: #f4bf6d; }
+.gauge.danger { stroke: #ff9393; }
+.value { font-weight: 700; }
+.value.warning { fill: #f4bf6d; }
+.value.danger { fill: #ff9393; }
+.clock { fill: none; stroke: #a3afbf; stroke-width: 1.6; stroke-linecap: round; }

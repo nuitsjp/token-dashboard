@@ -1,1 +1,17 @@
+:root {
+  --dashboard-ink: #eff4f8;
+  --dashboard-sub: #a3afbf;
+  --dashboard-mint: #62dcb7;
+  --dashboard-blue: #85b9fa;
+  --dashboard-edge: #ffffff13;
+  --dashboard-surface: #1c222b;
+  --dashboard-recess: #11171e;
+  --dashboard-track: #36404e;
+  --dashboard-warning: #f4bf6d;
+  --dashboard-danger: #ff9393;
+  --dashboard-label: #c5d1df;
+  --dashboard-brand: #53d4ad;
+  --dashboard-sidebar: #101419;
+}
+
 body { margin: 0; } button, a, input, textarea { -webkit-app-region: no-drag; }

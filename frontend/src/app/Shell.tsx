@@ -61,7 +61,7 @@ function Content() {
     <nav className={styles.side} aria-label="Menu">
       <div className={styles.brand}>
         <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden>
-          <rect width="28" height="28" rx="8" fill="#53d4ad" />
+          <rect width="28" height="28" rx="8" fill="var(--dashboard-brand)" />
           <path d="M7 18v-5m7 8V7m7 9v-6" stroke="#112922" strokeWidth="3.5" strokeLinecap="round" />
         </svg>
         <span>Token Dashboard</span>
