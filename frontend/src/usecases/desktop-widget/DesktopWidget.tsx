@@ -22,10 +22,18 @@ function openFromBackground(event: MouseEvent) {
   if (event.target instanceof Element && !event.target.closest('button, a, input, select')) openDashboard();
 }
 
+function Chevron() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M3.75 6.25 8 10.5l4.25-4.25" />
+    </svg>
+  );
+}
+
 function OpenDashboard() {
   return <button className={styles.expand} type="button" title="Open dashboard" aria-label="Open dashboard" onClick={openDashboard}>
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M6 18 18 6M7 6h11v11" />
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M5 19 19 5M8 5h11v11" />
     </svg>
   </button>;
 }
@@ -80,7 +88,7 @@ function DragHeader({ tray }: { tray?: TraySummary }) {
   return (
     <div className={styles.dragHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
       <div className={styles.brand}>
-        <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
           <rect width="24" height="24" rx="7" fill="var(--accent)" />
           <path d="M6 17v-5m6 5V6m6 11V9" stroke="var(--surface)" strokeWidth="2.5" strokeLinecap="round" />
         </svg>
@@ -156,12 +164,16 @@ function LimitRow({ window }: { window: ThemeWindow }) {
     <div className={styles.limitRow}>
       <span className={styles.truncate} title={window.label}>{window.label}</span>
       <div className={styles.limitBar} aria-hidden="true"><span className={tone} style={{ width: `${window.remainingPercent ?? 0}%` }} /></div>
-      <span className={styles.rowValue} title="Remaining">{window.percentText}</span>
+      <span className={styles.rowValue} title="Remaining">
+        {window.percentText.endsWith('%') ? <>{window.percentText.slice(0, -1)}<small>%</small></> : window.percentText}
+      </span>
       <span className={styles.rowMeta} title="Resets in">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden>
-          <circle cx="8" cy="8" r="6.4" />
-          <path d="M8 4v4l2.5 1.5" />
-        </svg>
+        {window.resetText !== '—' && (
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden>
+            <circle cx="8" cy="8" r="6.4" />
+            <path d="M8 4v4l2.5 1.5" />
+          </svg>
+        )}
         {window.resetText}
       </span>
     </div>
@@ -186,16 +198,22 @@ function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
   const plans = analytics?.plans;
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
-  const [below, setBelow] = useState<number | null>(null);
+  const [below, setBelow] = useState<number | 'end' | null>(null);
 
   useLayoutEffect(() => {
     const area = list.current;
     const button = more.current;
-    if (!area || !button) return;
+    const panel = area?.parentElement;
+    if (!area || !panel || !button) return;
     const headings = Array.from(area.querySelectorAll('header'));
     const update = () => {
-      if (area.scrollHeight - area.clientHeight - area.scrollTop <= 1) {
+      // Compare with the entire panel so the button never causes its own overflow.
+      if (area.scrollHeight <= panel.clientHeight + 1) {
         setBelow(null);
+        return;
+      }
+      if (area.scrollHeight - area.clientHeight - area.scrollTop <= 1) {
+        setBelow('end');
         return;
       }
       // A partially visible plan can have more limits even if all names are visible.
@@ -218,17 +236,19 @@ function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
           {plans.map((plan, i) => <ProviderCard key={plan.provider + plan.plan + i} plan={plan} />)}
         </div>
         <button type="button" ref={more} className={styles.more} aria-hidden={below == null}
-          onClick={event => {
+          data-back={below === 'end'}
+          onClick={() => {
             const area = list.current;
-            const heading = area?.querySelector('header');
-            if (area && heading) {
-              area.scrollBy({ top: area.clientHeight - event.currentTarget.offsetHeight - heading.offsetHeight });
+            if (!area) return;
+            if (below === 'end') {
+              area.scrollTo({ top: 0 });
+            } else {
+              const heading = area.querySelector('header');
+              if (heading) area.scrollBy({ top: area.clientHeight - heading.offsetHeight });
             }
           }}>
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="M3 6l5 5 5-5" />
-          </svg>
-          {below ? `${below} more ${below === 1 ? 'plan' : 'plans'}` : 'More limits'}
+          {below === 'end' ? 'Back to top' : below ? `${below} more ${below === 1 ? 'plan' : 'plans'}` : 'More limits'}
+          <Chevron />
         </button>
       </>}
     </Panel>
@@ -269,9 +289,12 @@ function CompactWidget({ analytics, view, onViewChange }: { analytics?: Analytic
         {view === 'usage' ? <UsageView analytics={analytics} /> : view === 'limits' ? <LimitsView analytics={analytics} /> : <DevicesView analytics={analytics} />}
       </main>
       <footer className={styles.footer}>
-        <select aria-label="Widget view" value={view} onChange={event => onViewChange(normalizeWidgetView(event.target.value))}>
-          {widgetViews.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
+        <div className={styles.viewPicker}>
+          <select aria-label="Widget view" value={view} onChange={event => onViewChange(normalizeWidgetView(event.target.value))}>
+            {widgetViews.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          <Chevron />
+        </div>
         {tray?.ready && view !== 'usage' && <span className={styles.today} title="Today">
           <span>{compact(tray.todayTokens)} tokens</span>
           <strong>{cost(tray.todayCostUsd)}</strong>

@@ -331,7 +331,7 @@ func run() error {
 			return
 		}
 		widgetMode = wCfg.Mode
-		width, height := 304, 388
+		width, height := 296, 432
 		if wCfg.Width >= 264 && wCfg.Height >= 192 {
 			width, height = wCfg.Width, wCfg.Height
 		}

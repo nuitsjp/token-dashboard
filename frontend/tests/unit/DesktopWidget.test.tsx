@@ -124,11 +124,13 @@ describe('DesktopWidget compact views', () => {
     renderWidget();
     expect(screen.getAllByRole('option')[0]).toHaveAccessibleName('Limits');
     expect(await screen.findByText('Max')).toBeVisible();
-    expect(screen.getByText('68%')).toBeVisible();
+    expect(screen.getByTitle('Remaining')).toBeVisible();
+    expect(screen.getByTitle('Remaining')).toHaveTextContent('68%');
+    expect(screen.getByText('4h 55m')).toBeVisible();
     expect(screen.getByText('$0.95')).toBeVisible();
   });
 
-  it('shows a scroll cue only while plans or limits remain below the viewport', async () => {
+  it('pages through hidden limits, offers a return to the top, and hides navigation when all plans fit', async () => {
     mocks.settings.widget.view = 'limits';
     renderWidget();
     const list = await screen.findByLabelText('Usage limits list');
@@ -138,15 +140,26 @@ describe('DesktopWidget compact views', () => {
     // jsdom does not lay out the widget. Simulate a title moving above the fold.
     const title = screen.getByText('Max').parentElement!;
     const rect = vi.spyOn(title, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 10, 100, 20));
+    const panel = screen.getByRole('region', { name: 'limits' });
+    Object.defineProperty(panel, 'clientHeight', { value: 150, configurable: true });
+    Object.defineProperty(title, 'offsetHeight', { value: 26 });
     Object.defineProperties(list, { clientHeight: { value: 120 }, scrollHeight: { value: 200 } });
+    list.scrollBy = vi.fn();
+    list.scrollTo = vi.fn();
     fireEvent.resize(window);
-    expect(screen.getByRole('button', { name: '1 more plan' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '1 more plan' }));
+    expect(list.scrollBy).toHaveBeenCalledWith({ top: 94 });
 
     rect.mockReturnValue(new DOMRect(0, -40, 100, 20));
     fireEvent.scroll(list, { target: { scrollTop: 50 } });
     expect(screen.getByRole('button', { name: 'More limits' })).toBeVisible();
     fireEvent.scroll(list, { target: { scrollTop: 80 } });
-    expect(screen.queryByRole('button', { name: cue })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to top' }));
+    expect(list.scrollTo).toHaveBeenCalledWith({ top: 0 });
+
+    Object.defineProperty(panel, 'clientHeight', { value: 200 });
+    fireEvent.resize(window);
+    expect(screen.queryByRole('button', { name: /back to top|more/i })).toBeNull();
   });
 
   it('keeps all views in a native keyboard-accessible selector', async () => {
