@@ -1,11 +1,13 @@
 # 外部スタイルのサンプル
 
-3.5インチ用の独立した取り込み元フォルダーです。組み込みには含めません。
+9.2インチ用と3.5インチ用の外部スタイルを、スタイルごとにフォルダーに分けています。
 各フォルダーをStylesのAdd styleで指定し、取り込み後にDisplayのStyleで選択します。
 寸法、表示対象、巡回は、[取り込みの仕様](../../docs/usecases/Styleを追加する/scenarios/Styleを追加する.md)に従います。
 
 | フォルダー | 描画寸法 | データ構成 |
 | --- | --- | --- |
+| `dashboard` | 1920×462 | `gauges` |
+| `dashboard-35-landscape` | 480×320 | `service-gauges` |
 | `sample-midnight-35-landscape` | 480×320 | `service-gauges` |
 | `sample-paper-35-portrait` | 320×480 | `service-bars` |
 | `sample-terminal-35-landscape` | 480×320 | `service-bars` |
