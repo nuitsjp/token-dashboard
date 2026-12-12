@@ -4,7 +4,9 @@
 
 ## 配置
 
-以下は v1.0.0 の amd64 版を Bash で初めて導入する例です。ダウンロードした ZIP のあるディレクトリから、版と CPU に合うファイル名で展開します。
+以下は v1.0.0 の amd64 版を Bash で初めて導入する例です。展開には `unzip`、起動確認には `curl` を使います。Ubuntu や WSL の Ubuntu に入っていない場合は、先に `sudo apt install unzip curl` で導入してください。
+
+ダウンロードした ZIP のあるディレクトリから、版と CPU に合うファイル名で展開します。
 
 ```sh
 mkdir -p "$HOME/token-dashboard-agent"
