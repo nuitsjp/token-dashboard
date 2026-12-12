@@ -127,7 +127,7 @@ func defaultNodeID() string {
 }
 
 func defaultWidget() WidgetConfig {
-	return WidgetConfig{Mode: "compact", View: "usage"}
+	return WidgetConfig{Mode: "compact", View: "limits"}
 }
 
 func validWidgetView(view string) bool {
@@ -154,7 +154,7 @@ func widgetOf(saved file) WidgetConfig {
 		w.Mode = "compact"
 	}
 	if !validWidgetView(w.View) {
-		w.View = "usage"
+		w.View = defaultWidget().View
 	}
 	return w
 }

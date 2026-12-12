@@ -54,14 +54,14 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(true);
 
       await page.goto(`${server.url}/#/widget`);
-      await page.setViewportSize({ width: 344, height: 192 });
+      await page.setViewportSize({ width: 300, height: 548 });
       await expect(page.getByRole('navigation', { name: 'Menu' })).toHaveCount(0);
       const widget = page.getByLabel('Desktop widget', { exact: true });
       await expect(widget).toContainText('$0.95');
       await expect(widget).toContainText('68%');
       await expect(widget.getByText('68%', { exact: true })).toBeInViewport({ ratio: 1 });
-      expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(192);
-      for (const [view, value] of [['Limits', '68%'], ['Devices', 'Test Node']]) {
+      expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(548);
+      for (const [view, value] of [['Usage', '$0.95'], ['Limits', '68%'], ['Devices', 'Test Node']]) {
         await page.getByRole('tab', { name: view }).click();
         await expect(page.getByRole('tabpanel')).toContainText(value);
         await expect(page.getByRole('tabpanel').getByText(value, { exact: true })).toBeInViewport({ ratio: 1 });
@@ -73,7 +73,7 @@ test('デスクトップウィジェットで利用状況を常時表示する',
           expect(color.foreground).not.toBe(color.background);
         }
         await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.view).toBe(view.toLowerCase());
-        expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([344, 192]);
+        expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([300, 548]);
       }
       await page.reload();
       await expect(page.getByRole('tab', { name: 'Devices' })).toHaveAttribute('aria-selected', 'true');

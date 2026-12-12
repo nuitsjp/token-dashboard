@@ -30,13 +30,13 @@ function OpenDashboard() {
 }
 
 const widgetViews: readonly { id: WidgetView; label: string }[] = [
-  { id: 'usage', label: 'Usage' },
   { id: 'limits', label: 'Limits' },
+  { id: 'usage', label: 'Usage' },
   { id: 'devices', label: 'Devices' },
 ];
 
 export function normalizeWidgetView(value: unknown): WidgetView {
-  return value === 'limits' || value === 'devices' ? value : 'usage';
+  return value === 'usage' || value === 'devices' ? value : 'limits';
 }
 
 function remaining(window: Window): number | null {
@@ -53,12 +53,12 @@ function resetLabel(resetsAt: string | null): string | null {
   if (!resetsAt) return null;
   const delta = new Date(resetsAt).getTime() - Date.now();
   if (!Number.isFinite(delta)) return null;
-  if (delta <= 0) return 'resetting';
+  if (delta <= 0) return 'Due';
   const minutes = Math.ceil(delta / 60_000);
-  if (minutes < 60) return `reset ${minutes}m`;
-  const hours = Math.ceil(minutes / 60);
-  if (hours < 48) return `reset ${hours}h`;
-  return `reset ${Math.ceil(hours / 24)}d`;
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 function sparklinePoints(values: number[], width = 136, height = 30): string {
@@ -97,8 +97,11 @@ function DragHeader({ tray }: { tray?: TraySummary }) {
   return (
     <div className={styles.dragHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
       <div className={styles.brand}>
-        <span className={styles.brandMark} aria-hidden="true" />
-        <span className={styles.brandName}>TOKEN DASHBOARD</span>
+        <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+          <rect width="24" height="24" rx="7" fill="#65e0b9" />
+          <path d="M6 17v-5m6 5V6m6 11V9" stroke="#10231f" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+        <span className={styles.brandName}>Token <span>Dashboard</span></span>
       </div>
       <div className={`${styles.status} ${severityClass(severity)}`}>
         <span className={styles.statusDot} aria-hidden="true" />
@@ -202,16 +205,14 @@ function UsageView({ analytics }: { analytics?: AnalyticsView }) {
 function LimitRow({ window }: { window: Window }) {
   const value = remaining(window);
   const percent = boundedPercent(value ?? 0);
-  const tone = percent <= 5 ? styles.limitCritical : percent <= 20 ? styles.limitWarn : styles.limitGood;
+  const tone = value == null ? styles.unknown : percent <= 5 ? styles.limitCritical : percent <= 20 ? styles.limitWarn : styles.limitGood;
   const reset = resetLabel(window.resetsAt);
   return (
     <div className={styles.limitRow}>
-      <div className={styles.rowHeading}>
-        <span className={styles.truncate} title={window.label || window.kind}>{window.label || window.kind}</span>
-        <span className={`${styles.rowValue} ${tone}`}>{value == null ? '—' : `${Math.round(value)}%`}</span>
-      </div>
+      <span className={styles.truncate} title={window.label || window.kind}>{window.label || window.kind}</span>
       <div className={styles.limitBar} aria-hidden="true"><span className={tone} style={{ width: `${percent}%` }} /></div>
-      {reset && <span className={styles.rowMeta}>{reset}</span>}
+      <span className={`${styles.rowValue} ${tone}`}>{value == null ? '—' : `${Math.round(value)}%`}</span>
+      <span className={styles.rowMeta}>{reset ?? '—'}</span>
     </div>
   );
 }
@@ -222,7 +223,7 @@ function ProviderCard({ provider }: { provider: Provider }) {
     <article className={styles.providerCard}>
       <div className={styles.providerHeading}>
         <span className={styles.providerName} title={provider.provider}>{provider.provider}</span>
-        <span className={styles.providerPlan} title={provider.planLabel || provider.accountLabel}>{provider.planLabel || provider.accountLabel || 'Account'}</span>
+        <span className={styles.providerPlan} title={provider.planLabel || provider.accountLabel}>{provider.planLabel?.replaceAll('_', ' ') || provider.accountLabel || 'Account'}</span>
       </div>
       {windows.length === 0 ? <span className={styles.rowMeta}>No windows reported</span> : <div className={styles.limitRows}>{windows.map((window, index) => <LimitRow key={`${window.kind}-${window.label}-${index}`} window={window} />)}</div>}
     </article>
@@ -233,8 +234,12 @@ function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
   const providers = analytics?.limits.providers?.filter(provider => provider.windows?.some(window => window.showMeter)) ?? [];
   return (
     <Panel view="limits">
-      <div className={styles.listView}>
+      <div className={styles.limits}>
+        <div className={styles.columns}><span>{providers.length} {providers.length === 1 ? 'plan' : 'plans'}</span><span>Remaining</span><span>Resets in</span></div>
         {providers.length === 0 ? <EmptyState>No usage limits reported</EmptyState> : <div className={styles.scrollArea} aria-label="Usage limits list">{providers.map((provider, index) => <ProviderCard key={`${provider.provider}-${provider.accountLabel}-${index}`} provider={provider} />)}</div>}
+        {analytics?.tray.ready && <footer className={styles.today}>
+          <span>Today</span><strong>{compact(analytics.tray.todayTokens)} tokens</strong><strong>{cost(analytics.tray.todayCostUsd)}</strong>
+        </footer>}
       </div>
     </Panel>
   );

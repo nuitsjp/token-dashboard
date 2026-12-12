@@ -326,11 +326,16 @@ func run() error {
 			}
 			return
 		}
+		width, height := 300, 548
+		if wCfg.Mode == "theme" {
+			width, height = 344, 192
+		}
 		if existing != nil {
+			existing.SetSize(width, height)
 			return
 		}
 		opts := application.WebviewWindowOptions{
-			Title: "Token Dashboard Widget", Width: 344, Height: 192, URL: "/#/widget",
+			Title: "Token Dashboard Widget", Width: width, Height: height, URL: "/#/widget",
 			DisableResize: true,
 			AlwaysOnTop:   true,
 			Frameless:     true,
@@ -348,7 +353,8 @@ func run() error {
 				x, y := *wCfg.X+opts.Width/2, *wCfg.Y+12
 				if x >= area.X && x < area.X+area.Width && y >= area.Y && y < area.Y+area.Height {
 					opts.InitialPosition = application.WindowXY
-					opts.X, opts.Y = *wCfg.X, *wCfg.Y
+					opts.X = max(area.X, min(*wCfg.X, area.X+area.Width-width))
+					opts.Y = max(area.Y, min(*wCfg.Y, area.Y+area.Height-height))
 					break
 				}
 			}

@@ -305,7 +305,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 			w.Mode = "compact"
 		}
 		if w.View == "" {
-			w.View = "usage"
+			w.View = defaultWidget().View
 		}
 		if w.Mode != "compact" && w.Mode != "theme" {
 			fields["widget.mode"] = "Choose compact or theme."

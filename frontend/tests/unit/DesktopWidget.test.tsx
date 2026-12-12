@@ -128,7 +128,7 @@ describe('DesktopWidget compact views', () => {
     expect(mocks.draft.setWidget).not.toHaveBeenCalled();
   });
 
-  it('defaults to Usage and keeps the compact summary readable', async () => {
+  it('restores a saved Usage view and keeps the compact summary readable', async () => {
     renderWidget();
 
     expect(await screen.findByRole('tab', { name: 'Usage' })).toHaveAttribute('aria-selected', 'true');
@@ -148,13 +148,22 @@ describe('DesktopWidget compact views', () => {
     expect(screen.getByText('Claude with a deliberately long provider name')).toBeVisible();
   });
 
+  it('shows Limits first, with the plan, allowance and daily totals together', async () => {
+    mocks.settings.widget.view = 'limits';
+    renderWidget();
+    expect(screen.getAllByRole('tab')[0]).toHaveAccessibleName('Limits');
+    expect(await screen.findByText('Max')).toBeVisible();
+    expect(screen.getByText('68%')).toBeVisible();
+    expect(screen.getByText('$0.95')).toBeVisible();
+  });
+
   it('supports arrow-key navigation across the three views', async () => {
     renderWidget();
 
     const usage = await screen.findByRole('tab', { name: 'Usage' });
-    fireEvent.keyDown(usage, { key: 'ArrowRight' });
+    fireEvent.keyDown(usage, { key: 'ArrowLeft' });
     expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Limits' }), { key: 'ArrowRight' });
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Limits' }), { key: 'ArrowLeft' });
     expect(screen.getByRole('tab', { name: 'Devices' })).toHaveAttribute('aria-selected', 'true');
     expect(mocks.draft.setWidget).toHaveBeenLastCalledWith({ view: 'devices' });
   });
@@ -169,9 +178,9 @@ describe('DesktopWidget compact views', () => {
 });
 
 describe('normalizeWidgetView', () => {
-  it('uses Usage for missing or unsupported settings', () => {
-    expect(normalizeWidgetView(undefined)).toBe('usage');
-    expect(normalizeWidgetView('unknown')).toBe('usage');
+  it('uses Limits for missing or unsupported settings', () => {
+    expect(normalizeWidgetView(undefined)).toBe('limits');
+    expect(normalizeWidgetView('unknown')).toBe('limits');
     expect(normalizeWidgetView('devices')).toBe('devices');
   });
 });

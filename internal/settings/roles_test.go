@@ -13,8 +13,8 @@ import (
 func TestWidgetView(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	svc := New(path, "app", func() ([]turzx.Device, error) { return nil, nil }, slog.Default())
-	if WidgetSetting(svc).View != "usage" {
-		t.Fatal("new widget should show usage")
+	if WidgetSetting(svc).View != "limits" {
+		t.Fatal("new widget should show limits")
 	}
 	for _, view := range []string{"limits", "devices", "usage"} {
 		cfg := &WidgetConfig{Enabled: true, Mode: "compact", View: view}
