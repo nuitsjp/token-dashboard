@@ -130,7 +130,7 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 			continue
 		}
 		// Release the old target before waiting for or validating its replacement image.
-		if conn != nil && config.TargetID != connID {
+		if conn != nil && config.TargetID != "" && config.TargetID != connID {
 			if err := conn.Restart(); err != nil {
 				o.logger.Warn("turzx_restart_failed", "cause", err)
 			}
@@ -138,14 +138,19 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 			conn = nil
 			hasSentJPEG = false
 		}
-		if latest == nil {
-			if conn != nil && !config.TargetConnected {
+		if !config.TargetConnected {
+			if conn != nil {
 				conn.Close()
 				conn = nil
 				hasSentJPEG = false
 			}
+			latest = nil
+			retryAt = time.Time{}
+			continue
+		}
+		if latest == nil {
 			profile, known := turzx.ProfileForID(config.TargetID)
-			if known && config.TargetConnected && profile.Supports(config.Theme.Width, config.Theme.Height) && (conn == nil || sentGeneration != config.Generation) && o.Redraw != nil && !time.Now().Before(retryAt) {
+			if known && profile.Supports(config.Theme.Width, config.Theme.Height) && (conn == nil || sentGeneration != config.Generation) && o.Redraw != nil && !time.Now().Before(retryAt) {
 				o.Redraw()
 			}
 			continue
@@ -172,7 +177,8 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 				conn = nil
 				hasSentJPEG = false
 				fail("turzx_open_failed", err)
-				latest = nil
+				// USB arrival can precede driver readiness. Keep the newest unsent
+				// frame for the retry, even if the presentation data never changes.
 				retryAt = time.Now().Add(2 * time.Second)
 				continue
 			}
@@ -182,7 +188,7 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 			hasSentJPEG = false
 		}
 		current, err := o.configuration()
-		if err != nil || current.Generation != request.Generation || current.TargetID != id || !latest.presenceCurrent() {
+		if err != nil || !current.TargetConnected || current.Generation != request.Generation || current.TargetID != id || !latest.presenceCurrent() {
 			latest = nil
 			continue
 		}

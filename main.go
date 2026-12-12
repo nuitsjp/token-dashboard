@@ -381,7 +381,11 @@ func run() error {
 	app = application.New(options)
 	sink := func(display.Frame) {}
 	if !serverMode {
-		go deviceMonitor.Run(ctx)
+		go func() {
+			if err := deviceMonitor.Run(ctx); err != nil {
+				logger.Error("turzx_monitor_failed", "cause", err)
+			}
+		}()
 		go output.Run(ctx)
 		sink = output.Submit
 	}

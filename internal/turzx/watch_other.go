@@ -29,4 +29,7 @@ func (m *Monitor) List() ([]Device, error) {
 
 func (m *Monitor) Refresh() ([]Device, error) { return m.List() }
 
-func (m *Monitor) Run(ctx context.Context) { <-ctx.Done() }
+func (m *Monitor) Run(ctx context.Context) error {
+	<-ctx.Done()
+	return nil
+}

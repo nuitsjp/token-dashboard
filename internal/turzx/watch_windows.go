@@ -4,6 +4,7 @@ package turzx
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"syscall"
@@ -28,7 +29,8 @@ type cmNotifyFilter struct {
 	filterType uint32
 	reserved   uint32
 	classGUID  syscall.GUID
-	padding    [400]byte
+	// ClassGuid shares the union with WCHAR InstanceId[MAX_DEVICE_ID_LEN].
+	padding [200*2 - unsafe.Sizeof(syscall.GUID{})]byte
 }
 
 // Monitor caches connected TURZX displays and refreshes only on Windows USB PnP notifications.
@@ -84,8 +86,7 @@ func (m *Monitor) Refresh() ([]Device, error) {
 }
 
 // Run subscribes to Windows USB interface arrival/removal events until ctx ends.
-func (m *Monitor) Run(ctx context.Context) {
-	_, _ = m.Refresh()
+func (m *Monitor) Run(ctx context.Context) error {
 	trigger := make(chan struct{}, 1)
 	cb := syscall.NewCallback(func(_ uintptr, _ uintptr, action uint32, _ uintptr, _ uint32) uintptr {
 		if action == cmNotifyActionDeviceInterfaceArr || action == cmNotifyActionDeviceInterfaceRem {
@@ -108,13 +109,16 @@ func (m *Monitor) Run(ctx context.Context) {
 		cb,
 		uintptr(unsafe.Pointer(&handle)),
 	)
-	if r == crSuccess && handle != 0 {
-		defer procUnregisterNotification.Call(handle)
+	if r != crSuccess {
+		return fmt.Errorf("CM_Register_Notification: CONFIGRET=0x%X", r)
 	}
+	defer procUnregisterNotification.Call(handle)
+	// Subscribe before enumerating so no arrival is lost during startup.
+	_, _ = m.Refresh()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-trigger:
 			_, _ = m.Refresh()
 		}
