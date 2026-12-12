@@ -73,9 +73,14 @@ p + p { margin-top: 1em; }
 .site-nav { display: flex; gap: 24px; margin-left: auto; font-size: 0.9375rem; white-space: nowrap; }
 .site-nav a { color: var(--body); text-decoration: none; }
 .site-nav a:hover { color: var(--text); }
-@media (max-width: 860px) {
+@media (max-width: 940px) {
   .site-nav { display: none; }
   .header-inner .button-small { margin-left: auto; }
+}
+@media (max-width: 380px) {
+  .header-inner { gap: 8px; }
+  .brand { gap: 6px; font-size: 0.9375rem; }
+  .header-inner .button-small { padding-inline: 10px; font-size: 0.875rem; }
 }
 
 /* Hero */
@@ -97,8 +102,9 @@ p + p { margin-top: 1em; }
 .download-card { padding: 24px; background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; }
 .download-card h3 { margin-bottom: 12px; }
 .download-card .cta-row { margin-top: 24px; }
-.download-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.download-links .button { min-height: 42px; padding: 8px 14px; font-size: 0.9375rem; }
+.download-card .fineprint { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.download-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 24px; }
+.download-links .button { min-height: 42px; padding: 8px 4px; font-size: clamp(0.75rem, 3.4vw, 0.9375rem); }
 .release-note { margin-top: 32px; padding: 16px 20px; background: var(--panel); border-left: 2px solid var(--violet); color: var(--text); }
 @media (max-width: 900px) { .download-grid { grid-template-columns: minmax(0, 1fr); } }
 .pains { margin: 0 0 32px; padding: 0; list-style: none; }
