@@ -2,6 +2,7 @@
 /bin/
 /dist/
 /frontend/node_modules/
+/node_modules/.vite/
 /frontend/dist/*
 !/frontend/dist/.gitkeep
 /frontend/bindings/
@@ -19,3 +20,4 @@
 
 build/windows/nsis/app.nsh
 /native/resvg/target/
+/native/tokscale/target/

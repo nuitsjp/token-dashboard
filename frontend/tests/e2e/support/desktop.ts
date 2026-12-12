@@ -16,15 +16,15 @@ export function launch(exe: string, env: NodeJS.ProcessEnv) {
 }
 
 export function appProcesses(exe: string): number[] {
-  const out = powershell(`@(Get-Process token-monitor-turzx -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(exe)} } | ForEach-Object { $_.Id }) -join ','`);
+  const out = powershell(`@(Get-Process token-dashboard -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quote(exe)} } | ForEach-Object { $_.Id }) -join ','`);
   return out ? out.split(',').map(Number) : [];
 }
 
 // React may split one sentence into several text nodes; `text` joins them back.
 export interface WindowState { title: string; names: string[]; text: string; hubURL: string }
 
-// Reads the visible window once the page has loaded (the Save button is always present).
-export function windowState(pid: number): WindowState {
+// Wait for the Dashboard heading as well as the navigation link.
+export function windowState(pid: number, readConnection = false): WindowState {
   return JSON.parse(powershell(`
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]
@@ -37,16 +37,22 @@ if (-not $win) { throw 'window not found' }
 $names = @()
 for ($i = 0; $i -lt 40; $i++) {
   $names = @($win.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-  if ($names -contains 'Style') { break }
+  if (@($names -eq 'Dashboard').Count -ge 2) { break }
   Start-Sleep -Milliseconds 500
 }
-# The window opens on Display. The saved connection is on the Connection page.
-$link = $win.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Connection')))
-if ($link) { $link.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 1000 }
-$edit = $win.FindFirst('Descendants', (New-Object System.Windows.Automation.AndCondition(
-  (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Hub URL')),
-  (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))))
-$url = if ($edit) { $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } else { '' }
+$url = ''
+if (${readConnection ? '$true' : '$false'}) {
+  $link = $win.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Connection')))
+  $link.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $condition = New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Hub URL')),
+    (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+  for ($i = 0; $i -lt 40 -and -not $url; $i++) {
+    $edit = $win.FindFirst('Descendants', $condition)
+    if ($edit) { $url = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+    if (-not $url) { Start-Sleep -Milliseconds 250 }
+  }
+}
 @{ title = $win.Current.Name; names = $names; text = ($names -join ''); hubURL = [string]$url } | ConvertTo-Json -Compress
 `));
 }

@@ -1,0 +1,128 @@
+diff --git a/crates/tokscale-cli/src/antigravity.rs b/crates/tokscale-cli/src/antigravity.rs
+index bc460fe..518465a 100644
+--- a/crates/tokscale-cli/src/antigravity.rs
++++ b/crates/tokscale-cli/src/antigravity.rs
+@@ -1261,7 +1261,13 @@ fn bool_label(value: bool) -> &'static str {
+ }
+
++#[cfg(target_os = "windows")]
++#[path = "windows_hub.rs"]
++mod windows_hub;
++
+ pub fn detect_antigravity_connections() -> Result<Vec<AntigravityConnection>> {
+-    let candidates = detect_process_candidates()?;
+-    let mut connections = Vec::new();
++    #[cfg(target_os = "windows")]
++    let (candidates, mut connections) = detect_windows_process_candidates()?;
++    #[cfg(not(target_os = "windows"))]
++    let (candidates, mut connections) = (detect_unix_process_candidates()?, Vec::new());
+
+     for candidate in candidates {
+@@ -1303,16 +1309,4 @@ fn candidate_probe_ports(candidate: &ProcessCandidate, mut ports: Vec<u16>) -> V
+ }
+
+-fn detect_process_candidates() -> Result<Vec<ProcessCandidate>> {
+-    #[cfg(target_os = "windows")]
+-    {
+-        detect_windows_process_candidates()
+-    }
+-
+-    #[cfg(not(target_os = "windows"))]
+-    {
+-        detect_unix_process_candidates()
+-    }
+-}
+-
+ #[cfg(not(target_os = "windows"))]
+ fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
+@@ -1395,6 +1389,9 @@ fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
+
+ #[cfg(target_os = "windows")]
+-fn detect_windows_process_candidates() -> Result<Vec<ProcessCandidate>> {
+-    let script = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
++fn detect_windows_process_candidates() -> Result<(Vec<ProcessCandidate>, Vec<AntigravityConnection>)>
++{
++    let script = r#"$ErrorActionPreference = 'Stop'
++$items = @(Get-CimInstance Win32_Process -Filter "Name = 'agy.exe' OR Name LIKE 'language_server%.exe' OR Name LIKE 'Antigravity%.exe'" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine)
++ConvertTo-Json -InputObject $items -Compress"#;
+     let output = run_windows_powershell(script)?;
+     if output.trim().is_empty() {
+@@ -1403,19 +1400,25 @@ fn detect_windows_process_candidates() -> Result<Vec<ProcessCandidate>> {
+         );
+     }
+-    parse_windows_process_candidates(&output)
++    let items = windows_processes(&output)?;
++    Ok((
++        parse_windows_process_candidates(&items),
++        windows_hub::discover(&items)?,
++    ))
+ }
+
+ #[cfg(any(test, target_os = "windows"))]
+-fn parse_windows_process_candidates(output: &str) -> Result<Vec<ProcessCandidate>> {
++fn windows_processes(output: &str) -> Result<Vec<Value>> {
+     let value: Value = serde_json::from_str(output.trim())
+         .context("Failed to parse Windows process discovery JSON")?;
+-    let items: Vec<&Value> = match &value {
+-        Value::Array(values) => values.iter().collect(),
+-        Value::Object(_) => vec![&value],
+-        Value::Null => Vec::new(),
+-        _ => {
+-            anyhow::bail!("Windows process discovery JSON must be an object or array");
+-        }
+-    };
++    match value {
++        Value::Array(values) => Ok(values),
++        Value::Object(_) => Ok(vec![value]),
++        Value::Null => Ok(Vec::new()),
++        _ => anyhow::bail!("Windows process discovery JSON must be an object or array"),
++    }
++}
++
++#[cfg(any(test, target_os = "windows"))]
++fn parse_windows_process_candidates(items: &[Value]) -> Vec<ProcessCandidate> {
+     let mut candidates = Vec::new();
+
+@@ -1468,5 +1471,5 @@ fn parse_windows_process_candidates(output: &str) -> Result<Vec<ProcessCandidate
+     candidates.dedup_by(|left, right| left.pid == right.pid);
+
+-    Ok(candidates)
++    candidates
+ }
+
+@@ -1563,5 +1566,5 @@ fn process_env_csrf_token(pid: u32) -> Option<String> {
+ }
+
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+ fn process_env_csrf_token(_pid: u32) -> Option<String> {
+     None
+@@ -2058,4 +2061,7 @@ fn run_command_required(program: &str, args: &[&str]) -> Result<String> {
+ #[cfg(target_os = "windows")]
+ fn run_windows_powershell(script: &str) -> Result<String> {
++    // A CP932 trail byte (e.g. 0x5c in 表) is not a JSON escape.
++    let script =
++        format!("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); {script}");
+     let args = [
+         "-NoProfile",
+@@ -2064,5 +2070,5 @@ fn run_windows_powershell(script: &str) -> Result<String> {
+         "Bypass",
+         "-Command",
+-        script,
++        &script,
+     ];
+     match run_command_required("powershell", &args) {
+@@ -3799,5 +3805,5 @@ mod tests {
+         ]"#;
+
+-        let candidates = parse_windows_process_candidates(output).unwrap();
++        let candidates = parse_windows_process_candidates(&windows_processes(output).unwrap());
+         assert_eq!(candidates.len(), 1);
+         assert_eq!(candidates[0].pid, 4242);
+@@ -3816,5 +3822,5 @@ mod tests {
+         }"#;
+
+-        let candidates = parse_windows_process_candidates(output).unwrap();
++        let candidates = parse_windows_process_candidates(&windows_processes(output).unwrap());
+         assert_eq!(candidates.len(), 1);
+         assert_eq!(candidates[0].pid, 4243);

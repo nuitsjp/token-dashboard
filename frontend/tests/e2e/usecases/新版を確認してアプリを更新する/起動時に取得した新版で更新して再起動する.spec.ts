@@ -11,12 +11,13 @@ import { appProcesses, launch, powershell, pressButton, waitFor, windowState } f
 // clicking the tray icon (the running instance shows its window), and the tray menu item
 // is not checked here. The update source is a local folder fixed into both builds.
 const root = resolve(import.meta.dirname, '../../../../..');
-const appID = 'io.github.nuitsjp.token-monitor-turzx';
+const appID = 'io.github.nuitsjp.token-dashboard';
 const installDir = join(process.env.LOCALAPPDATA ?? '', 'Programs', appID);
-const installedExe = join(installDir, 'token-monitor-turzx.exe');
-const installer = (version: string) => `token-monitor-turzx-${version}-amd64-setup.exe`;
+const installedExe = join(installDir, 'token-dashboard.exe');
+const installer = (version: string) => `token-dashboard-${version}-amd64-setup.exe`;
 const hubURL = 'http://127.0.0.1:9';
 const registry = (key: string, value: string) => powershell(`(Get-ItemProperty -Path 'HKCU:\\${key}' -ErrorAction SilentlyContinue).'${value}'`);
+const shortcutID = () => powershell(`(New-Object -ComObject Shell.Application).Namespace([Environment]::GetFolderPath('Programs')).ParseName('Token Dashboard.lnk').ExtendedProperty('System.AppUserModel.ID')`);
 const runKey = () => registry('Software\\Microsoft\\Windows\\CurrentVersion\\Run', appID);
 const installedVersion = () => registry(`Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${appID}`, 'DisplayVersion');
 
@@ -60,7 +61,7 @@ function uninstall() {
 test('起動時に取得した新版で、確認後に更新して再起動する @desktop', async () => {
   test.skip(process.env.DESKTOP_E2E !== '1', 'installs the desktop app; run node scripts/run.mjs test:desktop');
   test.setTimeout(15 * 60_000);
-  expect(powershell('@(Get-Process token-monitor-turzx -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
+  expect(powershell('@(Get-Process token-dashboard -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
   expect(existsSync(installedExe), 'uninstall Token Dashboard first').toBe(false);
   const work = mkdtempSync(join(tmpdir(), 'turzx-update-e2e-'));
   const source = join(work, 'release');
@@ -78,6 +79,7 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       saveSettings(dataDir);
       expect(spawnSync(current, ['/S']).status).toBe(0);
       expect(installedVersion()).toBe('0.1.0');
+      expect(shortcutID()).toBe(appID);
       expect(runKey()).toBe(`"${installedExe}"`);
       launch(installedExe, env);
       oldPid = (await waitFor('the app to start', () => appProcesses(installedExe)))[0];
@@ -103,7 +105,7 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       expect(window.title).toBe('Token Dashboard v0.1.0');
       expect(window.text).toContain('Version 0.2.0 is ready to install.');
       expect(window.names).toContain('Update and restart');
-      expect(window.names.indexOf('Update and restart')).toBeLessThan(window.names.indexOf('Style'));
+      expect(window.names.indexOf('Update and restart')).toBeLessThan(window.names.lastIndexOf('Dashboard'));
     });
     await test.step('手順4', async () => {
       pressButton(oldPid, 'Update and restart');
@@ -112,24 +114,26 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
     await test.step('手順5', async () => {
       await waitFor('the new version to start', () => appProcesses(installedExe).length > 0);
       expect(installedVersion()).toBe('0.2.0');
+      expect(shortcutID()).toBe(appID);
       expect(runKey()).toBe(`"${installedExe}"`);
     });
     await test.step('手順6', async () => {
       launch(installedExe, env);
       const window = windowState(appProcesses(installedExe)[0]);
       expect(window.title).toBe('Token Dashboard v0.2.0');
-      expect(window.names).toContain('Style');
+      expect(window.names.filter(name => name === 'Dashboard').length).toBeGreaterThanOrEqual(2);
       expect(window.names).not.toContain('Update and restart');
     });
     await test.step('受け入れ条件', async () => {
       // The update kept the saved connection, and the same version is not staged again.
-      expect(windowState(appProcesses(installedExe)[0]).hubURL).toBe(hubURL);
+      expect(windowState(appProcesses(installedExe)[0], true).hubURL).toBe(hubURL);
       const updates = join(dataDir, 'updates');
       expect(existsSync(updates) ? readdirSync(updates) : []).toEqual([]);
     });
   } finally {
     uninstall();
-    rmSync(work, { recursive: true, force: true });
+    // WebView2 may still be releasing its profile after the app exits.
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
   expect(existsSync(installedExe)).toBe(false);
   expect(runKey()).toBe('');

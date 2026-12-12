@@ -6,93 +6,73 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 解決する問題・達成したい結果 | ローカルまたは Token Monitor Hub から取得した AI ツールのトークン利用量・推定コストと利用枠の残量を、ブラウザーやアプリの画面を開かずに、PC に接続した TURZX の USB ディスプレイで常時確認できるようにする |
-| 利用者・利用場面 | 自分の Windows PC に対応するTURZXを接続し、作業中に横目で利用状況を確認する |
-| 今回の対象 | ローカルと1つの Hub から取得元を選ぶ設定（既定はローカル）と、Hub 選択時のリアルタイム受信。9.2インチへのTokensのToday・Month・Allのトークン数と推定コスト、Usage Limitsの表示。3.5インチへの[サービス別の表示](usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)。サインイン時の自動起動とタスクトレイ常駐。対応機器から表示先を1台選ぶ設定（選んでいない場合は最初の1台）と、スタイルの手動選択と不適合時の既定スタイルへの補正。Display、Connection、Settingsに分けたウィンドウ。インストーラーによる導入。GitHub Releases を使った新版の確認と自動更新 |
-| 今回の対象外 | 複数 Hub の同時受信と合算。利用状況の保存と履歴。Hub への書き込み。端末別の内訳表示と、トークン数・コストのモデル別表示。対応する9.2インチ・3.5インチ以外の機種と、複数台への同時表示。動画（H.264）の送信。WinUSB ドライバーの導入。Windows 以外の OS。インストーラーのコード署名（Authenticode） |
+| 解決する問題・達成したい結果 | 自宅や会社など複数の Windows・Linux 端末における AI ツールのトークン利用量・推定コスト・モデル内訳と利用枠の残量を、`tokscale` を基盤として独自 Hub（階層的な Nest Hub を含む）へ集約・無期限保管し、TURZX USB ディスプレイおよび Windows デスクトップ（ウィジェット、トレイ、分析ダッシュボード、通知）で常時把握・分析できるようにする |
+| 利用者・利用場面 | 複数の Windows PC や Linux サーバー（Ubuntu、WSL2 等）を併用して開発し、拠点内の中継 Hub や Tailscale 越しの最終 Hub に利用状況を集約して、手元の Windows PC と TURZX で確認する |
+| 今回の対象 | `tokscale` を用いた独自収集（Collector）、収集を行わない純粋 Hub を含む独自 Hub（ノード別・日別全日数データの無期限 JSON 保存と SSE 配信）、上位 Hub への転送と階層中継（Upstream Link / Nest Hub）、描画を行わない Headless / Hub デーモン（`token-dashboard-agent`）の Linux・Windows 対応。Windows デスクトップアプリ（`token-dashboard.exe`、アプリ ID `io.github.nuitsjp.token-dashboard`）での内蔵ロール実行、リモート Hub 購読、TURZX 9.2インチ・3.5インチ表示（スタイル管理・焼き付き防止を含む）、分析ダッシュボード画面（日別ヒートマップ・推移、ノード別・モデル別・キャッシュ効率、消費速度）、デスクトップ常駐ウィジェット、タスクトレイの動的概要表示、利用枠・コスト・ノード途絶の Windows 通知、NSIS インストーラーと GitHub Releases による自動更新 |
+| 今回の対象外 | `Javis603/token-monitor` Hub との接続互換性（v1.0.0 で廃止）。プロンプト本文や会話生ログの収集・転送。対応する9.2インチ・3.5インチ以外の USB ディスプレイ機種と複数台への同時 USB 送信。Linux・macOS 向けの GUI デスクトップ画面。インストーラーの Authenticode コード署名 |
 
 ## 2. 制約・品質要求・受け入れ条件
 
-- **動作環境**: Windows 11（x64）と WebView2 Runtime が必要です。表示先はTURZX 9.2インチ（USB `1CBE:0092`、WinUSBドライバー設定済み）、または[対象シナリオ](usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md#表示先と向き)のUSBシリアル機種です。表示中はメーカーのソフトを終了しておきます。
-- **受信**: Hub は1つだけです。`GET /api/stats/stream` に SSE で接続し、Bearer 認証と `x-token-monitor-stream: 2` を付けます。受信が止まったときは、待ち時間を1秒から倍にしながら（上限60秒）再接続を続けます。
-- **ローカル取得**: アプリに同梱する tokscale 4.17.0 の Windows 用実行ファイルから、この端末の Today・Month・All のトークン数と推定コスト、利用枠を取得します。起動時に取得し、その後は利用記録の変更、2分ごとの利用枠の取得、Cursor の同期（起動時に同期できた場合だけ）、日付・月の切り替わりを契機に取得し直します。取得に失敗しても前回の表示値を保ち、選択した取得元を維持します。tokscale の設定・解析キャッシュはアプリ専用のディレクトリに置きます。利用者による tokscale の別途インストールは不要です。
-- **保存しないもの**: 受信した利用状況はメモリにだけ持ち、ファイルや DB には保存しません。起動後に最初の snapshot を受信するまでは、利用状況の値を表示しません。
-- **保存するもの**: Hub の接続先 URL と認証トークンは1組にまとめ、Windows の DPAPI でユーザー単位に暗号化して、ユーザーごとの設定領域に保存します。認証トークンはログにも画面表示にも出しません。
-- **Usage Limits の表示**: 取得元が報告した枠のうち、メーターを表示する指定（`showMeter`）が付いたものを表示します。利用者が表示しないと選んだ枠（`Display`画面の`Usage Limits`）は、報告されなかったものとして扱います。表示対象の選び方、配置、巡回は[表示ユースケース](usecases/利用状況をUSBディスプレイに表示する/README.md)の各シナリオに従います。
-- **障害の独立**: 受信の失敗と USB の切断・抜き差しは、互いにもう一方を止めません。アプリ自体も終了しません。USB ディスプレイがつながったら、その時点の最新表示を送ります。
-- **表示の同一性**: [表示ユースケースの共通条件](usecases/利用状況をUSBディスプレイに表示する/README.md#共通の受け入れ条件)に従います。
-- **配布と更新**: インストーラーは NSIS で作り、Windows へのサインイン時の自動起動を登録します。公開する GitHub Releases に、インストーラーと、自作の Ed25519 鍵で署名した更新情報（`update.json`）を置きます。アプリは起動のたびに、起動処理とは別にバックグラウンドで新版を確認し、見つかった新版の取得と、更新情報の署名・インストーラーのハッシュの検証までを自動で行います。適用（インストールと再起動）は、利用者がタスクトレイまたはウィンドウから実行したときだけ行います。リリースはタグの push で CI（`.github/workflows/release.yml`）が作成します。署名用の秘密鍵はリポジトリの外で保管し、CI 用に GitHub の Secrets（`UPDATE_SIGNING_KEY`）に登録します。インストーラーにはコード署名をしないため、初回のインストールでは SmartScreen の警告が出ます。
-- **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とします。USB 実機への表示は、自動テストとは別に実機で確認します。
+- **動作環境**: デスクトップアプリは Windows 11（x64）と WebView2 Runtime、TURZX 9.2インチ（USB `1CBE:0092`、WinUSB）または対応3.5インチ USB シリアル機種を対象とします。Headless / Hub デーモンは Linux（x64 / arm64）および Windows（x64 / arm64）を対象とし、GUI ランタイムや USB ドライバーを要求しません。
+- **独自収集（Collector）**: 対象 OS 用の `tokscale` 実行ファイルから日別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）、ツール別・モデル別のトークン数と推定コスト、および利用枠を取得します。利用枠ポーリングの有効・無効はノードごとに切り替えられます。
+- **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は SSE で行い、切断時は1秒から倍（上限60秒）で再接続します。
+- **秘密情報の保護**: Hub の接続先 URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
+- **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
+- **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
+- **配布と更新**: デスクトップ版は NSIS インストーラーと Ed25519 署名付き `update.json` による GitHub Releases 自動確認・手動適用を維持します。Headless / Hub デーモンは Linux・Windows 向けの単体アーカイブとして GitHub Releases に公開します。
+- **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とし、USB 実機表示や実 Hub 接続は実環境で確認します。
 
 <a id="usecases"></a>
 ## 3. ユースケース一覧
 
-ユースケースの共通事項は `usecases/<名称>/README.md`、シナリオと固有の受け入れ条件は同じディレクトリの `scenarios/<名称>.md` に記載します。案の検討・保存は [提示と保存の手順](standards/mock-driven-development.md#discussion) に従います（未着手のユースケースは下表に名称だけを置き、本文とリンクは作りません）。
-
-ユースケースの単位・系列の分割・モック適用は [モック標準のユースケース分割](standards/mock-driven-development.md#discussion) に従います。
+ユースケースの共通事項は `usecases/<名称>/README.md`、シナリオと固有の受け入れ条件は `scenarios/<名称>.md` に記載します。案の検討・保存は [提示と保存の手順](standards/mock-driven-development.md#discussion) に従います（未着手のユースケースは名称だけを置き、本文とリンクは作りません）。
 
 | ユースケース | 主アクター | 目的 | 実装順序 | 実現パターン | モック適用 |
 | --- | --- | --- | --- | --- | --- |
-| [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | 利用状況の取得元と、表示先の TURZX を設定する | 1 | [UCP-2](design/UCP-2.md) | 対象 |
-| [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 選択した取得元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 2 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、利用者の確認後にアプリを更新する | 3 | [UCP-3](design/UCP-3.md) | 対象 |
-| [Style一覧を閲覧する](usecases/Style一覧を閲覧する/README.md) | 利用者 | アプリに定義された表示スタイルを、現在の表示を変えずに見比べる | 4 | [UCP-1](design/UCP-1.md) | 対象 |
-| [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 5 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 6 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [USBディスプレイの焼き付きを防ぐ](usecases/USBディスプレイの焼き付きを防ぐ/README.md) | 利用者 | TURZX の表示位置を少しずつずらし、席を離れている間は消灯して、焼き付き・残像を防ぐ | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替えや、機種共通の離席の判定を、Settings画面で編集して保存する | 8 | [UCP-2](design/UCP-2.md) | 対象 |
+| [Hubで配下ノードの利用状況を集約して配信する](usecases/Hubで配下ノードの利用状況を集約して配信する/README.md) | 運用者 | 配下の Collector や下位 Hub から受けたノード別の利用状況を全日数保存・合算し、SSE 配信と上位 Hub への Nest 中継を行う | 1 | [UCP-4](design/UCP-4.md) | 対象外 |
+| [Headlessで利用状況を収集して上位Hubへ転送する](usecases/Headlessで利用状況を収集して上位Hubへ転送する/README.md) | 運用者 | Linux または Windows の Headless 環境で自端末の利用量・利用枠を収集し、上位 Hub へ送信し続ける | 2 | [UCP-4](design/UCP-4.md) | 対象外 |
+| [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | デスクトップアプリのローカル収集・内蔵 Hub・上位転送・表示購読元と、表示先の TURZX を設定する | 3 | [UCP-2](design/UCP-2.md) | 対象 |
+| [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 表示購読元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 4 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [ダッシュボードで利用状況とノード構成を分析する](usecases/ダッシュボードで利用状況とノード構成を分析する/README.md) | 利用者 | 日別全履歴のヒートマップ・推移、ノード別の稼働状態と内訳、モデル別・キャッシュ効率、消費速度を画面で分析する | 5 | [UCP-1](design/UCP-1.md) | 対象 |
+| [タスクトレイで利用状況の概要を確認する](usecases/タスクトレイで利用状況の概要を確認する/README.md) | 利用者 | メインウィンドウを開かずにタスクトレイのアイコン状態・ツールチップ・ポップオーバーで主要指標を確認する | 6 | [UCP-1](design/UCP-1.md) | 対象 |
+| [デスクトップウィジェットで利用状況を常時表示する](usecases/デスクトップウィジェットで利用状況を常時表示する/README.md) | 利用者 | デスクトップ上の常駐ミニウィジェットで最新の利用状況・消費速度・利用枠残量を常時確認する | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [利用枠とコストの通知を受け取る](usecases/利用枠とコストの通知を受け取る/README.md) | 利用者 | 利用枠の残量低下・100%リセット回復・コスト上限超過・ノード途絶を Windows 通知で受け取る | 8 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、利用者の確認後にアプリを更新する | 9 | [UCP-3](design/UCP-3.md) | 対象 |
+| [Style一覧を閲覧する](usecases/Style一覧を閲覧する/README.md) | 利用者 | アプリに定義された表示スタイルを、現在の表示を変えずに見比べる | 10 | [UCP-1](design/UCP-1.md) | 対象 |
+| [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 11 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 12 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [USBディスプレイの焼き付きを防ぐ](usecases/USBディスプレイの焼き付きを防ぐ/README.md) | 利用者 | TURZX の表示位置を少しずつずらし、席を離れている間は消灯して、焼き付き・残像を防ぐ | 13 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
+| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替えや、機種共通の離席の判定を、Settings画面で編集して保存する | 14 | [UCP-2](design/UCP-2.md) | 対象 |
 
-常駐（タスクトレイ、ウィンドウの表示・非表示、終了）は独立したユースケースにせず、「利用状況をUSBディスプレイに表示する」の操作の一部として扱います。
+常駐（タスクトレイの基本操作、ウィンドウ開閉、終了）は独立したユースケースにせず、デスクトップ表示ユースケースの操作の一部として扱います。
 
 <a id="design"></a>
 ## 4. 確認した事実
 
-### Token Monitor Hub
-
-- 仕様の情報源は [Javis603/token-monitor](https://github.com/Javis603/token-monitor) の `docs/API.md` です。`cdab5686d2711efea2c961f26d1e2e8c3c211b40`（v0.63.0 以降、2026-09-27 に確認）を対象とし、`GET /api/stats/stream` の節は `8b6cee22eabb7bf7ce0226655b46907300e14a04` から変わっていません。
-- 認証は `Authorization: Bearer <secret>` ヘッダーで行います。
-- `GET /api/stats/stream` は SSE です。接続ごとに最初に全体状態の `snapshot` を送り、30秒ごとに `: hb` のコメント行を送ります。利用量・利用枠・期間の区切りなどが変わると全体状態の `stats` を送ります。要求ヘッダー `x-token-monitor-stream: 2` を付けた場合、時刻だけの変化は `limits.updatedAt` と端末ごとの時刻・鮮度切れだけを含む `freshness` で送ります。通知本文は `type`・`reason`・`stats`・`at` を持つ JSON です。
-- 全体状態の `stats.periods.today`・`month`・`allTime` は Hub 全体の集計値で、`totalTokens`（整数）と `costUsd`（数値）を持ちます。Hub は期間が終わった端末の `today`・`month` を自身の集計から除き、期間の区切りが変わると `stats` を送ります。
-- 同じ固定版の[API文書](https://github.com/Javis603/token-monitor/blob/cdab5686d2711efea2c961f26d1e2e8c3c211b40/docs/API.md)で、期間ごとの`clients`（ツールIDごとのトークン数）と`clientCosts`（推定コスト）を2026-10-14に確認しました。この確認は文書の型と契約を対象とし、利用者の実Hubがこれらを報告していることの実測ではありません。
-- 利用枠は `stats.limits.providers[]` にアカウントごとに並び、各要素が `provider`・`accountLabel`・`planLabel` と `windows[]` を持ちます。`windows[]` の各要素は `kind`（`session`・`daily`・`weekly`・`billing`）、`showMeter`、`remainingPercent`、`usedPercent`、`resetsAt`、`label` を持ちます。`showMeter` が偽の枠は残量の割合を表示に使いません。
-- 2026-09-27 に利用者の Hub へ接続し、最初の `snapshot` のキー名と型だけを確認しました（値は記録していません）。`periods` の3期間すべてに `totalTokens` と `costUsd` があり、`limits.providers` は21件、そのうち `showMeter` が真の枠を持つのは6件で、枠は合計14件でした。
-
 ### tokscale
 
-- 情報源は [junhoyeo/tokscale v4.17.0](https://github.com/junhoyeo/tokscale/tree/v4.17.0) です。Windows 用のネイティブ実行ファイルを同梱し、`clients --json`・`graph --no-spinner`・`usage --json`・`cursor sync --json` を呼び出します。
-- 2026-09-29 にこの PC で、`graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた Today・Month・All が、`--today --json`・`--month --json`・`--json` の合計と一致することを確認しました。日別の `totals.tokens` は reasoning を含むため使いません。`cursor sync --json` は失敗時も終了コード0で、`synced` と `error`（認証情報がなければ `Not authenticated`）で結果を返します。
-- v4.17.0の[JSON型定義](https://github.com/junhoyeo/tokscale/blob/v4.17.0/packages/frontend/src/lib/types.ts)で、日別の`clients[]`が`client`、`tokens`、`cost`を持つことを2026-10-14に確認しました。`tokens`は`input`、`output`、`cacheRead`、`cacheWrite`、`reasoning`を持ちます。サービス別の集計も同じ`graph`の内訳から求め、トークン数にreasoningを加えません。
-- 2026-09-27 にこの PC で v4.17.0 の JSON 出力を確認しました。期間集計は `totalInput`・`totalOutput`・`totalCacheRead`・`totalCacheWrite`・`totalCost` を持ち、利用枠はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ちました。
+- [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/292f84c4881560a3a77c492b2409b45fa56ac4a1) を使います。Windows の同梱版は[ビルド時](../native/tokscale/build.mjs)にこのコミットを取得し、[検出処理の変更](../native/tokscale/antigravity.patch)と[ローカル接続の確認処理](../native/tokscale/windows_hub.rs)を適用します。Windows PowerShell からプロセス情報を UTF-8 で受け取り、Antigravity が `daemon/hub_*.json` に登録したプロセスとループバックの HTTPS 待ち受けを照合し、応答する接続だけを数えます。
+- [Antigravity の CLI 実装](https://github.com/junhoyeo/tokscale/blob/v4.25.0/crates/tokscale-cli/src/antigravity.rs) では、`antigravity status --json` の `detectedConnections` で稼働中の接続数を取得できます。`antigravity sync` は一部のセッションを保存してもエラーを返すことがあります。
+- `graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた期間集計が `--today --json`・`--month --json`・`--json` の合計と一致し、日別の `clients[]` がツールごとの `tokens`（`reasoning` を含む5種）と `cost` を持つことを確認済みです。
+- 利用枠（`usage --json`）はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ち、`cursor sync --json` は終了コード0の JSON（`synced`・`error`）で同期結果を返します。
 
-### TURZX 9.2インチ
+### TURZX 9.2インチ・Wails とフォント
 
-- 情報源は [nuitsjp/Turzx.Net](https://github.com/nuitsjp/Turzx.Net) の `7f164ba89a229db900171bc02f608c47bdbeed5e` のソースと `docs/technical-notes.md`（2026-09-27 に実機で検証済み）です。
-- USB `1CBE:0092` の WinUSB デバイスです。bulk IN/OUT の各1本で通信し、読み書きのタイムアウトは2秒です。
-- 1回の送信は、504バイトのヘッダーを DES-CBC（鍵と IV は `slv3tuzx`、パディングなし）で暗号化し、末尾2バイトを `A1 1A` とした512バイトの制御部に、画像のバイト列を続けたものです。ヘッダーは、先頭にコマンド、2・3バイト目に `1A 6D`、4〜7バイト目にタイムスタンプ（ミリ秒、リトルエンディアン）、8〜11バイト目に画像の長さ（ビッグエンディアン）を置きます。コマンドは同期が10、JPEG が101、PNG が102です。応答の先頭がコマンドと `C8` で、2〜5バイト目が送ったタイムスタンプと一致すれば成功です。
-- 画像は 1920×462 で描き、時計回りに90度回転した 462×1920 の Baseline JPEG または PNG を1MiB以下で送ります。JPEG 品質85で毎回描画・圧縮しても約58fps、CPU 負荷は PC 全体の約0.9% でした。静止画像は送信を止めても表示が残ります。
-- 抜き差しは `CM_Register_Notification` で通知を受け、`CM_Get_Device_Interface_ListW` で再列挙して検出できます。対象の列挙には、Turzx.Net の開発 PC の WinUSB ドライバーが公開するインターフェース GUID `dee824ef-729b-4a0e-9c14-b7117d33a817` を使います。このインターフェース GUID はドライバーの導入時に決まる値で、ほかの PC で同じになるかは確認していません。
-- 2026-09-27 に、[turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python) の `library/lcd/lcd_comm_turing_usb.py` にある再起動コマンド（11）を送ったところ、約3秒後に機器がいったん列挙から消え、約1.5秒後に再び列挙されました。再起動後の画面の表示は目視で確認していません。
-- 2026-09-27 にこの PC で、すべての USB デバイスが公開する標準のインターフェース GUID `a5dcbf10-6530-11d2-901f-00c04fb951ed`（`GUID_DEVINTERFACE_USB_DEVICE`）から `vid_1cbe&pid_0092` のパスを列挙し、WinUSB で開いて同期コマンドの正常応答を得ました。上記のドライバー固有の GUID で開いた場合も同じ結果でした。
-
-### Wails とフォント
-
-- `go.mod` の `github.com/wailsapp/wails/v3 v3.0.0-beta.23` は、Windows のタスクトレイ（`SystemTray` のアイコン、メニュー、クリック、ウィンドウの関連付け）と多重起動の防止（`SingleInstanceOptions`）を提供します（2026-09-27 にモジュールのソースで確認）。
-- この PC の Windows 11 には、日本語と英数字の両方を含む游ゴシック（Windows のフォントフォルダーの `YuGothM.ttc`、`YuGothB.ttc`）があります（2026-09-27 に確認）。
-
-テーマの描画方式と画像生成速度の比較は、[テーマ描画方式の調査結果](research/theme-rendering.md)を参照します。
+- TURZX 9.2インチ（USB `1CBE:0092`、WinUSB bulk IN/OUT、DES-CBC 鍵 `slv3tuzx` による512バイト制御ヘッダー、462×1920 JPEG/PNG 送信、再起動コマンド `11`、`GUID_DEVINTERFACE_USB_DEVICE` による列挙）の確認済み仕様は [TURZX 操作アーキテクチャ](turzx-architecture.md) と一致しています。
+- `github.com/wailsapp/wails/v3 v3.0.0-beta.23` は Windows のタスクトレイ（`SystemTray`）と多重起動防止（`SingleInstanceOptions`）を提供し、Windows 11 標準の游ゴシック（`YuGothM.ttc`・`YuGothB.ttc`）を描画に使用できます（[テーマ描画方式の調査結果](research/theme-rendering.md) 参照）。
 
 <a id="commands"></a>
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
-作業ディレクトリはリポジトリのルートです。Go 1.25以上、Rust（`cargo`）、`.nvmrc` と一致する Node.js、Python 3、WebView2 Runtime を用意します。インストーラーの作成には NSIS 3.11以上も必要です。
+作業ディレクトリはリポジトリのルートです。Go 1.25以上、Git、Rust（`rustup` と `cargo`）、`.nvmrc` と一致する Node.js、Python 3、WebView2 Runtime を用意します。Windows 版の初回ビルドには MSVC の C++ ビルドツールと、GitHub・Rust ツールチェーン・依存パッケージを取得できるネットワーク接続が必要です。tokscale は取得したソースの `rust-toolchain.toml` と `Cargo.lock` を使います。インストーラーの作成には NSIS 3.11以上も必要です。
 
 段階5の起動環境は [エージェント行動指針](../AGENTS.md) に従います。ゲージ配置の完成系監査では、インストール済みアプリを終了してから、保存済みの実 Hub 接続設定を監査用ディレクトリへ複製し、今回の変更を含むデスクトップアプリを起動します。
 
 ```powershell
 $auditDir = Join-Path (Get-Location) '.test-data/gauge-real-app'
 New-Item -ItemType Directory -Path $auditDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $env:APPDATA 'io.github.nuitsjp.token-monitor-turzx/settings.json') -Destination (Join-Path $auditDir 'settings.json')
+Copy-Item -LiteralPath (Join-Path $env:APPDATA 'io.github.nuitsjp.token-dashboard/settings.json') -Destination (Join-Path $auditDir 'settings.json')
 $env:WAILS_DATA_DIR = $auditDir
 $env:WAILS_WEBVIEW_DEBUG_PORT = '9347'
 try {
@@ -108,22 +88,24 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 
 | 目的 | コマンド | 期待結果 |
 | --- | --- | --- |
-| 環境構築 | `node scripts/run.mjs setup` | Wails CLI を `.tools/` に導入し、Go と npm の依存（同梱用 tokscale を含む）、Go バインディング、ルートツリーを生成します |
+| 環境構築 | `node scripts/run.mjs setup` | Wails CLI を `.tools/` に導入し、Go と npm の依存を取得して Go バインディングとルートツリーを生成します |
+| Windows 版の収集ツールだけをビルド | `node scripts/build.mjs tokscale` | デスクトップ版と同じ `bin/tokscale.exe` を作ります。デスクトップ版と検証用サーバーの Windows ビルド時には自動で実行します |
 | 開発起動 | `node scripts/run.mjs dev` | 開発用の Vite はポート 9345 を使います（Wails の既定の 9245 は、ほかの Wails プロジェクトと重なりやすいため変えています）。アプリがタスクトレイに常駐します。ウィンドウは最初は表示せず、トレイのアイコンのクリックか、トレイのメニューの `Open` で開きます |
 | 終了 | トレイのメニューの `Exit`、または起動したターミナルで Ctrl+C | `Exit` でアプリが終了します。`dev` では、変更を監視する `wails3 dev` と Vite が `Exit` の後も残るため、ターミナルで Ctrl+C を押して止めます。ウィンドウの閉じるボタンではウィンドウを破棄してタスクトレイ常駐を続けます |
-| 全体検証 | `node scripts/run.mjs verify` | 生成、型検査、Lint、単体テスト、Go のテストと vet、文書検査、E2E がすべて合格します。生成のあと、画面の検査と検証用サーバーのビルド、Go のテスト、vet、文書検査を並列に実行し、出力の各行に `[check:go]` のようにタスク名を付けます |
+| 全体検証 | `node scripts/run.mjs verify` | 生成、型検査、Lint、単体テスト、Go のテストと vet、文書検査、E2E がすべて合格します。Windows では同梱版 tokscale の Antigravity 関連テストも実行します。生成のあと、画面の検査と検証用サーバーのビルド、Go のテスト、vet、文書検査を並列に実行し、出力の各行に `[check:go]` のようにタスク名を付けます |
 | TURZX 実機の列挙 | `$env:TURZX_DEVICE_TEST='1'; go test -run TestListConnected -v ./internal/turzx` | 接続中の TURZX が `TURZX1.0 (633A6E01)` の形式の表示名で列挙されます。TURZX を接続した PC で手動で実行します |
 | 文書検査 | `python scripts/doc_check.py .` | NG が0件です |
 | 更新の E2E | `node scripts/run.mjs test:desktop` | 「起動時に取得した新版で更新して再起動する」の E2E が合格します。v0.1.0 と v0.2.0 のインストーラーを作り、実際にインストールして更新し、最後にアンインストールします。動いている Token Dashboard をすべて止め、インストールしていない状態で、手元で実行します。`verify` には含めません |
 | Styleを追加する E2E | `node scripts/run.mjs test:styles` | Windows上でサーバー版・開発版をビルドし、ネイティブのフォルダー選択、4サンプルと9.2インチ旧形式の取り込み・適用・再起動を検証します。一時データフォルダーと切断済みの機器識別子を使います。動いている Token Dashboard を止めてから実行します。`verify`には含めません |
-| インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-monitor-turzx-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
-| リリース | `mise run release:tag`（版を指定するときは `mise run release:tag 1.2.0`） | 最新のタグ（タグがなければ `build/app.json` の `version`）の patch を1つ上げた `v<版>` のタグを、指定したときはその版のタグを push します。コミットしていない変更がない状態で、`origin/main` に含まれるコミットで実行します。push したタグで CI が検証、インストーラーの作成、`update.json` の署名、GitHub Releases の最新リリースへの公開を行い、各 PC のアプリが次の起動時に新版として取得します |
+| インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-dashboard-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
+| リリース | `mise run release:tag`（版を指定するときは `mise run release:tag 1.2.0`） | 最新のタグ（タグがなければ `build/app.json` の `version`）の patch を1つ上げた `v<版>` のタグを、指定したときはその版のタグを push します。コミットしていない変更がない状態で、`origin/main` に含まれるコミットで実行します。push したタグで CI が検証、インストーラーの作成、`update.json` の署名、GitHub Releases の最新リリースへの公開を行い、各 PC の Windows デスクトップ版が起動時と6時間ごとに新版を確認します |
+| デーモンビルド | `node scripts/build.mjs agent`（Linux 向けは `GOOS=linux GOARCH=amd64` を指定） | `bin/token-dashboard-agent`（Windows は `.exe`）を `CGO_ENABLED=0` の Pure Go 単体バイナリとしてビルドします。リリース時は Linux・Windows の amd64・arm64 向けにそれぞれ `token-dashboard-agent-<版>-<OS>-<アーキテクチャ>.zip` を公開します。[配布スクリプト](../scripts/package-agent.py) が実行ファイル、ローカル専用 Hub の設定例、OS 別の導入手順、Linux では systemd ユーザーユニットも同梱します |
 
 3.5インチの実処理確認では、保存済みの実Hub接続設定を監査用ディレクトリへ複製し、`WAILS_DATA_DIR`に指定してデスクトップアプリを起動します。`Output`で対応機器を、`Style`で4種類の3.5インチ標準スタイルを手動で選択します。反転、Service content、個別枠、Page intervalを操作し、実機と正立したプレビューを比較します。再起動後は設定が復元され、先頭ページから再開することを確認します。監査の自動操作は前述のPlaywright CLIでWebView2へ接続して行います。接続失敗でも実データ取得を維持し、固定データへの切り替えは行いません。通常起動では設定のファイル保存と実取得元を使います。
 
 デスクトップ版のビルドとインストーラーの作成では、環境変数 `BUILD_APP_VERSION`・`BUILD_UPDATE_SOURCE`・`BUILD_UPDATE_PUBLIC_KEY` を指定すると、版番号・更新元・公開鍵を、`build/app.json` の代わりにその値にします（指定しない項目は `build/app.json` の値のまま）。値はビルド時に実行ファイルへ埋め込み、実行時の環境変数では変わりません。リリースの CI は `BUILD_APP_VERSION` だけをタグの版にし、更新の E2E は3つとも指定して、手元の更新元を使う版を作ります。
 
-接続設定は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
+接続設定は `%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
 
 E2E（`frontend/tests/e2e/`）はブラウザーから検証用サーバー（`-tags server` のビルド）を操作します。検証用サーバーにはタスクトレイがないため、ページを開くことでトレイからウィンドウを開く操作に、プロセスの停止と起動で `Exit` と再起動に代えます。実際の時間の経過を待たないよう、E2E は検証用サーバーを環境変数 `WAILS_TEST_INTERVALS=short` で起動し、表示画像の描き直しを1分ごとから1秒ごとに、ローカル取得のまとめ待ち・集計の間隔・周期・利用枠の周期を2秒・10秒・45秒・2分から0.2秒・1秒・1秒・1秒に縮めます。利用枠のページ切り替えは、保存した `Cycle time` の10分の1の秒数ごとにします。TURZX へ送る画像のずらしは3分ごとから1秒ごとにします。E2E は互いに別のポートとデータフォルダーを使い、4本まで並列に実行します。この環境変数は検証用サーバーだけが読みます。ローカル取得の E2E は、検証用サーバーの `HOME`・`USERPROFILE`・`APPDATA`・`LOCALAPPDATA` を一時フォルダーに向け、ログの置き場所を変えうる環境変数（名前が `_HOME`・`_DIR`・`_PATH` で終わるもの、`XDG_` などで始まるもの）を除いて、そこに置いた Claude Code のログを同梱の tokscale に読ませます。この PC の利用状況と Cursor のログイン情報は使いません。利用記録の変更がない間に利用枠だけを取得し直すことと、取得元の変更後に tokscale が止まることは、サーバーの子プロセスを0.25秒ごとに調べて確かめます。短い実行を見逃すことがあるため、集計の重なりと間隔、利用枠の周期、取得の失敗時に前回の値を保つこと、tokscale が起動したプロセスを待たずに停止すること、探索先ファイルを使って起動時に `clients --json` を省き、新しいツールが現れたときだけ取り直すことは、テストの実行ファイルを tokscale の代わりにしてすべての実行を記録する Go の結合テスト（`internal/localusage`）で、待ち時間を縮めて並列に検証します。表示先の選択と `(Disconnected)` の保持は機器の接続状態に依存するため、機器の一覧を差し替えられる Go の単体テスト（`internal/settings`）で検証し、タスクトレイの操作は実機で確認します。更新の E2E だけは、インストールした本番ビルドのウィンドウを Windows の UI オートメーションで操作します。アプリをもう一度起動して既存のウィンドウを表示させることで、トレイからウィンドウを開く操作に代えます。タスクトレイのメニューの更新項目は実機で確認します。署名・対象・ハッシュが一致しない場合と、適用前の再検証の失敗は、Go の単体テスト（`internal/updates`）で検証します。「Styleを追加する」の E2E は、開発用デスクトップビルドのフォルダー選択ダイアログを操作し、一時データフォルダーへコピーします。コピー失敗と、画面で操作しない検査の不合格条件は、Go のテスト（`internal/styles`）で検証します。この E2E は `verify` に含めません。
 
@@ -174,7 +156,7 @@ Page intervalを短くして、ページ切り替えと位置ずらしが独立�
 
 ### 巡回設定を確認する
 
-作業ディレクトリはリポジトリのルートです。`node scripts/run.mjs build`でビルドし、保存済み設定を使って`bin/token-monitor-turzx.exe --show`を起動します。別の設定領域を使う場合は`WAILS_DATA_DIR`に絶対パスを指定します。
+作業ディレクトリはリポジトリのルートです。`node scripts/run.mjs build`でビルドし、保存済み設定を使って`bin/token-dashboard.exe --show`を起動します。別の設定領域を使う場合は`WAILS_DATA_DIR`に絶対パスを指定します。
 自動操作で完成系を確認する場合は、同じ画面を使う開発用デスクトップ版を`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev`の順にビルドし、`WAILS_WEBVIEW_DEBUG_PORT`へ空いているポートを設定して起動します。Playwright CLIのCDP接続でWebView2を操作します。URLは`http://wails.localhost/`です。
 選択した実取得元からの受信とプレビューが更新されたことを確認してから操作します。固定データや検証用Hubで完成系監査を代替しません。
 
@@ -209,3 +191,46 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 設定を切り替えてもページと巡回期限を維持し、アプリの再起動後も選択を保持することを確認します。
 9.2インチ用スタイルではスイッチを表示しません。
 保存失敗時は元の選択を保持し、エラーを表示します。配置確認用の固定状態と環境変数は使いません。
+
+<a id="agent"></a>
+### Hub デーモンの保存と配信を確認する
+
+配布 ZIP から展開した実行ファイル、または[ビルドしたデーモン](#commands)を使います。次は同じ PC からだけ接続できる Hub の `agent.json` の例です。
+
+```json
+{
+  "hubId": "home",
+  "dataDir": "./data",
+  "hub": { "enabled": true, "listen": "127.0.0.1:17321" }
+}
+```
+
+環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`（送信用）と `TOKEN_DASHBOARD_READ_TOKEN`（表示用）に別々の秘密値を設定し、Windows では `.\token-dashboard-agent.exe --config agent.json`、Linux では `./token-dashboard-agent --config agent.json` を実行します。別の端末から接続する場合は `hub.listen` のホストをその端末から到達できるプライベートネットワーク上のアドレスに変更します。
+
+この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` 4.25.0 を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。Windows で Antigravity IDE と同期する場合はデスクトップ版に同梱した `tokscale.exe` または[同じソースからビルドしたもの](#commands)を使います。[デーモンの設定項目](design/data.md)も参照してください。
+
+1. `GET http://127.0.0.1:17321/healthz` が `200 OK` と `hubId` を返すことを確認します。
+2. `Authorization: Bearer <readToken>` で `GET /api/v1/stream` へ接続し、空の `snapshot` イベントを受信します。
+3. `Authorization: Bearer <ingestToken>` で `POST /api/v1/ingest` へ2ノード分の複数日データと同一アカウント利用枠を送信し、`202 Accepted`、`<dataDir>/hub/nodes/<nodeId>.json` の生成、最新取得時刻の利用枠統合、および `update` イベント配信を確認します。
+4. 過去日を省いた当日更新分を再送しても過去日レコードが維持されること、誤認証（`401`）と循環 `via`（`409`）が拒否されること、再起動後の `GET /api/v1/stream` の初回 `snapshot` で全ノードの全履歴が復元されることを確認します。Ctrl+C で終了します。
+
+Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と SSE 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `409` で拒否されても後続の正常転送が継続することを確認します。
+
+Headless 収集転送を確認する場合は、`hub.enabled: false`、`collector.enabled: true`、`nodeId`、`upstream.enabled: true` を設定した `token-dashboard-agent` を起動し、`tokscale` で収集した日別の5種トークン・クライアント別・モデル別内訳が上位 Hub へ転送・保存されることを確認します。
+
+### WSL で Linux 版の収集と転送を検証する
+
+Linux 側の作業ディレクトリで `go test -race ./internal/antigravity ./internal/collector ./internal/agentconfig ./internal/hubstore ./internal/hubserver ./internal/hubupstream` を実行します。競合検出には GCC が必要です。配布用のビルドは `CGO_ENABLED=0 go build -trimpath -o token-dashboard-agent ./cmd/token-dashboard-agent` で行い、Linux 版の tokscale と同じディレクトリに置きます。
+
+収集だけを担当する端末では、次の例の `upstream.url` を到達可能な独自 Hub のアドレスに変更し、Hub の送信用トークンを環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` に設定します。設定ファイルに秘密値を直接書く場合は Linux のファイルシステム上に置き、`chmod 600 agent.json` で所有者だけにアクセスを許可します。
+
+```json
+{
+  "nodeId": "linux-wsl",
+  "dataDir": "./data",
+  "collector": { "enabled": true },
+  "upstream": { "enabled": true, "url": "http://127.0.0.1:17321" }
+}
+```
+
+この例では同じ Linux 環境で別のデータディレクトリを使って Hub を起動します。WSL の NAT モードで Windows 側の Hub へ送信する場合は、Windows 側の待ち受けアドレスと受信許可を確認します。WSL の Collector が調べる対象は Linux ユーザーの履歴と Linux 側の IDE です。Windows 側の履歴は Windows の Collector で収集します。

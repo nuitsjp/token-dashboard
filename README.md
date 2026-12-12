@@ -1,6 +1,6 @@
 # Token Dashboard
 
-AI コーディングアシスタントや LLM ツールのトークン消費量・推定コスト・利用枠の残量を、TURZX 9.2 インチ USB ディスプレイへリアルタイムに常時表示する Windows アプリケーションです。
+AI コーディングアシスタントや LLM ツールのトークン消費量・推定コスト・利用枠の残量を、Windows のダッシュボード、トレイ、ウィジェット、TURZX の USB ディスプレイに表示します。Linux・Windows の複数端末から利用量を集めて、ツール別、モデル別、日別に分析できます。
 
 ![TURZX Display Output](docs/images/turzx-actual-display.jpeg)
 
@@ -8,16 +8,18 @@ Windows へのサインイン時に自動でバックグラウンド起動し、
 
 ## 対応OS
 
-- **Windows 11 (x64)**
+- **Windows デスクトップアプリ: Windows 11 (x64)**
   - Microsoft Edge WebView2 Runtime が必要です（Windows 11 では通常標準搭載されています）。
-  - ※Windows 10 以前や、macOS・Linux 等の他 OS には対応していません。
+- **Headless / Hub デーモン: Linux (x64 / arm64) または Windows (x64 / arm64)**
+  - GUI、WebView2、USB ディスプレイを使わずに動作します。
+  - Linux・macOS の GUI デスクトップアプリには対応していません。
 
 ## 対応ハードウェア
 
 ![TURZX 9.2-inch Smart Display](docs/images/turzx-device.png)
 *画像引用元: [TURZX 9.2 Inch Detail (turzx.com)](https://www.turzx.com/en/2026/09/14/turzx-9-2-inch-detail/)*
 
-本アプリは、PC のステータス表示向けに設計された横長 USB スマートディスプレイ「**TURZX 9.2 インチ**」（解像度 1920×462）に対応しています。
+TURZX 9.2 インチ（1920×462）と対応する 3.5 インチ USB シリアル機種を利用できます。以下は 9.2 インチの例です。
 
 - **製品概要**: 解像度 1920×462 px のウルトラワイド液晶ディスプレイです。USB ケーブル（Type-C）1 本で給電とデータ通信を行い、PC デスク上や PC ケース内に設置して情報を常時表示できます。
 - **公式製品情報**: [TURZX 9.2-inch Smart Display](https://www.turzx.com/en/2026/09/14/turzx-9-2-inch-detail/)
@@ -41,13 +43,37 @@ TURZX スマートディスプレイは、一般的な HDMI/DisplayPort 接続�
 
 ## インストール
 
-1. [GitHub Releases](https://github.com/nuitsjp/token-dashboard/releases) から最新版のインストーラー（`token-monitor-turzx-<version>-amd64-setup.exe`）をダウンロードします。
+1. [GitHub Releases の最新版](https://github.com/nuitsjp/token-dashboard/releases/latest) から Windows 11 x64 用の `token-dashboard-<version>-amd64-setup.exe` をダウンロードします。[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) が未導入の場合は先にインストールします。
 2. インストーラーを実行してセットアップを完了します。
-3. インストール完了後、アプリが自動起動してタスクトレイに常駐します。以降は Windows サインイン時にも自動起動します。
+3. 完了画面でアプリを起動すると Dashboard が開きます。メイン画面を閉じてもタスクトレイに常駐し、Windows へのサインイン時に自動起動します。
+
+**v0.2.x から切り替える場合**は、旧版の接続先と設定を控え、タスクトレイから旧版を終了してください。v1.0.0 でアプリ ID と設定の保存先が変わったため、初回は旧版をアンインストールしてから新版を手動で導入し、接続情報を設定します。旧 Token Monitor Hub には接続できません。
+
+### Headless / Hub デーモンの配布
+
+画面のない端末には [GitHub Releases](https://github.com/nuitsjp/token-dashboard/releases/latest) から OS と CPU に合う `token-dashboard-agent-<version>-<linux|windows>-<amd64|arm64>.zip` を取得します。各 ZIP に実行ファイル、認証情報のない設定例、OS 別の手順書を同梱しています。
+
+- [Linux の導入と systemd ユーザーサービス](build/agent/README-linux-ja.md) には、同梱のユニットファイルを使います。
+- [Windows の導入とタスク スケジューラ](build/agent/README-windows-ja.md) では、サインイン時に起動できます。
+- Hub だけを動かす場合は Agent 単体で使えます。利用量も集める場合は別途 `tokscale` 4.25.0 を配置します。[ロールの設定例](docs/project.md#agent) を参照してください。
 
 ## クイックスタート
 
-### 1. USB ディスプレイを接続する
+### Dashboard と Mini mode を使う
+
+USB ディスプレイを接続しなくても利用できます。**Dashboard** で、今日・今月・累計の利用量と推定コスト、直近の消費速度、利用枠を確認できます。
+
+![Hub と端末を選べる Dashboard の表示例](docs/images/dashboard-usage.png)
+
+- **Hubs** で、接続先に直接送信する端末と、中継 Hub ごとの端末を比較できます。多段の中継では最後の中継先で一度だけ数えます。上部の Hub 選択では経路上の各 Hub に絞れます。
+- **Devices** で端末名を押すと、選んだ端末の集計、利用枠、ツール別・モデル別の内訳が表示されます。**Clear filters** で全体に戻れます。
+- **Daily usage** ではツールと指標を選び、7日・30日・90日の推移を比較できます。下のカレンダーでは過去の期間にも移動できます。
+
+左メニューで **Mini mode** をオンにすると、メイン画面を閉じても小さなウィンドウが最前面に残ります。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。**Settings** の **Widget mode** では TURZX と同じ画像を表示する **Theme preview** を選べます。
+
+![縮小表示で今日の利用量と残量を確認する例](docs/images/dashboard-mini.png)
+
+### 1. USB ディスプレイを接続する（任意）
 
 付属の USB ケーブルで TURZX ディスプレイを Windows PC に接続します。アプリ側の「Display」画面右上にある **Output** ドロップダウンにデバイス名（例: `TURZX1.0 (xxxx)`）が表示されていれば認識成功です。
 
@@ -57,7 +83,7 @@ TURZX スマートディスプレイは、一般的な HDMI/DisplayPort 接続�
 
 #### パターン A: Local モード（手軽に単体で使う）
 
-Token Monitor を別途導入せず、手軽に使い始めたい場合におすすめです。同梱の取得ツール（tokscale）を用いて、この PC ローカルで動作している AI ツール（Claude Code, Codex 等）の利用ログを直接読み取ります。
+`token-dashboard-agent` を別途導入せず、手軽に使い始めたい場合におすすめです。同梱の取得ツール（tokscale）を用いて、この PC ローカルで動作している AI ツール（Claude Code, Codex 等）の利用ログを直接読み取ります。
 
 ![Local Connection](docs/images/dashboard-connection-local.png)
 
@@ -65,27 +91,19 @@ Token Monitor を別途導入せず、手軽に使い始めたい場合におす
 2. **Data source** で `Local` を選択します。
 3. **Save** をクリックします。
 
-> [!NOTE]
-> **Local モードの制限事項**:
-> - **対応ツールの制限（Antigravity や Cursor は非対応）**: ローカルログから直接読み取れるツール（Claude Code, Codex 等）のみが集計対象です。Antigravity や Cursor などの利用状況は Local モードでは取得できません。
-> - **この PC のみ対象（複数端末の合算不可）**: この Windows PC 上で動作した AI ツールのローカルログのみを集計します。他の PC や Mac、リモート環境での利用量は集計されません。
-> - **複数アカウント・一部サービスの非対応**: ツールごとに複数アカウントを登録・合算することや、Token Monitor が対応している一部のプロバイダー・利用枠が取得できない場合があります。また、表示される契約名や利用枠の定義が異なる場合があります。
-> - **取得間隔**: 利用枠の残量取得は 2 分ごとの定期確認となります。
->
-> これらの制限を回避し、Antigravity や Cursor を含む 40 種類以上の AI ツールの利用状況、複数端末でのトークン合算、複数アカウントの管理、および完全リアルタイムな同期を行いたい場合は、**[Token Monitor](https://github.com/Javis603/token-monitor)** を導入して **パターン B（Hub モード）** でご利用ください。
+集計できるツールと利用枠は各端末のログと tokscale の設定によって異なります。
 
-#### パターン B: Hub モード（Token Monitor と連携する）
+**Antigravity** は Local と Collector のどちらでも自動で集計します。IDE の言語サーバーに接続できると、tokscale が端末内のキャッシュを更新します。IDE を後から起動した場合も再検出します。Antigravity CLI と IDE 拡張機能が保存する対応形式のデータベースは、IDE との同期に関係なく直接集計します。
 
-複数端末の集約データや、クラウド経由の詳細な利用量・契約アカウント枠を表示したい場合は、[Token Monitor](https://github.com/Javis603/token-monitor) との連携を推奨します。
+#### パターン B: Hub モード（複数の端末をまとめる）
 
-##### ① Token Monitor 側の設定（Hub のホスト）
-Token Monitor を起動し、設定画面を開きます。
+v1.0.0 では独自の Hub を使います。従来の Token Monitor Hub には接続できません。
 
-![Token Monitor Hub Settings](docs/images/token-monitor-hub-settings.png)
+##### ① Hub と収集端末の設定
 
-1. 「マルチデバイス同期」項目で **「このデバイスでHubをホスト」** を選択します。
-2. 「ポート」（既定: `17321`）および「共有シークレット」を確認します。
-3. 「他のデバイスの接続先:」に表示されている接続先 URL（LAN IP や Tailscale IP、例: `http://192.168.0.x:17321`）を控えます。
+1. 集約先で [Hub の起動手順](docs/project.md#agent) に従い、`token-dashboard-agent` を起動します。デスクトップアプリの **Built-in Hub** でも受信できます。
+2. 収集端末では **Collector** と **Upstream Link** を有効にし、集約先の URL と送信用トークンを設定します。画面のない端末ではデーモンの設定ファイルを使います。収集には [OS に対応した `tokscale` 4.25.0](docs/project.md#agent) を使います。
+3. 表示する PC には、集約先の URL と読み取り用トークンを用意します。
 
 ##### ② Token Dashboard 側の設定
 本アプリのウィンドウに戻り、接続先を設定します。
@@ -95,8 +113,10 @@ Token Monitor を起動し、設定画面を開きます。
 1. 左メニューの **Connection** を開きます。
 2. **Data source** で `Hub` を選択します。
 3. **Hub URL** に、手順 ① で確認した接続先 URL（例: `http://192.168.0.17:17321`）を入力します。
-4. **Access token** に、手順 ① の共有シークレットを入力します。
+4. **Access token** に、手順 ① の読み取り用トークンを入力します。
 5. **Save** をクリックします。正常に接続されると、プレビュー画面および TURZX ディスプレイにリアルタイムなデータが反映されます。
+
+Hub は配下ノードごとの日別利用履歴と最新の利用枠をデータディレクトリへ無期限に保存します。デスクトップに保存する Hub の URL とトークンは Windows の DPAPI でユーザー単位に保護されます。
 
 ## 表示のカスタマイズ
 
@@ -113,7 +133,7 @@ Token Monitor を起動し、設定画面を開きます。
 
 ## アプリの更新
 
-新バージョンが公開されると、ウィンドウ上部に通知バーが表示されます。「Update and restart」をクリックするだけで、最新版への更新とアプリの再起動が自動的に行われます。
+Windows デスクトップ版は起動時と6時間ごとに GitHub Releases を確認します。新版があると、署名付き更新情報とインストーラーのサイズ・SHA-256 を検証してから、Windows の通知、ウィンドウ上部、タスクトレイのメニューで知らせます。**Update and restart** を選んだときだけインストールと再起動を行います。単独の Agent は ZIP を使って手動で更新してください。
 
 ## 開発・カスタマイズ
 

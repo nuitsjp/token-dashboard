@@ -96,6 +96,7 @@ func newFakeTokscale(t *testing.T) *fakeTokscale {
 	f.write("fake-tokscale", "")
 	f.write("clients.json", `{"clients":[{"client":"claude","sessionsPath":`+string(sessions)+`},{"client":"cursor","sessionsPath":`+string(sessions)+`}]}`)
 	f.write("cursor.json", `{"synced":false,"rows":0,"error":"Not authenticated"}`)
+	f.write("antigravity.json", `{"detectedConnections":0}`)
 	f.write("usage.json", `[]`)
 	f.write("graph.json", `{"summary":{"clients":["claude"]},"contributions":[]}`)
 	return f
@@ -219,6 +220,72 @@ func TestFailedGraphKeepsTheShownUsageAndCursorWithoutAccountIsNotSynced(t *test
 	}
 	if !strings.Contains(logged.String(), "local_usage_graph_failed") {
 		t.Fatalf("the failure was not logged:\n%s", logged.String())
+	}
+}
+
+func TestWatchAntigravityDatabasesButNotSyncedCache(t *testing.T) {
+	t.Parallel()
+	f := newFakeTokscale(t)
+	cli, extension := t.TempDir(), t.TempDir()
+	raw, err := json.Marshal(map[string]any{"clients": []map[string]string{
+		{"client": "antigravity", "sessionsPath": f.logs},
+		{"client": "antigravity-cli", "sessionsPath": cli},
+		{"client": "antigravity-extension", "sessionsPath": extension},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("clients.json", string(raw))
+	_, stop := f.start(quiet())
+	stop()
+	saved, err := loadScan(f.scanFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saved.Paths, []string{cli, extension}) {
+		t.Fatalf("watched paths = %v", saved.Paths)
+	}
+}
+
+func TestAntigravityConnectionTriggersSyncAndGraphWithoutWatcherEvent(t *testing.T) {
+	f := newFakeTokscale(t)
+	t.Setenv("HOME", f.dir)
+	t.Setenv("USERPROFILE", f.dir)
+	if err := os.MkdirAll(filepath.Join(f.dir, ".gemini", "antigravity-ide"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	state, stop := f.start(quiet())
+	waitFor(t, 5*time.Second, "the initial Antigravity status", func() bool {
+		status := f.runs("antigravity status --json")
+		return len(status) >= 1 && !status[0].end.IsZero()
+	})
+	if n := len(f.runs("antigravity sync --no-spinner")); n != 0 {
+		t.Fatalf("Antigravity sync ran before connection: %d times", n)
+	}
+	graphsBeforeConnection := len(f.runs("graph --no-spinner"))
+
+	// The IDE data directory is already present when its language server starts.
+	today := time.Now().Format("2006-01-02")
+	f.write("graph.json", `{"summary":{"clients":["claude"]},"contributions":[{"date":"`+today+`","totals":{"cost":1.5},"tokenBreakdown":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4}}]}`)
+	f.write("antigravity.json", `{"detectedConnections":1}`)
+	waitFor(t, 10*time.Second, "Antigravity sync after connection", func() bool {
+		return len(f.runs("antigravity sync --no-spinner")) >= 1
+	})
+	waitFor(t, 10*time.Second, "the graph after Antigravity sync", func() bool {
+		return len(f.runs("graph --no-spinner")) > graphsBeforeConnection
+	})
+	want := usage.Periods{Today: usage.Period{TotalTokens: 10, CostUSD: 1.5}, Month: usage.Period{TotalTokens: 10, CostUSD: 1.5}, AllTime: usage.Period{TotalTokens: 10, CostUSD: 1.5}}
+	waitFor(t, 10*time.Second, "the shown usage after Antigravity sync", func() bool {
+		got := state.Latest()
+		return got != nil && got.Periods == want
+	})
+
+	stop()
+	syncsAfterStop := len(f.runs("antigravity sync --no-spinner"))
+	time.Sleep(testIntervals.Poll + 300*time.Millisecond)
+	if n := len(f.runs("antigravity sync --no-spinner")); n != syncsAfterStop {
+		t.Fatalf("Antigravity sync continued after stop: %d before, %d after", syncsAfterStop, n)
 	}
 }
 

@@ -165,7 +165,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
   };
   const preview = async () => await page.getByRole('img', { name: 'Display preview', exact: true }).getAttribute('src');
   try {
-    copyFileSync(join(root, 'bin/token-monitor-turzx-server.exe'), executable);
+    copyFileSync(join(root, 'bin/token-dashboard-server.exe'), executable);
     copyFileSync(join(root, 'bin/resvg.dll'), join(execDir, 'resvg.dll'));
     execFileSync('go', ['test', '-c', '-o', join(execDir, 'tokscale.exe'), './internal/localusage'], { cwd: root, windowsHide: true });
     writeFileSync(join(dataDir, 'fake-tokscale'), '');

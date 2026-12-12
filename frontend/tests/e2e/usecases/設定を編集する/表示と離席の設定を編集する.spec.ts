@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
+import { localHome } from '../../support/local';
 
 // The server build has no task tray. Opening the page stands in for opening the window, and stopping the
 // process for Exit. A key is saved with the value the page sends, so the saved file is read for it.
@@ -10,7 +11,8 @@ test('Settings 画面で Cycle・Cycle time・Away time を Save なしで保存
   test.setTimeout(120_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-settings-e2e-'));
   const displayID = saveLargeDisplayFixture(dataDir);
-  let server = await startServer(dataDir, 34152);
+  const { home, env } = localHome();
+  let server = await startServer(dataDir, 34152, env);
   const cycle = () => page.getByRole('switch', { name: 'Cycle' });
   const time = () => page.getByRole('textbox', { name: 'Cycle time' });
   const away = () => page.getByRole('textbox', { name: 'Away time' });
@@ -26,7 +28,7 @@ test('Settings 画面で Cycle・Cycle time・Away time を Save なしで保存
     await test.step('手順1', async () => {
       // Settings is the last item of the menu. Separate cards hold 9.2-inch and common settings, and nothing
       // has been changed yet: Cycle is off, the time is 10 seconds and Away time is 10 minutes.
-      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Display', 'Styles', 'Connection', 'Settings']);
+      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'Display', 'Styles', 'Connection', 'Settings']);
       await page.getByRole('link', { name: 'Settings' }).click();
       await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
@@ -88,7 +90,7 @@ test('Settings 画面で Cycle・Cycle time・Away time を Save なしで保存
       await expect(away()).toHaveValue('2 min');
       await page.close();
       await server.stop();
-      server = await startServer(dataDir, 34152);
+      server = await startServer(dataDir, 34152, env);
       page = await context.newPage();
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Settings' }).click();
@@ -118,6 +120,7 @@ test('Settings 画面で Cycle・Cycle time・Away time を Save なしで保存
   } finally {
     await page.close().catch(() => undefined);
     await server.stop();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 });

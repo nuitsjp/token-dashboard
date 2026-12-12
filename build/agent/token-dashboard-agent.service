@@ -1,0 +1,15 @@
+[Unit]
+Description=Token Dashboard Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/token-dashboard-agent
+ExecStart=%h/token-dashboard-agent/token-dashboard-agent --config %h/token-dashboard-agent/agent.json
+EnvironmentFile=%h/.config/token-dashboard-agent/env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

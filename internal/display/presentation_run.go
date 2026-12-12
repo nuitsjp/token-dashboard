@@ -242,8 +242,9 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 				shifter.Reset(s.shiftEvery())
 				request.ShiftX, request.ShiftY = 0, 0
 			}
-			// Skip redundant render and USB output when the rendered request is identical.
-			if !wasAway && lastRendered != nil && !s.RecordFrames && reflect.DeepEqual(*lastRendered, request) {
+			// A reconnected display needs its current image even if the data is identical.
+			reconnected := config.TargetConnected && !previous.TargetConnected
+			if !wasAway && !reconnected && lastRendered != nil && !s.RecordFrames && reflect.DeepEqual(*lastRendered, request) {
 				previous = config
 				oldPages = pages
 				initialized = true

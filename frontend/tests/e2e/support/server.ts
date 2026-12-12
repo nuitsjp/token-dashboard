@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { clearMonitorOff } from './presence';
 
-const executable = resolve(import.meta.dirname, '../../../../bin', 'token-monitor-turzx-server' + (process.platform === 'win32' ? '.exe' : ''));
+const executable = resolve(import.meta.dirname, '../../../../bin', 'token-dashboard-server' + (process.platform === 'win32' ? '.exe' : ''));
 
 // Large-style scenarios need a saved large output even when Automatic resolves to a connected 3.5-inch device.
 // Only the output fixture is set; the source and its defaults remain under test.

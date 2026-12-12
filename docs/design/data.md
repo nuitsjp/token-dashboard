@@ -2,11 +2,11 @@
 
 保存形式の正本です。変更範囲と論点は [設計標準](../standards/design-and-documentation.md#architecture-method) に従って会話で提示します。
 
-データベースは使いません。取得した利用状況は保存しません。利用者が選択した取得元、Hub接続設定、表示先、スタイル、反転、サービスの表示内容とスキップ、個別枠の選択、巡回、離席判定の設定は、1つのJSONファイルに置きます。ほかに、新版の適用まで、取得したインストーラーを一時的に置きます。また、同梱の tokscale が使う設定・解析キャッシュを専用のディレクトリに置き、ローカル取得で監視する探索先を探索先ファイルに置きます。組み込み以外の表示スタイルは、指定フォルダーのコピーとして専用のディレクトリに置きます。
+データベースは使いません。デスクトップ画面の表示用設定は1つのJSONファイルに置き、Hub ロール有効時は配下ノード別の利用状況履歴（日別全日数）と最新利用枠をデータディレクトリ配下のノード別JSONファイルに無期限保存します。ほかに、新版の適用まで、取得したインストーラーを一時的に置きます。また、同梱の tokscale が使う設定・解析キャッシュを専用のディレクトリに置き、ローカル取得で監視する探索先を探索先ファイルに置きます。組み込み以外の表示スタイルは、指定フォルダーのコピーとして専用のディレクトリに置きます。
 
 ## 設定ファイル
 
-配置はユーザーごとの設定領域のアプリ ID 配下で、`%APPDATA%\io.github.nuitsjp.token-monitor-turzx\settings.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。
+配置はユーザーごとの設定領域のアプリ ID 配下で、`%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。
 
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
@@ -21,6 +21,10 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
+| `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`・`upstreamUrl`） |
+| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および上位転送用 `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
+| `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `usage`（既定）・`limits`・`devices`、任意の座標 `x`・`y`） |
+| `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
 `presentation`は実行時の`display.Presentation`と同じ構造です。
 
@@ -54,7 +58,7 @@
 
 ## 更新ファイル
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\updates\update-<ランダムな名前>\<インストーラーのファイル名>` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `updates` に置きます。更新情報（`update.json`）は保存せず、メモリにだけ持ちます。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\updates\update-<ランダムな名前>\<インストーラーのファイル名>` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `updates` に置きます。更新情報（`update.json`）は保存せず、メモリにだけ持ちます。
 
 - 起動後に新版の確認を始める前に、`updates` を中身ごと削除します。前回の起動で残ったファイルは使いません。
 - インストーラーは新しく作ったフォルダーへ書き込み、サイズと SHA-256 のハッシュが更新情報と一致した時点で取得済みとします。失敗したときや途中で止まったときは、そのフォルダーを削除します。
@@ -62,7 +66,7 @@
 
 ## tokscale のディレクトリ
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\tokscale\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `tokscale` に置きます。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\tokscale\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `tokscale` に置きます。
 
 - 取得元が `Local` のとき、アプリが実行する tokscale の子プロセスにだけ、環境変数 `TOKSCALE_CONFIG_DIR` としてこのディレクトリを渡します。アプリ自身のプロセスの環境変数は変えません。
 - 中身の形式は tokscale が決め、アプリは読み書きしません。利用状況の集計結果をアプリが書き込むこともありません。
@@ -71,11 +75,11 @@
 
 ## 探索先ファイル
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\local-scan.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。`tokscale clients --json` はログ全体を解析するため実行の負荷が大きく、その結果のうちローカル取得が使う部分だけを保存して、起動のたびに実行しないようにします。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\local-scan.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。`tokscale clients --json` はログ全体を解析するため実行の負荷が大きく、その結果のうちローカル取得が使う部分だけを保存して、起動のたびに実行しないようにします。
 
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
-| `paths` | 文字列の配列 | 必須 | 監視する探索先の絶対パス。`clients --json` が返した Cursor 以外の探索先のうち、取得時にフォルダーとして存在したもの |
+| `paths` | 文字列の配列 | 必須 | 監視する探索先の絶対パス。`clients --json` が返した既存フォルダーのうち、同期処理が更新を通知する `cursor` と `antigravity` のキャッシュを除く。`antigravity-cli` と `antigravity-extension` のデータベースのフォルダーは監視する |
 | `clients` | 文字列の配列 | 必須 | 既知のツールの識別子。保存時点で `graph --no-spinner` の `summary.clients` に現れていたもの |
 
 - 取得元が `Local` で起動したとき、ファイルがあれば `paths` を監視し、`clients --json` は実行しません。ファイルがないとき、または読めないときは `clients --json` を実行します。
@@ -87,7 +91,7 @@
 
 ## 追加した表示スタイル
 
-配置は `%APPDATA%\io.github.nuitsjp.token-monitor-turzx\styles\<id>\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `styles\<id>\` に置きます。`<id>` は、そのスタイルの `theme.json` の `id` です。
+配置は `%APPDATA%\io.github.nuitsjp.token-dashboard\styles\<id>\` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下の `styles\<id>\` に置きます。`<id>` は、そのスタイルの `theme.json` の `id` です。
 
 組み込みの[標準スタイル](../architecture.md#style-contract)は、このディレクトリには置きません。ビルドに含まれる定義のままです。
 
@@ -103,3 +107,61 @@
 - 削除は、`styles\<id>` を `styles` の下の一時名へ移し、成功した時点で定義から取り除いたものとして一時名を削除します。移せなかったときは、既存の定義とファイルを残します。一時名の削除に失敗しても定義には戻さず、利用者にも知らせません。残った一時名は、次の一覧の読み込みで掃除します。組み込み6スタイルと選択中の追加スタイルは削除できません。選択の保存と削除の判定・確定は同じ設定ロックで直列化します。
 
 外部コピーの`theme.json`は[取り込みシナリオ](../usecases/Styleを追加する/scenarios/Styleを追加する.md)の寸法と`dataLayout`に従います。設定キーは追加しません。選択の保存時だけ既存の`limitStyle`をIDで更新し、取り込み・削除では設定を変更しません。確定済みメタデータはメモリに保持し、起動時に内部コピーから復元します。
+
+## デーモン設定ファイル
+
+`token-dashboard-agent` 起動時に `--config <パス>` で指定する JSON ファイルです。
+
+| キー | 型 | 必須 | 内容 |
+| --- | --- | --- | --- |
+| `hubId` | 文字列 | `hub.enabled` が `true` のとき必須 | この Hub の識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`）。`GET /healthz` の応答と循環経路（`via`）の検査・追記に使用する |
+| `nodeId` | 文字列 | `collector.enabled` が `true` のとき必須 | 自端末のノード識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`） |
+| `nodeName` | 文字列 | 任意 | 自端末の表示名。省略時は `nodeId` を使用する |
+| `dataDir` | 文字列 | 必須 | Hub のノード別利用状況ファイルや `tokscale` キャッシュを保存するディレクトリパス |
+| `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・SSE 配信の有効化。未設定は `false` |
+| `hub.listen` | 文字列 | `hub.enabled` が `true` のとき必須 | HTTP サーバーの待ち受けアドレス（例: `127.0.0.1:17321`、`:17321`） |
+| `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `POST /api/v1/ingest` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
+| `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `GET /api/v1/stream` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
+| `upstream.enabled` | 真偽値 | 任意 | 上位 Hub への Push 転送の有効化。未設定は `false` |
+| `upstream.url` | 文字列 | `upstream.enabled` が `true` のとき必須 | 上位 Hub のベース URL（`http://` または `https://`、末尾 `/` は正規化して除く） |
+| `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の `POST /api/v1/ingest` へ送る Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
+| `collector.enabled` | 真偽値 | 任意 | ローカル収集の有効化。未設定は `false`。`false` のときは `tokscale` 実行ファイルを要求しない |
+| `collector.collectLimits` | 真偽値 | 任意 | `tokscale usage --json` による利用枠取得の有効化。未設定は `true` |
+| `collector.tokscalePath` | 文字列 | 任意 | `tokscale` 実行ファイルの明示パス。省略時はバイナリ同ディレクトリまたは `PATH` から探索する |
+| `collector.pollSeconds` | 整数 | 任意 | 収集ポーリング間隔（秒）。0 または省略時は 30 秒 |
+| `collector.limitsSeconds` | 整数 | 任意 | 利用枠取得間隔（秒）。0 または省略時は 120 秒 |
+
+- `hub.enabled` が `true` で `ingestToken` または `readToken` が空の場合は起動を拒否します。同一値・別値のいずれも許容します。
+- `upstream.enabled` が `true` で `upstream.url` が空または `http://`・`https://` 以外の URL、あるいは `upstream.ingestToken` が空の場合は起動を拒否します。
+- Linux では、設定ファイル内に `hub.ingestToken`・`hub.readToken`・`upstream.ingestToken` のいずれかが空以外で記載されている場合、ファイル権限が所有者のみ（`mode & 0o077 == 0`、`0600` 等）でなければ起動を拒否します。
+- いずれのトークンも応答本文・エラー・診断ログに出力しません。
+
+## Hub のノード別利用状況ファイル
+
+配置は `<dataDir>/hub/nodes/<nodeId>.json` です。ノードごとに1ファイルで日別全履歴と最新利用枠を保管期限なしで保持します。
+
+| キー | 型 | 必須 | 内容 |
+| --- | --- | --- | --- |
+| `schemaVersion` | 整数 | 必須 | 保存形式の版。現在は `1` |
+| `nodeId` | 文字列 | 必須 | ノードの一意識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`）。ファイル名のベースと一致させる |
+| `nodeName` | 文字列 | 任意 | 表示用ノード名。空の場合は `nodeId` を使用する |
+| `timezone` | 文字列 | 任意 | ノードの IANA タイムゾーン名（例: `Asia/Tokyo`） |
+| `via` | 文字列の配列 | 任意 | このノードのデータを中継した下位 Hub の `hubId` 一覧 |
+| `updatedAt` | 文字列 | 必須 | ノード側でスナップショットを生成した RFC3339 時刻 |
+| `lastSeenAt` | 文字列 | 必須 | この Hub が最後に受信・確定した RFC3339（UTC）時刻 |
+| `days` | オブジェクト | 必須 | 日付（`YYYY-MM-DD`）をキー、日別利用レコードを値とする辞書（空オブジェクト可） |
+| `days[日付].tokens` | オブジェクト | 必須 | `input`・`output`・`cacheRead`・`cacheWrite`・`reasoning` と、履歴のうち内訳が判明しない分だけを表す任意の `unclassified`（各0以上の64ビット整数）。内訳不明分は総数に含め、入力・出力・キャッシュ・推論に割り振らない |
+| `days[日付].costUsd` | 数値 | 必須 | 当日の推定コスト（0以上の浮動小数点数） |
+| `days[日付].clients` | オブジェクト | 任意 | ツール ID をキーとし、`tokens`（日別と同じ内訳）と `costUsd` を持つ辞書 |
+| `days[日付].models` | オブジェクト | 任意 | モデル名をキーとし、`tokens`（日別と同じ内訳）と `costUsd` を持つ辞書 |
+| `limitsUpdatedAt` | 文字列 | 任意 | このノードが利用枠を取得した RFC3339 時刻 |
+| `limits` | オブジェクト | 任意 | `providers[]` を持つ利用枠情報（各要素は `provider`・`accountLabel`・`planLabel`・`windows[]`［`kind`・`label`・`showMeter`・`remainingPercent`・`usedPercent`・`resetsAt`・`windowMinutes`］） |
+| `burnRate` | オブジェクト | 任意 | 直近消費速度（`tokensPerMin`・`costUsdPerHour`・`windowMinutes`・`computedAt`） |
+
+### Hub 保存と復元の規則
+
+- 書き込みは `<dataDir>/hub/nodes/` 配下の一時ファイルへ書いて同期（`Sync`）してから `<nodeId>.json` へ置き換えます。置き換え成功をもって確定とし、失敗時は既存ファイルとメモリ状態を変更せず `500` を返します。
+- `POST /api/v1/ingest` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。ただし、内訳不明分を含む移行日について、再収集した日別合計（推論を除く）が保存値以下の場合は、元の費用と内訳を含めてその日の履歴を保持します。合計が増えた場合は再収集した内訳に置き換えます。
+- `limits` は、受信データに `limitsUpdatedAt` と `limits` が含まれ、かつ既存の `limitsUpdatedAt` 以上（または未保持）のときに更新します。受信で省略された場合は保存済みの `limits` と `limitsUpdatedAt` を保持します。
+- 全ノード横断の統合済み利用枠（`provider`＋`accountLabel` ごとに `limitsUpdatedAt` が最新のものを採用し、同時刻は `nodeId` 昇順で選択）は保存ファイルへ重複保存せず、読み込み・更新時にメモリ上で導出します。
+- Hub 起動時は `<dataDir>/hub/nodes/*.json` を全件読み込んでメモリ状態を復元します（一時ファイルの残骸は読み飛ばして削除します）。既存のノードファイルが破損して読めない場合は、履歴欠損を隠さず起動エラーで停止します。

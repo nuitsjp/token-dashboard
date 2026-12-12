@@ -129,9 +129,9 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
     await test.step('手順1', async () => {
       await expect.poll(() => hub.streams()).toBe(1);
       const request = hub.requests.at(-1)!;
-      expect(request.path).toBe('/api/stats/stream');
+      expect(request.path).toBe('/api/v1/stream');
       expect(request.headers.authorization).toBe(`Bearer ${token}`);
-      expect(request.headers['x-token-monitor-stream']).toBe('2');
+      expect(request.headers['x-token-monitor-stream']).toBeUndefined();
       await openApp(page, server.url);
       const waiting = await preview(page);
       // Waiting for Hub: no panel, no arc and no tokens.

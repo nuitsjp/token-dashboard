@@ -1,0 +1,415 @@
+package settings
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"token-monitor-turzx/internal/hubstore"
+)
+
+// RolesView exposes the independent Collector / Built-in Hub / Upstream Link settings without secrets.
+type RolesView struct {
+	CollectorEnabled  bool   `json:"collectorEnabled"`
+	CollectLimits     bool   `json:"collectLimits"`
+	NodeID            string `json:"nodeId"`
+	NodeName          string `json:"nodeName"`
+	HubEnabled        bool   `json:"hubEnabled"`
+	HubID             string `json:"hubId"`
+	HubListen         string `json:"hubListen"`
+	HubIngestTokenSet bool   `json:"hubIngestTokenSet"`
+	HubReadTokenSet   bool   `json:"hubReadTokenSet"`
+	UpstreamEnabled   bool   `json:"upstreamEnabled"`
+	UpstreamURL       string `json:"upstreamUrl"`
+	UpstreamTokenSet  bool   `json:"upstreamTokenSet"`
+}
+
+// RolesSave carries updated independent role settings. Empty tokens preserve saved values.
+type RolesSave struct {
+	CollectorEnabled bool   `json:"collectorEnabled"`
+	CollectLimits    bool   `json:"collectLimits"`
+	NodeID           string `json:"nodeId"`
+	NodeName         string `json:"nodeName"`
+	HubEnabled       bool   `json:"hubEnabled"`
+	HubID            string `json:"hubId"`
+	HubListen        string `json:"hubListen"`
+	HubIngestToken   string `json:"hubIngestToken"`
+	HubReadToken     string `json:"hubReadToken"`
+	UpstreamEnabled  bool   `json:"upstreamEnabled"`
+	UpstreamURL      string `json:"upstreamUrl"`
+	UpstreamToken    string `json:"upstreamToken"`
+}
+
+// RolesRuntime returns the decrypted role settings for backend runners only (never bound to Wails).
+type RolesRuntime struct {
+	CollectorEnabled bool
+	CollectLimits    bool
+	NodeID           string
+	NodeName         string
+	HubEnabled       bool
+	HubID            string
+	HubListen        string
+	HubIngestToken   string
+	HubReadToken     string
+	UpstreamEnabled  bool
+	UpstreamURL      string
+	UpstreamToken    string
+}
+
+type storedRoles struct {
+	CollectorEnabled *bool  `json:"collectorEnabled,omitempty"`
+	CollectLimits    *bool  `json:"collectLimits,omitempty"`
+	NodeID           string `json:"nodeId,omitempty"`
+	NodeName         string `json:"nodeName,omitempty"`
+	HubEnabled       bool   `json:"hubEnabled,omitempty"`
+	HubID            string `json:"hubId,omitempty"`
+	HubListen        string `json:"hubListen,omitempty"`
+	UpstreamEnabled  bool   `json:"upstreamEnabled,omitempty"`
+	UpstreamURL      string `json:"upstreamUrl,omitempty"`
+}
+
+type rolesSecrets struct {
+	HubIngestToken string `json:"hubIngestToken,omitempty"`
+	HubReadToken   string `json:"hubReadToken,omitempty"`
+	UpstreamToken  string `json:"upstreamToken,omitempty"`
+}
+
+// WidgetConfig controls the always-on-top desktop mini widget.
+type WidgetConfig struct {
+	Enabled bool   `json:"enabled"`
+	Mode    string `json:"mode"`
+	View    string `json:"view"`
+	X       *int   `json:"x,omitempty"`
+	Y       *int   `json:"y,omitempty"`
+}
+
+// NotificationConfig controls Windows native alert rules.
+type NotificationConfig struct {
+	Enabled              bool    `json:"enabled"`
+	LimitWarnPercent     int     `json:"limitWarnPercent"`
+	LimitCriticalPercent int     `json:"limitCriticalPercent"`
+	NotifyReset          bool    `json:"notifyReset"`
+	DailyCostLimitUSD    float64 `json:"dailyCostLimitUsd"`
+	NodeOfflineMinutes   int     `json:"nodeOfflineMinutes"`
+}
+
+func defaultNodeID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return "local-node"
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(host) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+		if b.Len() >= 60 {
+			break
+		}
+	}
+	id := strings.Trim(b.String(), "-_.")
+	if id == "" || hubstore.ValidateID(id) != nil {
+		return "local-node"
+	}
+	return id
+}
+
+func defaultWidget() WidgetConfig {
+	return WidgetConfig{Mode: "compact", View: "usage"}
+}
+
+func validWidgetView(view string) bool {
+	return view == "usage" || view == "limits" || view == "devices"
+}
+
+func defaultNotifications() NotificationConfig {
+	return NotificationConfig{
+		Enabled:              true,
+		LimitWarnPercent:     20,
+		LimitCriticalPercent: 5,
+		NotifyReset:          true,
+		DailyCostLimitUSD:    0,
+		NodeOfflineMinutes:   10,
+	}
+}
+
+func widgetOf(saved file) WidgetConfig {
+	if saved.Widget == nil {
+		return defaultWidget()
+	}
+	w := *saved.Widget
+	if w.Mode != "compact" && w.Mode != "theme" {
+		w.Mode = "compact"
+	}
+	if !validWidgetView(w.View) {
+		w.View = "usage"
+	}
+	return w
+}
+
+func notificationsOf(saved file) NotificationConfig {
+	if saved.Notifications == nil {
+		return defaultNotifications()
+	}
+	n := *saved.Notifications
+	if n.LimitWarnPercent < 1 || n.LimitWarnPercent > 99 {
+		n.LimitWarnPercent = 20
+	}
+	if n.LimitCriticalPercent < 1 || n.LimitCriticalPercent > 99 {
+		n.LimitCriticalPercent = 5
+	}
+	if n.DailyCostLimitUSD < 0 {
+		n.DailyCostLimitUSD = 0
+	}
+	if n.NodeOfflineMinutes < 0 {
+		n.NodeOfflineMinutes = 0
+	}
+	return n
+}
+
+func rolesViewOf(saved file, sec rolesSecrets) RolesView {
+	r := storedRoles{}
+	if saved.Roles != nil {
+		r = *saved.Roles
+	}
+	collectorEnabled := true
+	if r.CollectorEnabled != nil {
+		collectorEnabled = *r.CollectorEnabled
+	}
+	collectLimits := true
+	if r.CollectLimits != nil {
+		collectLimits = *r.CollectLimits
+	}
+	nodeID := r.NodeID
+	if nodeID == "" {
+		nodeID = defaultNodeID()
+	}
+	hubListen := r.HubListen
+	if hubListen == "" {
+		hubListen = "0.0.0.0:17321"
+	}
+	return RolesView{
+		CollectorEnabled:  collectorEnabled,
+		CollectLimits:     collectLimits,
+		NodeID:            nodeID,
+		NodeName:          r.NodeName,
+		HubEnabled:        r.HubEnabled,
+		HubID:             r.HubID,
+		HubListen:         hubListen,
+		HubIngestTokenSet: sec.HubIngestToken != "",
+		HubReadTokenSet:   sec.HubReadToken != "",
+		UpstreamEnabled:   r.UpstreamEnabled,
+		UpstreamURL:       r.UpstreamURL,
+		UpstreamTokenSet:  sec.UpstreamToken != "",
+	}
+}
+
+func (s *Service) readRolesSecrets(encoded string) (rolesSecrets, error) {
+	if encoded == "" {
+		return rolesSecrets{}, nil
+	}
+	sealed, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return rolesSecrets{}, err
+	}
+	plain, err := unprotect(sealed, s.entropy)
+	if err != nil {
+		return rolesSecrets{}, err
+	}
+	var sec rolesSecrets
+	if err := json.Unmarshal(plain, &sec); err != nil {
+		return rolesSecrets{}, err
+	}
+	return sec, nil
+}
+
+func (s *Service) sealRolesSecrets(sec rolesSecrets) (string, error) {
+	if sec.HubIngestToken == "" && sec.HubReadToken == "" && sec.UpstreamToken == "" {
+		return "", nil
+	}
+	plain, err := json.Marshal(sec)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := protect(plain, s.entropy)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// validListenAddress checks the local HTTP listener syntax without resolving a
+// hostname or binding a socket. net.SplitHostPort keeps bracketed IPv6 and
+// empty hosts (":17321") valid; the host is otherwise left for net.Listen to
+// resolve when the role actually starts.
+func validListenAddress(value string) bool {
+	host, port, err := net.SplitHostPort(value)
+	if err != nil {
+		return false
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return false
+	}
+	if strings.ContainsFunc(host, unicode.IsSpace) || strings.ContainsFunc(host, unicode.IsControl) {
+		return false
+	}
+	if strings.Contains(host, ":") {
+		_, err := netip.ParseAddr(host)
+		return err == nil
+	}
+	return true
+}
+
+func validateRolesSave(req *RolesSave, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
+	ce := req.CollectorEnabled
+	cl := req.CollectLimits
+	nodeID := strings.TrimSpace(req.NodeID)
+	if nodeID == "" {
+		nodeID = defaultNodeID()
+	}
+	if ce && hubstore.ValidateID(nodeID) != nil {
+		fields["roles.nodeId"] = "Use lowercase letters, numbers, '.', '_', or '-'."
+	}
+
+	sec := existing
+	if t := strings.TrimSpace(req.HubIngestToken); t != "" {
+		if strings.ContainsFunc(t, unicode.IsControl) {
+			fields["roles.hubIngestToken"] = "Token must not contain control characters."
+		} else {
+			sec.HubIngestToken = t
+		}
+	}
+	if t := strings.TrimSpace(req.HubReadToken); t != "" {
+		if strings.ContainsFunc(t, unicode.IsControl) {
+			fields["roles.hubReadToken"] = "Token must not contain control characters."
+		} else {
+			sec.HubReadToken = t
+		}
+	}
+	if t := strings.TrimSpace(req.UpstreamToken); t != "" {
+		if strings.ContainsFunc(t, unicode.IsControl) {
+			fields["roles.upstreamToken"] = "Token must not contain control characters."
+		} else {
+			sec.UpstreamToken = t
+		}
+	}
+
+	hubID := strings.TrimSpace(req.HubID)
+	hubListen := strings.TrimSpace(req.HubListen)
+	if req.HubEnabled {
+		if hubstore.ValidateID(hubID) != nil {
+			fields["roles.hubId"] = "Enter a valid hubId (lowercase letters, numbers, '.', '_', '-')."
+		}
+		if !validListenAddress(hubListen) {
+			fields["roles.hubListen"] = "Enter a valid host:port address such as 0.0.0.0:17321 or [::]:17321."
+		}
+		if sec.HubIngestToken == "" {
+			fields["roles.hubIngestToken"] = "Enter the Hub ingest token."
+		}
+		if sec.HubReadToken == "" {
+			fields["roles.hubReadToken"] = "Enter the Hub read token."
+		}
+	}
+
+	upstreamURL := strings.TrimSpace(req.UpstreamURL)
+	if req.UpstreamEnabled {
+		origin, ok := parseOrigin(upstreamURL)
+		if !ok {
+			fields["roles.upstreamUrl"] = "Enter an http:// or https:// URL with a host and an optional port."
+		} else {
+			upstreamURL = origin
+		}
+		if sec.UpstreamToken == "" {
+			fields["roles.upstreamToken"] = "Enter the upstream ingest token."
+		}
+	}
+
+	return storedRoles{
+		CollectorEnabled: &ce,
+		CollectLimits:    &cl,
+		NodeID:           nodeID,
+		NodeName:         strings.TrimSpace(req.NodeName),
+		HubEnabled:       req.HubEnabled,
+		HubID:            hubID,
+		HubListen:        hubListen,
+		UpstreamEnabled:  req.UpstreamEnabled,
+		UpstreamURL:      upstreamURL,
+	}, sec
+}
+
+// Roles returns the current decrypted role runtime configuration (not bound to Wails).
+func Roles(s *Service) (RolesRuntime, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return RolesRuntime{}, err
+	}
+	sec, err := s.readRolesSecrets(saved.RolesSecrets)
+	if err != nil {
+		return RolesRuntime{}, err
+	}
+	v := rolesViewOf(saved, sec)
+	return RolesRuntime{
+		CollectorEnabled: v.CollectorEnabled,
+		CollectLimits:    v.CollectLimits,
+		NodeID:           v.NodeID,
+		NodeName:         v.NodeName,
+		HubEnabled:       v.HubEnabled,
+		HubID:            v.HubID,
+		HubListen:        v.HubListen,
+		HubIngestToken:   sec.HubIngestToken,
+		HubReadToken:     sec.HubReadToken,
+		UpstreamEnabled:  v.UpstreamEnabled,
+		UpstreamURL:      v.UpstreamURL,
+		UpstreamToken:    sec.UpstreamToken,
+	}, nil
+}
+
+// WidgetSetting returns the current saved desktop widget configuration.
+func WidgetSetting(s *Service) WidgetConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return defaultWidget()
+	}
+	return widgetOf(saved)
+}
+
+// SaveWidgetPosition runs after a native drag. It only changes placement, so
+// other settings and the running collector don't need to be refreshed.
+func SaveWidgetPosition(s *Service, x, y int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return err
+	}
+	w := widgetOf(saved)
+	if !w.Enabled || (w.X != nil && w.Y != nil && *w.X == x && *w.Y == y) {
+		return nil
+	}
+	w.X, w.Y = &x, &y
+	saved.Widget = &w
+	return s.write(saved)
+}
+
+// NotificationsSetting returns the current saved notification rules.
+func NotificationsSetting(s *Service) NotificationConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return defaultNotifications()
+	}
+	return notificationsOf(saved)
+}

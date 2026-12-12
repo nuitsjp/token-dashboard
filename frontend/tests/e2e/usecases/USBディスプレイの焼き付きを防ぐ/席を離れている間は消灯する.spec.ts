@@ -201,7 +201,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
   let held = '', heldKey = '', initialKey = '';
   let frozenCount = 0;
   try {
-    copyFileSync(join(root, 'bin/token-monitor-turzx-server.exe'), executable);
+    copyFileSync(join(root, 'bin/token-dashboard-server.exe'), executable);
     copyFileSync(join(root, 'bin/resvg.dll'), join(execDir, 'resvg.dll'));
     execFileSync('go', ['test', '-c', '-o', join(execDir, 'tokscale.exe'), './internal/localusage'], { cwd: root, windowsHide: true });
     writeFileSync(join(dataDir, 'fake-tokscale'), '');
@@ -321,6 +321,6 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
     if (existsSync(settingsFile)) chmodSync(settingsFile, 0o600);
     await page.close().catch(() => undefined);
     await server?.stop();
-    rmSync(dataDir, { recursive: true, force: true }); rmSync(isolated.home, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); rmSync(isolated.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

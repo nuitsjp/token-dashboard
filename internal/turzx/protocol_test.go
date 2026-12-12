@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/des"
 	"encoding/binary"
+	"errors"
 	"image"
 	"reflect"
 	"testing"
@@ -112,5 +113,29 @@ func TestCheckResponse(t *testing.T) {
 	}
 	if checkResponse(cmdJPEG, 0x12345679, ok) == nil || checkResponse(cmdSync, 0x12345678, ok) == nil || checkResponse(cmdJPEG, 0x12345678, ok[:5]) == nil {
 		t.Fatal("a mismatching response was accepted")
+	}
+}
+
+func TestSyncEchoDuringStartup(t *testing.T) {
+	// Prefixes captured on three USB reconnects of a 9.2-inch panel.
+	for _, response := range [][]byte{
+		{0x5E, 0x5A, 0xDB, 0xB8, 0x65, 0x6C, 0x5E, 0x42, 0xCF, 0xF0, 0xDE, 0x25, 0x70, 0x9C, 0x62, 0xF9},
+		{0x5E, 0x5C, 0x23, 0xE2, 0x77, 0x4E, 0x39, 0x9D, 0x82, 0x66, 0x5E, 0x40, 0x9B, 0xBA},
+		{0x5E, 0x43, 0xF5, 0x5E, 0x5B, 0xBE, 0x53, 0x8D, 0xB9, 0xE7, 0x55, 0x4F, 0x21, 0x2F, 0xED, 0x08},
+	} {
+		if err := checkResponse(cmdSync, 1, response); !errors.Is(err, ErrSyncEcho) {
+			t.Fatalf("sync echo % X: %v", response, err)
+		}
+		if err := checkResponse(cmdJPEG, 1, response); err == nil || errors.Is(err, ErrSyncEcho) {
+			t.Fatalf("JPEG response classified as startup echo or success: %v", err)
+		}
+	}
+	for _, response := range [][]byte{nil, {'^'}, {'^', 'x'}, {cmdSync, 0xC8, 2, 0, 0, 0}} {
+		if err := checkResponse(cmdSync, 1, response); err == nil || errors.Is(err, ErrSyncEcho) {
+			t.Fatalf("unexpected sync response % X: %v", response, err)
+		}
+	}
+	if err := checkResponse(cmdSync, 1, []byte{cmdSync, 0xC8, 1, 0, 0, 0}); err != nil {
+		t.Fatal(err)
 	}
 }

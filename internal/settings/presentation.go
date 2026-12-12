@@ -135,6 +135,10 @@ func (s *Service) configuration(saved file, devices []turzx.Device, theme displa
 
 func (s *Service) view(saved file, conn connection, devices []turzx.Device) View {
 	view := viewOf(saved, conn, devices)
+	rolesSec, _ := s.readRolesSecrets(saved.RolesSecrets)
+	view.Roles = rolesViewOf(saved, rolesSec)
+	view.Widget = widgetOf(saved)
+	view.Notifications = notificationsOf(saved)
 	if s.themes == nil {
 		return view
 	}

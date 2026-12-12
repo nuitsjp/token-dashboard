@@ -67,7 +67,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # The first Dashboard run builds the pinned tokscale CLI and its test binary.
+    timeout-minutes: 60
     env:
       # The D: drive of the runner is much faster than C:, where restoring the Go cache took 55 seconds.
       GOCACHE: D:\go\cache
@@ -111,6 +112,12 @@ jobs:
           restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
         run: node scripts/run.mjs setup
+      - name: Cache the Windows tokscale build
+        if: matrix.directory == '.'
+        uses: actions/cache@v4
+        with:
+          path: native/tokscale/target/cargo
+          key: tokscale-${{ runner.os }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/antigravity.patch', 'native/tokscale/windows_hub.rs') }}
       - name: Browser
         working-directory: ${{ matrix.directory }}/frontend
         run: npx playwright install --only-shell chromium

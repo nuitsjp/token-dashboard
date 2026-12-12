@@ -1,6 +1,6 @@
 name: Release
 # Started by the tag that `mise run release:tag` pushes. Builds the installer with the
-# tag's version, signs update.json and publishes both as the latest GitHub release.
+# tag's version, signs update.json and publishes both alongside the agent archives.
 # It then starts the Pages workflow so the product site links to the new installer.
 on:
   push:
@@ -31,6 +31,11 @@ jobs:
           restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
         run: node scripts/run.mjs setup
+      - name: Restore the Windows tokscale build
+        uses: actions/cache/restore@v4
+        with:
+          path: native/tokscale/target/cargo
+          key: tokscale-${{ runner.os }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/antigravity.patch', 'native/tokscale/windows_hub.rs') }}
       - name: Browser
         working-directory: frontend
         run: npx playwright install --only-shell chromium
@@ -41,11 +46,26 @@ jobs:
       - name: Installer
         shell: pwsh
         run: |
-          $version = '${{ github.ref_name }}'.Substring(1)
+          $version = $env:GITHUB_REF_NAME.Substring(1)
           "VERSION=$version" >> $env:GITHUB_ENV
+          "INSTALLER=bin/token-dashboard-$version-amd64-setup.exe" >> $env:GITHUB_ENV
           $env:BUILD_APP_VERSION = $version
           node scripts/run.mjs package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Agent archives
+        shell: pwsh
+        run: |
+          $env:BUILD_APP_VERSION = $env:VERSION
+          foreach ($os in 'linux', 'windows') {
+            $env:GOOS = $os
+            foreach ($arch in 'arm64', 'amd64') {
+              $env:GOARCH = $arch
+              node scripts/build.mjs agent
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              python scripts/package-agent.py $env:VERSION $os $arch
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
       - name: Signed update information
         shell: pwsh
         env:
@@ -55,7 +75,7 @@ jobs:
           $key = Join-Path $env:RUNNER_TEMP 'release-signing.key'
           Set-Content -Path $key -Value $env:UPDATE_SIGNING_KEY -NoNewline
           $app = Get-Content build/app.json -Raw | ConvertFrom-Json
-          node scripts/run.mjs release manifest -key $key -installer "bin/token-monitor-turzx-$env:VERSION-amd64-setup.exe" -app-id $app.id -version $env:VERSION -out bin
+          node scripts/run.mjs release manifest -key $key -installer $env:INSTALLER -app-id $app.id -version $env:VERSION -out bin
           $code = $LASTEXITCODE
           Remove-Item $key
           if ($code -ne 0) { exit $code }
@@ -64,7 +84,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create '${{ github.ref_name }}' "bin/token-monitor-turzx-$env:VERSION-amd64-setup.exe" bin/update.json --title '${{ github.ref_name }}' --generate-notes --verify-tag
+          $agents = (Get-ChildItem "bin/token-dashboard-agent-$env:VERSION-*.zip").FullName
+          if ($agents.Count -ne 4) { throw 'Expected four Agent archives.' }
+          $notes = @"
+          Windows 11 x64 のデスクトップ版は **token-dashboard-$env:VERSION-amd64-setup.exe** で導入します。v0.2.x からは設定を控え、旧版を終了してアンインストール後に手動で導入してください。旧 Token Monitor Hub には接続できません。
+
+          [導入手順と画面の使い方](https://github.com/nuitsjp/token-dashboard/blob/$env:GITHUB_REF_NAME/README.md) で、Dashboard の Hub・端末別集計と常駐する Mini mode を紹介しています。
+
+          画面のない端末では Windows または Linux 用の Agent ZIP を選んでください。設定例と起動手順を同梱しています。利用量の収集には別途 tokscale 4.25.0 が必要です。
+          "@
+          gh release create $env:GITHUB_REF_NAME $env:INSTALLER bin/update.json @agents --title $env:GITHUB_REF_NAME --notes $notes --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # A release made with github.token starts no workflow, but a workflow_dispatch does.
       - name: Product site

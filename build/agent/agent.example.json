@@ -1,0 +1,8 @@
+{
+  "hubId": "home",
+  "dataDir": "./data",
+  "hub": {
+    "enabled": true,
+    "listen": "127.0.0.1:17321"
+  }
+}

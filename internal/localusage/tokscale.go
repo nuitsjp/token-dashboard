@@ -9,17 +9,20 @@ import (
 	"strings"
 	"time"
 
+	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/usage"
 )
 
 type contribution struct {
 	Clients []struct {
-		Client string `json:"client"`
-		Tokens *struct {
+		Client  string `json:"client"`
+		ModelID string `json:"modelId"`
+		Tokens  *struct {
 			Input      int64 `json:"input"`
 			Output     int64 `json:"output"`
 			CacheRead  int64 `json:"cacheRead"`
 			CacheWrite int64 `json:"cacheWrite"`
+			Reasoning  int64 `json:"reasoning"`
 		} `json:"tokens"`
 		Cost *float64 `json:"cost"`
 	} `json:"clients"`
@@ -32,6 +35,7 @@ type contribution struct {
 		Output     int64 `json:"output"`
 		CacheRead  int64 `json:"cacheRead"`
 		CacheWrite int64 `json:"cacheWrite"`
+		Reasoning  int64 `json:"reasoning"`
 	} `json:"tokenBreakdown"`
 }
 
@@ -84,17 +88,85 @@ const (
 )
 
 // readPeriods reads Today, Month and All from the daily totals of one graph run,
-// with the tools that have usage.
-func (r *Reader) readPeriods(ctx context.Context) (usage.Periods, []string, error) {
+// along with daily details and the tools that have usage.
+func (r *Reader) readPeriods(ctx context.Context) (usage.Periods, map[string]hubstore.DailyUsage, []string, error) {
 	output, err := r.run(ctx, "graph", "--no-spinner")
 	if err != nil {
-		return usage.Periods{}, nil, err
+		return usage.Periods{}, nil, nil, err
 	}
 	var g graph
 	if err := json.Unmarshal(output, &g); err != nil {
-		return usage.Periods{}, nil, fmt.Errorf("parse graph: %w", err)
+		return usage.Periods{}, nil, nil, fmt.Errorf("parse graph: %w", err)
 	}
-	return convertGraph(g, time.Now()), g.Summary.Clients, nil
+	return convertGraph(g, time.Now()), convertGraphDays(g), g.Summary.Clients, nil
+}
+
+func convertGraphDays(g graph) map[string]hubstore.DailyUsage {
+	days := make(map[string]hubstore.DailyUsage, len(g.Contributions))
+	for i := range g.Contributions {
+		c := &g.Contributions[i]
+		if c.Date == "" {
+			continue
+		}
+		day := hubstore.DailyUsage{
+			Tokens: hubstore.TokenCounts{
+				Input:      c.TokenBreakdown.Input,
+				Output:     c.TokenBreakdown.Output,
+				CacheRead:  c.TokenBreakdown.CacheRead,
+				CacheWrite: c.TokenBreakdown.CacheWrite,
+				Reasoning:  c.TokenBreakdown.Reasoning,
+			},
+			CostUSD: c.Totals.Cost,
+		}
+		if len(c.Clients) > 0 {
+			clients := make(map[string]hubstore.Breakdown)
+			models := make(map[string]hubstore.Breakdown)
+			for _, item := range c.Clients {
+				var tc hubstore.TokenCounts
+				if item.Tokens != nil {
+					tc = hubstore.TokenCounts{
+						Input:      item.Tokens.Input,
+						Output:     item.Tokens.Output,
+						CacheRead:  item.Tokens.CacheRead,
+						CacheWrite: item.Tokens.CacheWrite,
+						Reasoning:  item.Tokens.Reasoning,
+					}
+				}
+				var cost float64
+				if item.Cost != nil {
+					cost = *item.Cost
+				}
+				if item.Client != "" {
+					cur := clients[item.Client]
+					cur.Tokens.Input += tc.Input
+					cur.Tokens.Output += tc.Output
+					cur.Tokens.CacheRead += tc.CacheRead
+					cur.Tokens.CacheWrite += tc.CacheWrite
+					cur.Tokens.Reasoning += tc.Reasoning
+					cur.CostUSD += cost
+					clients[item.Client] = cur
+				}
+				if item.ModelID != "" {
+					cur := models[item.ModelID]
+					cur.Tokens.Input += tc.Input
+					cur.Tokens.Output += tc.Output
+					cur.Tokens.CacheRead += tc.CacheRead
+					cur.Tokens.CacheWrite += tc.CacheWrite
+					cur.Tokens.Reasoning += tc.Reasoning
+					cur.CostUSD += cost
+					models[item.ModelID] = cur
+				}
+			}
+			if len(clients) > 0 {
+				day.Clients = clients
+			}
+			if len(models) > 0 {
+				day.Models = models
+			}
+		}
+		days[c.Date] = day
+	}
+	return days
 }
 
 // convertGraph sums the days of now's date and month in now's time zone, the same as tokscale.
@@ -181,8 +253,8 @@ func (r *Reader) syncCursor(ctx context.Context) (cursorOutcome, error) {
 	}
 }
 
-// watchPaths returns the existing scan locations of every client but Cursor,
-// whose cache only changes through the sync.
+// Sync jobs signal their own cache changes. Keep watching the directly read
+// antigravity-cli and antigravity-extension databases.
 func (r *Reader) watchPaths(ctx context.Context) ([]string, error) {
 	output, err := r.run(ctx, "clients", "--json")
 	if err != nil {
@@ -195,7 +267,7 @@ func (r *Reader) watchPaths(ctx context.Context) ([]string, error) {
 	var paths []string
 	seen := map[string]bool{}
 	for _, client := range c.Clients {
-		if client.Client == "cursor" {
+		if client.Client == "cursor" || client.Client == "antigravity" {
 			continue
 		}
 		candidates := []string{client.SessionsPath}

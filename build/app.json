@@ -1,8 +1,8 @@
 {
-  "id": "io.github.nuitsjp.token-monitor-turzx",
+  "id": "io.github.nuitsjp.token-dashboard",
   "name": "Token Dashboard",
-  "executable": "token-monitor-turzx.exe",
-  "version": "0.1.0",
+  "executable": "token-dashboard.exe",
+  "version": "1.0.0",
   "updateSource": "https://github.com/nuitsjp/token-dashboard/releases/latest/download/update.json",
   "updatePublicKey": "eRUoRDB4rOE3ZOIQY7g4jhAiCTdwXTOw5I79e52bQgw="
 }

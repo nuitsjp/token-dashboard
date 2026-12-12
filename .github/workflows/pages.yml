@@ -28,12 +28,16 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Build
+        id: build
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/run.mjs site
       - uses: actions/configure-pages@v5
+        if: steps.build.outputs.defer != 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.build.outputs.defer != 'true'
         with:
           path: site/dist
       - id: deployment
+        if: steps.build.outputs.defer != 'true'
         uses: actions/deploy-pages@v4

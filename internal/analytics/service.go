@@ -1,0 +1,87 @@
+// Package analytics exposes rich multi-node usage analytics, tray summary, and alert history to the UI.
+package analytics
+
+import (
+	"time"
+
+	"token-monitor-turzx/internal/notifications"
+	"token-monitor-turzx/internal/tray"
+	"token-monitor-turzx/internal/usage"
+)
+
+// View is the Wails-bound snapshot consumed by Dashboard, Quick Popover, and Desktop Widget views.
+type View struct {
+	Source        string                `json:"source"`
+	Ready         bool                  `json:"ready"`
+	Periods       usage.Periods         `json:"periods"`
+	Limits        usage.Limits          `json:"limits"`
+	Details       *usage.Details        `json:"details,omitempty"`
+	Tray          tray.Summary          `json:"tray"`
+	Notifications []notifications.Event `json:"notifications"`
+}
+
+// Service is bound to Wails to serve analytics, tray popover, widget, and alert views.
+type Service struct {
+	state  *usage.State
+	alerts *notifications.Engine
+}
+
+func New(state *usage.State, alerts *notifications.Engine) *Service {
+	return &Service{state: state, alerts: alerts}
+}
+
+// Dashboard combines the device picker and its filtered results from a single
+// generation. Per-device histories stay in Go, outside the widget and tray payloads.
+type Dashboard struct {
+	Source  string              `json:"source"`
+	HubID   string              `json:"hubId"`
+	Devices []usage.NodeSummary `json:"devices"`
+	Stats   *usage.Stats        `json:"stats"`
+}
+
+func (s *Service) GetDashboard(hub, device string) Dashboard {
+	stats, source := s.state.Snapshot()
+	result := Dashboard{Source: source, Stats: stats.Scope(hub, device, time.Now())}
+	if stats != nil && stats.Details != nil {
+		result.HubID = stats.Details.HubID
+		result.Devices = stats.Details.Nodes
+	}
+	return result
+}
+
+// Get returns the current full analytics snapshot, tray summary, and recent notifications.
+func (s *Service) Get() View {
+	stats, source := s.state.Snapshot()
+	var alerts []notifications.Event
+	if s.alerts != nil {
+		alerts = s.alerts.History()
+	}
+	if alerts == nil {
+		alerts = []notifications.Event{}
+	}
+	if stats == nil {
+		return View{
+			Source:        source,
+			Ready:         false,
+			Limits:        usage.Limits{Providers: []usage.Provider{}},
+			Tray:          tray.Summarize(nil),
+			Notifications: alerts,
+		}
+	}
+	return View{
+		Source:        source,
+		Ready:         true,
+		Periods:       stats.Periods,
+		Limits:        stats.Limits,
+		Details:       stats.Details,
+		Tray:          tray.Summarize(stats),
+		Notifications: alerts,
+	}
+}
+
+// ClearNotifications empties the in-memory notification history.
+func (s *Service) ClearNotifications() {
+	if s.alerts != nil {
+		s.alerts.Clear()
+	}
+}

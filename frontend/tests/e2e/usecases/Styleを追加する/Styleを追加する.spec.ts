@@ -13,9 +13,9 @@ import type { FrameRequest, RecordedFrame } from '../../../../bindings/token-mon
 // Opens the desktop folder dialog, so it runs only when STYLE_E2E=1. The development
 // build in bin/ is required: the production build has no remote debugging port.
 const root = resolve(import.meta.dirname, '../../../../..');
-const exe = join(root, 'bin', process.platform === 'win32' ? 'token-monitor-turzx.exe' : 'token-monitor-turzx');
+const exe = join(root, 'bin', process.platform === 'win32' ? 'token-dashboard.exe' : 'token-dashboard');
 const debugPort = '9471';
-const appID = 'io.github.nuitsjp.token-monitor-turzx';
+const appID = 'io.github.nuitsjp.token-dashboard';
 // CDP contexts belong to the native app and disappear during the restart under test.
 test.use({ trace: 'off' });
 
@@ -145,6 +145,8 @@ async function addStyle(page: Page, pid: number, action: 'ok' | 'cancel', folder
   const dialog = finished(chooseFolder(pid, action, folder));
   const clicked = page.getByRole('button', { name: 'Add style' }).click({ timeout: 90_000 });
   await Promise.all([clicked, dialog]);
+  // The native dialog can return before copying and catalog refresh have completed.
+  await expect(page.getByRole('button', { name: 'Add style' })).toBeEnabled({ timeout: 30_000 });
 }
 
 async function openStyles(page: Page) {
@@ -160,6 +162,8 @@ async function attach(): Promise<Page> {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
   const page = browser.contexts()[0]?.pages()[0];
   if (!page) throw new Error('desktop page did not open');
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
+  await page.getByRole('link', { name: 'Display', exact: true }).click();
   return page;
 }
 
@@ -194,7 +198,7 @@ function stats(remaining: number) {
 for (const small of [true, false]) test(`外部スタイルを取り込み、適用と再起動で復元する (${small ? '3.5' : '9.2'}インチ) @style-import`, async () => {
   test.skip(process.env.STYLE_E2E !== '1' || process.platform !== 'win32', 'native folder dialog; node scripts/run.mjs test:styles');
   test.setTimeout(240_000);
-  expect(powershell('@(Get-Process token-monitor-turzx -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
+  expect(powershell('@(Get-Process token-dashboard -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
   const work = mkdtempSync(join(tmpdir(), 'turzx-add-style-e2e-'));
   const dataDir = join(work, 'data');
   const selected = small ? samples : largeStyles;
@@ -328,7 +332,10 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       await expect(page.getByRole('alert', { name: 'INVALID' })).toContainText('This folder is not a valid style.');
       await addStyle(page, pid, 'ok', join(work, 'bad-image'));
       await expect(page.getByRole('alert', { name: 'INVALID' })).toContainText('This folder is not a valid style.');
-      await addStyle(page, pid, 'ok', join(dataDir, 'styles', selected[0].id));
+      // Re-import a separate folder with the same ID, as a user would.
+      const duplicate = join(work, 'duplicate');
+      cpSync(join(dataDir, 'styles', selected[0].id), duplicate, { recursive: true });
+      await addStyle(page, pid, 'ok', duplicate);
       await expect(page.getByRole('alert', { name: 'DUPLICATE' })).toContainText('This style id is already defined.');
       expect(stored()).toEqual(ids);
       expect(saved()).toEqual(before);

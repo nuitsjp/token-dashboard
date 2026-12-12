@@ -1,13 +1,91 @@
-.shell { height: 100vh; overflow: hidden; display: grid; grid-template-columns: 180px 1fr; background: var(--mantine-color-dark-7); }
-.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 4px; padding: 18px 12px; background: var(--mantine-color-dark-8); border-right: 1px solid rgba(255, 255, 255, 0.07); }
-.side :global(.mantine-NavLink-root) { border-radius: 10px; color: var(--mantine-color-dark-1); }
-.side :global(.mantine-NavLink-root[data-active]) { background: rgba(116, 102, 224, 0.16); color: #fff; }
-.side :global(.mantine-NavLink-root[data-active]) :global(.mantine-NavLink-section) { color: #7466e0; }
-.side :global(.mantine-NavLink-section) { color: var(--mantine-color-dark-2); }
-.version { margin-top: auto; padding: 12px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
-.main { display: flex; flex-direction: column; height: 100vh; overflow-y: auto; padding: 28px 36px; max-width: 1120px; width: 100%; margin: 0 auto; min-width: 0; }
+.shell {
+  height: 100vh;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 202px minmax(0, 1fr);
+  background: var(--mantine-color-dark-7);
+}
+.side {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  gap: 4px;
+  padding: 20px 12px;
+  background: #101419;
+  border-right: 1px solid #ffffff10;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 8px 10px;
+  letter-spacing: -.035em;
+  color: #f3f7fa;
+  font-size: 15px;
+  font-weight: 660;
+}
+.group {
+  margin: 22px 12px 5px;
+  font-size: 10px;
+  font-weight: 650;
+  color: #85909f;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+.side :global(.mantine-NavLink-root), .mini {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 8px;
+  color: #bec6d0;
+  padding: 10px 12px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.side :global(.mantine-NavLink-root[aria-current="page"]) {
+  background: #53d4ad1a;
+  color: #75dfbe;
+}
+.side :global(.mantine-NavLink-section) { margin-right: 11px; }
+.mini {
+  gap: 11px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.mini:disabled { opacity: .5; cursor: default; }
+.mini:enabled:hover, .side :global(.mantine-NavLink-root:not([aria-current]):hover) { background: #ffffff0a; color: #eef4f7; }
+.toggle { margin-left: auto; width: 26px; height: 16px; border-radius: 10px; padding: 3px; background: #424b58; }
+.toggle::after { display: block; height: 10px; width: 10px; border-radius: 50%; background: #e6edf3; content: ''; }
+.mini[aria-pressed=true] .toggle { background: #53d4ad; }
+.mini[aria-pressed=true] .toggle::after { transform: translateX(10px); background: #12241f; }
+.version { margin-top: auto; padding: 16px 12px 0; border-top: 1px solid #ffffff12; }
+.main {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 24px clamp(16px, 2.3vw, 40px);
+  max-width: 1420px;
+  width: 100%;
+  margin: 0 auto;
+  min-width: 0;
+}
 .page { flex: 1; min-height: 0; }
 .page > :not(.content) { flex-shrink: 0; }
-.content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-@media(max-width: 760px) { .shell { grid-template-columns: 1fr; height: auto; overflow: visible; } .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; } .version { display: none; } .main { padding: 16px; height: auto; } }
-body { margin: 0; } button, a, input, textarea { -webkit-app-region: no-drag; }
+.content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; scrollbar-width: thin; }
+@media(max-width: 860px) {
+  .shell { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .side { flex-direction: row; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid #ffffff10; }
+  .brand, .version, .group { display: none; }
+  .side :global(.mantine-NavLink-root), .mini { flex: 1 0 auto; width: auto; padding: 6px 8px; min-height: 34px; font-size: 13px; }
+  .side :global(.mantine-NavLink-section) { margin-right: 6px; }
+  .main { padding: 14px; height: 100%; }
+  .mini { gap: 6px; }
+}
+@media(max-width: 570px) {
+  .side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 6px; }
+  .mini svg { display: none; }
+  .side :global(.mantine-NavLink-root), .mini { padding-inline: 6px; font-size: 12px; }
+}

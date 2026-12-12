@@ -15,12 +15,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"token-monitor-turzx/internal/appstate"
 	"token-monitor-turzx/internal/fault"
 )
 
 const ProgressEvent = "updates:progress"
+
+const updateCheckInterval = 6 * time.Hour
 
 type Config struct {
 	AppID, Version, Arch, Source, PublicKey, CacheDir string
@@ -36,18 +39,19 @@ type Status struct {
 	Total      int64  `json:"total"`
 }
 type Service struct {
-	cfg         Config
-	mu          sync.Mutex
-	busy        bool
-	manifest    *Manifest
-	staged      string
-	status      Status
-	client      *http.Client
-	state       *appstate.State
-	logger      *slog.Logger
-	publish     func(string, any)
-	launch      func(string) error
-	approveQuit func()
+	cfg           Config
+	mu            sync.Mutex
+	busy          bool
+	manifest      *Manifest
+	staged        string
+	status        Status
+	client        *http.Client
+	state         *appstate.State
+	logger        *slog.Logger
+	publish       func(string, any)
+	launch        func(string) error
+	approveQuit   func()
+	readyNotified string
 }
 
 func New(cfg Config, state *appstate.State, logger *slog.Logger, publish func(string, any), launch func(string) error, approveQuit func()) *Service {
@@ -72,6 +76,27 @@ func (s *Service) report(phase string, downloaded, total int64) {
 	s.mu.Unlock()
 	s.publish(ProgressEvent, status)
 }
+
+func (s *Service) replaceStatus(status Status) {
+	s.mu.Lock()
+	s.status = status
+	s.mu.Unlock()
+	s.publish(ProgressEvent, status)
+}
+
+func removeStage(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+	_ = os.Remove(filepath.Dir(path))
+}
+
+func sameInstaller(a, b Manifest) bool {
+	return a.AppID == b.AppID && a.Version == b.Version && a.OS == b.OS && a.Arch == b.Arch &&
+		a.Filename == b.Filename && a.Size == b.Size && strings.EqualFold(a.SHA256, b.SHA256)
+}
+
 func (s *Service) Check(ctx context.Context) (status Status, err error) {
 	defer func() { err = fault.Boundary(s.logger, "updates.check", err) }()
 	release, err := s.acquire()
@@ -82,10 +107,29 @@ func (s *Service) Check(ctx context.Context) (status Status, err error) {
 	if s.cfg.Source == "" || s.cfg.PublicKey == "" {
 		return status, fault.New("UPDATE_NOT_CONFIGURED", "更新元と公開鍵が設定されていません。")
 	}
-	s.report("checking", 0, 0)
+	s.mu.Lock()
+	previousStatus := s.status
+	previousStage := s.staged
+	var previousManifest *Manifest
+	if s.manifest != nil {
+		m := *s.manifest
+		previousManifest = &m
+	}
+	s.mu.Unlock()
+	if previousStatus.Phase != "ready" {
+		s.report("checking", 0, 0)
+	}
 	defer func() {
 		if err != nil {
-			s.report("failed", 0, 0)
+			// A transient check failure must not hide an installer that was
+			// already verified and staged. Apply performs the final hash check.
+			ready := previousStatus.Phase == "ready" && previousManifest != nil && previousStage != "" &&
+				verifyInstaller(previousStage, previousManifest) == nil
+			if ready {
+				s.replaceStatus(previousStatus)
+			} else {
+				s.report("failed", 0, 0)
+			}
 		}
 	}()
 	key, err := base64.StdEncoding.DecodeString(s.cfg.PublicKey)
@@ -113,18 +157,27 @@ func (s *Service) Check(ctx context.Context) (status Status, err error) {
 	if err != nil {
 		return status, err
 	}
+	keepReady := previousStatus.Phase == "ready" && previousManifest != nil && previousStage != "" &&
+		sameInstaller(*previousManifest, m) && verifyInstaller(previousStage, &m) == nil
 	s.mu.Lock()
-	s.status = Status{Configured: true, Available: cmp > 0, Version: m.Version, Notes: m.Notes, Phase: "checked"}
 	s.manifest = &m
-	// A new check invalidates any earlier staged installer.
 	oldStage := s.staged
 	s.staged = ""
-	status = s.status
-	s.mu.Unlock()
-	if oldStage != "" {
-		os.Remove(oldStage)
-		os.Remove(filepath.Dir(oldStage))
+	keptStage := ""
+	status = Status{Configured: true, Available: cmp > 0, Version: m.Version, Notes: m.Notes, Phase: "checked"}
+	if keepReady {
+		status.Phase = "ready"
+		status.Downloaded = m.Size
+		status.Total = m.Size
+		s.staged = previousStage
+		keptStage = previousStage
 	}
+	s.status = status
+	s.mu.Unlock()
+	if oldStage != "" && oldStage != keptStage {
+		removeStage(oldStage)
+	}
+	s.publish(ProgressEvent, status)
 	return status, nil
 }
 func (s *Service) Download(ctx context.Context) (status Status, err error) {
@@ -137,9 +190,30 @@ func (s *Service) Download(ctx context.Context) (status Status, err error) {
 	s.mu.Lock()
 	m := s.manifest
 	available := s.status.Available
+	current := s.status
+	staged := s.staged
 	s.mu.Unlock()
 	if m == nil || !available {
 		return status, fault.New("UPDATE_NOT_CHECKED", "先に新版の有無を確認してください。")
+	}
+	if current.Phase == "ready" && staged != "" && verifyInstaller(staged, m) == nil {
+		return current, nil
+	}
+	if current.Phase == "ready" && staged != "" {
+		// Do not retain a staged file that no longer matches its signed
+		// manifest. A fresh download below will be verified before staging.
+		s.mu.Lock()
+		if s.staged == staged {
+			s.staged = ""
+			current = s.status
+			current.Phase = "checked"
+			current.Downloaded = 0
+			current.Total = 0
+			s.status = current
+		}
+		s.mu.Unlock()
+		removeStage(staged)
+		s.publish(ProgressEvent, current)
 	}
 	if err = os.MkdirAll(s.cfg.CacheDir, 0700); err != nil {
 		return status, err
@@ -213,20 +287,29 @@ func (s *Service) Download(ctx context.Context) (status Status, err error) {
 	s.staged = path
 	s.mu.Unlock()
 	if previous != "" {
-		os.Remove(previous)
-		os.Remove(filepath.Dir(previous))
+		removeStage(previous)
 	}
 	s.report("ready", copied, m.Size)
 	return s.GetStatus(), nil
 }
 
-// Run checks once for a newer release and stages its installer in the
-// background. A failure is only logged; the next startup checks again.
-func Run(ctx context.Context, s *Service, onReady func(version string)) {
-	// Leftovers from a download interrupted by exit are never trusted.
-	os.RemoveAll(s.cfg.CacheDir)
+func (s *Service) notifyReady(version string, onReady func(string)) {
+	if onReady == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.readyNotified == version {
+		s.mu.Unlock()
+		return
+	}
+	s.readyNotified = version
+	s.mu.Unlock()
+	onReady(version)
+}
+
+func runOnce(ctx context.Context, s *Service, onReady func(version string)) {
 	status, err := s.Check(ctx)
-	if err == nil && status.Available {
+	if err == nil && status.Available && status.Phase != "ready" {
 		status, err = s.Download(ctx)
 	}
 	if err != nil {
@@ -234,8 +317,35 @@ func Run(ctx context.Context, s *Service, onReady func(version string)) {
 		return
 	}
 	if status.Phase == "ready" {
-		onReady(status.Version)
+		s.notifyReady(status.Version, onReady)
 	}
+}
+
+// runWithTicker is kept separate so tests can drive the six-hour loop with a
+// virtual ticker instead of waiting for wall-clock time.
+func runWithTicker(ctx context.Context, s *Service, onReady func(version string), ticks <-chan time.Time) {
+	// Leftovers from a download interrupted by exit are never trusted.
+	os.RemoveAll(s.cfg.CacheDir)
+	runOnce(ctx, s, onReady)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-ticks:
+			if !ok || ctx.Err() != nil {
+				return
+			}
+			runOnce(ctx, s, onReady)
+		}
+	}
+}
+
+// Run checks at startup and every six hours thereafter, staging a verified
+// installer in the background. Applying an update remains an explicit action.
+func Run(ctx context.Context, s *Service, onReady func(version string)) {
+	ticker := time.NewTicker(updateCheckInterval)
+	defer ticker.Stop()
+	runWithTicker(ctx, s, onReady, ticker.C)
 }
 func (s *Service) Apply() (err error) {
 	defer func() { err = fault.Boundary(s.logger, "updates.apply", err) }()
@@ -263,17 +373,7 @@ func (s *Service) Apply() (err error) {
 	}()
 	// Check again immediately before execution; a successful download is not a
 	// permanent trust decision about a mutable file on disk.
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, m.Size+1))
-	f.Close()
-	if err != nil {
-		return err
-	}
-	if n != m.Size || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), m.SHA256) {
+	if err = verifyInstaller(path, m); err != nil {
 		s.report("untrusted", 0, m.Size)
 		return fault.New("UPDATE_UNTRUSTED", "適用前の再検証に失敗しました。")
 	}
@@ -285,5 +385,22 @@ func (s *Service) Apply() (err error) {
 	}
 	s.report("handed-off", m.Size, m.Size)
 	s.approveQuit()
+	return nil
+}
+
+func verifyInstaller(path string, m *Manifest) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, m.Size+1))
+	if err != nil {
+		return err
+	}
+	if n != m.Size || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), m.SHA256) {
+		return errors.New("installer size or hash changed")
+	}
 	return nil
 }

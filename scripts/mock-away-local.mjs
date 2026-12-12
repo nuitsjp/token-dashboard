@@ -24,7 +24,7 @@ write('clients.json', { clients: [{ client: 'claude', sessionsPath: join(dataDir
 write('cursor.json', { synced: false, rows: 0, error: 'Not authenticated' });
 const result = spawnSync('go', ['test', '-c', '-o', join(runDir, 'tokscale.exe'), './internal/localusage'], { cwd: root, stdio: 'inherit', windowsHide: true });
 if (result.error || result.status !== 0) { rmSync(runDir, { recursive: true, force: true }); throw result.error ?? new Error('Cannot build the external CLI fixture'); }
-copyFileSync(join(root, 'bin/token-monitor-turzx-server.exe'), join(runDir, 'server.exe'));
+copyFileSync(join(root, 'bin/token-dashboard-server.exe'), join(runDir, 'server.exe'));
 const home = join(runDir, 'home');
 mkdirSync(home);
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/(_HOME|_DIR|_PATH)$|^(XDG_|CODEX|CLAUDE|TOKSCALE)/i.test(name)));

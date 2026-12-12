@@ -28,7 +28,7 @@ func (c *recordingOutputConnection) Restart() error {
 func (c *recordingOutputConnection) Close() error { c.events <- c.id + ":close"; return nil }
 
 func TestOutputRestartsOnlyWhenTheDeviceChanges(t *testing.T) {
-	for _, scenario := range []string{"no replacement image", "old generation", "stale presence", "new image", "restart fails", "same device", "disconnected"} {
+	for _, scenario := range []string{"no replacement image", "old generation", "stale presence", "new image", "restart fails", "same device", "disconnected", "automatic target unplugged", "disconnected with pending image"} {
 		t.Run(scenario, func(t *testing.T) {
 			const oldID = `USB\VID_1CBE&PID_0092\OLD`
 			const newID = `USB\VID_1CBE&PID_0092\NEW`
@@ -65,16 +65,20 @@ func TestOutputRestartsOnlyWhenTheDeviceChanges(t *testing.T) {
 			expect(oldID + ":send")
 			mu.Lock()
 			config.Generation++
-			if scenario != "same device" && scenario != "disconnected" {
-				config.TargetID = newID
-			}
-			if scenario == "disconnected" {
+			switch scenario {
+			case "automatic target unplugged":
+				config.TargetID = ""
 				config.TargetConnected = false
+			case "disconnected", "disconnected with pending image":
+				config.TargetConnected = false
+			case "same device":
+			default:
+				config.TargetID = newID
 			}
 			next := Frame{Request: presentationRequest(config, 0), OutputFormat: "jpeg"}
 			mu.Unlock()
 			switch scenario {
-			case "no replacement image", "disconnected":
+			case "no replacement image", "disconnected", "automatic target unplugged":
 				ticks <- time.Now()
 			case "old generation", "same device":
 				// The old image must be discarded without losing the old device connection.
@@ -100,11 +104,11 @@ func TestOutputRestartsOnlyWhenTheDeviceChanges(t *testing.T) {
 				mu.Unlock()
 				ticks <- time.Now()
 			}
-			if scenario != "disconnected" {
+			if config.TargetConnected {
 				expect(oldID + ":restart")
 			}
 			expect(oldID + ":close")
-			if scenario == "disconnected" {
+			if !config.TargetConnected {
 				return
 			}
 			if scenario != "new image" && scenario != "restart fails" {

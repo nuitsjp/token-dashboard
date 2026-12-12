@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildTokscale } from '../native/tokscale/build.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root);
 const windows = process.platform === 'win32';
@@ -15,14 +16,7 @@ const overrides = [['buildVersion', process.env.BUILD_APP_VERSION], ['buildUpdat
 if (process.env.BUILD_APP_VERSION) app.version = process.env.BUILD_APP_VERSION;
 const arch = process.env.GOARCH || (process.arch === 'arm64' ? 'arm64' : 'amd64');
 const target = resolve('bin', app.executable);
-const server = resolve('bin', 'token-monitor-turzx-server' + (windows ? '.exe' : ''));
-function bundleTokscale() {
-  if (!windows) return;
-  const platform = arch === 'amd64' ? 'x64' : 'arm64';
-  const source = resolve('frontend', 'node_modules', '@tokscale', `cli-win32-${platform}-msvc`, 'bin', 'tokscale.exe');
-  if (!existsSync(source)) throw new Error(`tokscale ${platform} がありません。node scripts/run.mjs setup を実行してください。`);
-  copyFileSync(source, resolve('bin', 'tokscale.exe'));
-}
+const server = resolve('bin', 'token-dashboard-server' + (windows ? '.exe' : ''));
 function bundleResvg() {
   if (!windows) return;
   const target = resolve('bin', 'resvg.dll');
@@ -55,9 +49,14 @@ function check() {
 try {
   check(); mkdirSync('bin', { recursive: true });
   const command = process.argv[2];
-  if (command === 'desktop' || command === 'desktop-dev') {
+  if (command === 'tokscale') {
+    if (!windows) throw new Error('The Windows tokscale build must be run on Windows.');
+    buildTokscale(arch);
+  } else if (command === 'test-tokscale') {
+    if (windows) buildTokscale(arch, true);
+  } else if (command === 'desktop' || command === 'desktop-dev') {
     if (!windows) throw new Error('Windows desktop build must be run on Windows.');
-    bundleTokscale();
+    buildTokscale(arch);
     bundleResvg();
     const production = command === 'desktop';
     // Identity and version come from app.json; the manifest file is a template.
@@ -66,8 +65,16 @@ try {
     run(cli, ['generate', 'syso', '-manifest', 'bin/app.manifest', '-icon', 'build/windows/app.ico', '-arch', arch, '-out', `rsrc_windows_${arch}.syso`]);
     const ldflags = ['-H windowsgui', ...overrides.map(([name, value]) => `-X 'main.${name}=${value}'`)].join(' ');
     run('go', ['build', '-trimpath', ...(production ? ['-tags', 'production'] : []), '-ldflags', ldflags, '-o', target, '.'], { env: { ...process.env, GOOS: 'windows', GOARCH: arch, CGO_ENABLED: '0' } });
+  } else if (command === 'agent') {
+    const goos = process.env.GOOS || (windows ? 'windows' : process.platform);
+    const ext = goos === 'windows' ? '.exe' : '';
+    const agentTarget = resolve('bin', `token-dashboard-agent${ext}`);
+    const ldflags = [`-X 'main.buildVersion=${app.version}'`].join(' ');
+    run('go', ['build', '-trimpath', '-ldflags', ldflags, '-o', agentTarget, './cmd/token-dashboard-agent'], {
+      env: { ...process.env, GOOS: goos, GOARCH: arch, CGO_ENABLED: '0' },
+    });
   } else if (command === 'server') {
-    bundleTokscale();
+    if (windows) buildTokscale(arch);
     bundleResvg();
     run('go', ['build', '-trimpath', '-tags', 'server,production', '-o', server, '.'], { env: { ...process.env, CGO_ENABLED: '0' } });
   } else if (command === 'run' || command === 'run-server') {

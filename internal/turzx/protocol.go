@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/des"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"time"
@@ -19,7 +20,10 @@ const (
 )
 
 var (
-	desKey      = []byte("slv3tuzx")
+	// ErrSyncEcho means the panel's startup terminal echoed the sync request.
+	ErrSyncEcho = errors.New("TURZX sync echoed during startup")
+
+	desKey       = []byte("slv3tuzx")
 	desCipher, _ = des.NewCipher(desKey)
 )
 
@@ -42,6 +46,11 @@ func packet(command byte, payload []byte, now time.Time) ([]byte, uint32) {
 }
 
 func checkResponse(command byte, timestamp uint32, response []byte) error {
+	// Until the panel is ready, its terminal can echo control bytes in
+	// caret notation (^C, ^\, ^Z). These bytes never acknowledge a command.
+	if command == cmdSync && len(response) >= 2 && response[0] == '^' && response[1] >= '?' && response[1] <= '_' {
+		return fmt.Errorf("%w: % X", ErrSyncEcho, response[:min(len(response), 16)])
+	}
 	if len(response) < 6 || response[0] != command || response[1] != 0xC8 ||
 		binary.LittleEndian.Uint32(response[2:]) != timestamp {
 		return fmt.Errorf("unexpected TURZX response to command %d: % X", command, response[:min(len(response), 16)])

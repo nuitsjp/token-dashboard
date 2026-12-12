@@ -8,6 +8,9 @@ export default defineConfig({
       ignoreDefaultArgs: process.env.PLAYWRIGHT_IGNORE_DISABLE_EXTENSIONS === '1' ? ['--disable-extensions'] : undefined,
     },
   },
-  webServer: { command: 'node ../scripts/e2e-server.mjs', url: 'http://127.0.0.1:34115/health', reuseExistingServer: false, timeout: 60_000 },
+  // Native tests launch their own desktop app. A web server would also lock bin/tokscale.exe.
+  webServer: process.env.DESKTOP_E2E === '1' || process.env.STYLE_E2E === '1' ? undefined : {
+    command: 'node ../scripts/e2e-server.mjs', url: 'http://127.0.0.1:34115/health', reuseExistingServer: false, timeout: 60_000,
+  },
   reporter: [['list']], outputDir: 'test-results',
 });
