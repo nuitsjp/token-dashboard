@@ -584,6 +584,8 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 		case <-ch:
 			emit("usage:changed", nil)
 			evaluate()
+		case <-state.ConnectionChanged():
+			emit("connection:changed", nil)
 		case <-cfgChanged:
 			evaluate()
 		case now := <-ticker.C:

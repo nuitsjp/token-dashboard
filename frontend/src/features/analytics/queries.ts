@@ -1,15 +1,37 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Events } from '@wailsio/runtime';
 import * as Analytics from '@bindings/token-monitor-turzx/internal/analytics/service';
 
 export const analyticsKey = ['analytics'] as const;
 
-export const getConnection = (generation: number) =>
-  queryOptions({
-    queryKey: [...analyticsKey, 'connection', generation],
+export function useConnection(generation: number, enabled: boolean) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!enabled) return;
+    const filter = { queryKey: ['connection', generation] };
+    // A reading and its connection status often arrive in the same frame.
+    let frame = 0;
+    const refresh = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        // An initial request in progress can predate the event, even with no cached data.
+        void client.cancelQueries(filter);
+        void client.invalidateQueries(filter);
+      });
+    };
+    const offUsage = Events.On('usage:changed', refresh);
+    const offLink = Events.On('connection:changed', refresh);
+    return () => { cancelAnimationFrame(frame); offUsage(); offLink(); };
+  }, [client, enabled, generation]);
+  return useQuery({
+    queryKey: ['connection', generation],
     queryFn: () => Analytics.GetConnection(),
-    refetchInterval: 2_000,
+    enabled,
+    refetchOnWindowFocus: true,
   });
+}
 
 export const getDashboard = (hub: string, device: string) =>
   queryOptions({

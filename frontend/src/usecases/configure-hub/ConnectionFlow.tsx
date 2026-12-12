@@ -1,7 +1,6 @@
 import { useRef } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import type { Connection } from '@bindings/token-monitor-turzx/internal/usage/models';
-import { getConnection } from '../../features/analytics/queries';
+import { useConnection } from '../../features/analytics/queries';
 import { formatTokens } from '../../features/analytics/metrics';
 import { SwitchButton } from '../../shared/SwitchButton';
 import type { Draft } from './SettingsDraft';
@@ -164,7 +163,7 @@ function flowDescription(draft: Draft) {
 
 export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }) {
   const { connectionDirty: preview, hubEnabled: host, upstreamEnabled: send, collectorEnabled: collect } = draft;
-  const query = useQuery({ ...getConnection(draft.saved.generation), enabled: !preview });
+  const query = useConnection(draft.saved.generation, !preview);
   const data = !preview && !query.isError && query.data?.source === draft.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
   function replay() {
@@ -179,7 +178,7 @@ export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }
   const localLabel = host ? 'Built-in Hub' : 'This PC only';
   const sending = host ? 'Forward to an upstream Hub' : send && !collect ? 'Forward stored usage' : 'Send this PC’s usage to a Hub';
   const example = preview && !host && !(remote && send && !draft.sameHub) && (!send || collect);
-  const diagramKey = [remote, host, send, collect, draft.sameHub, preview, data?.readOK, data?.sendOK].join('-');
+  const diagramKey = [remote, host, send, collect, draft.sameHub, preview].join('-');
   return <section className={styles.flow} aria-label="Usage flow">
     <div className={styles.controls}>
       <div>

@@ -478,19 +478,21 @@ func nodeStatus(lastSeen, now time.Time) string {
 
 // State is the in-memory latest Stats. Nil means no snapshot has arrived yet.
 type State struct {
-	mu      sync.Mutex
-	latest  *Stats
-	source  string
-	links   Connection
-	changed chan struct{}
-	subs    map[chan struct{}]struct{}
+	mu                sync.Mutex
+	latest            *Stats
+	source            string
+	links             Connection
+	connectionChanged chan struct{}
+	changed           chan struct{}
+	subs              map[chan struct{}]struct{}
 }
 
 func NewState() *State {
 	return &State{
-		source:  "Local",
-		changed: make(chan struct{}, 1),
-		subs:    make(map[chan struct{}]struct{}),
+		source:            "Local",
+		connectionChanged: make(chan struct{}, 1),
+		changed:           make(chan struct{}, 1),
+		subs:              make(map[chan struct{}]struct{}),
 	}
 }
 
