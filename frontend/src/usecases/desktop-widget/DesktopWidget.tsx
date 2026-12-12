@@ -247,8 +247,10 @@ function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
               if (heading) area.scrollBy({ top: area.clientHeight - heading.offsetHeight });
             }
           }}>
-          {below === 'end' ? 'Back to top' : below ? `${below} more ${below === 1 ? 'plan' : 'plans'}` : 'More limits'}
-          <Chevron />
+          <span>
+            {below === 'end' ? 'Back to top' : below ? `${below} more ${below === 1 ? 'plan' : 'plans'}` : 'More limits'}
+            <Chevron />
+          </span>
         </button>
       </>}
     </Panel>
