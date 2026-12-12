@@ -283,7 +283,15 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	}
 	nextRolesSec := prevRolesSec
 	if req.Roles != nil {
-		validatedRoles, updatedSec := validateRolesSave(req.Roles, origin, prevRolesSec, fields)
+		// Local forwarding can retain sharing only when its explicit destination
+		// matches the saved display Hub. Ignore the inactive display URL in req.
+		displayURL := origin
+		if req.Source == "Local" && req.Roles.UseDisplayHub {
+			if target, ok := parseOrigin(req.Roles.UpstreamURL); ok && target == conn.URL {
+				displayURL = target
+			}
+		}
+		validatedRoles, updatedSec := validateRolesSave(req.Roles, displayURL, prevRolesSec, fields)
 		next.Roles = &validatedRoles
 		nextRolesSec = updatedSec
 	}

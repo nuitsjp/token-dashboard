@@ -21,12 +21,13 @@ type DisplayChange = {
 };
 export const automatic = '__automatic__';
 
+function hubURL(value: string) {
+  return value.trim().replace(/\/$/, '');
+}
+
 function preferSharedHub(view: View) {
-  const target = view.roles?.upstreamUrl;
-  if (!target || view.roles?.useDisplayHub) return true;
-  // An actively configured pair of independent fields stays independent.
-  if (view.source === 'Hub' && view.roles.upstreamEnabled) return false;
-  return !view.url || view.url === target;
+  // Once both URLs are configured, only the user's choice links them.
+  return !view.url || !view.roles?.upstreamUrl || view.roles.useDisplayHub;
 }
 
 function useDraft(saved: View) {
@@ -50,10 +51,12 @@ function useDraft(saved: View) {
   const [upstreamToken, setUpstreamToken] = useState('');
   // Offer a single URL on first setup, but never silently redirect a configured sender.
   const [useDisplayHub, setUseDisplayHub] = useState(preferSharedHub(saved));
-  // Keep the separate URL draft intact. Local and disabled roles never use a hidden display edit.
+  const sameURL = !!url.trim() && hubURL(url) === hubURL(upstreamUrl);
+  // In Local mode keep the preference only for the saved pair, never a hidden display edit.
   const shared = source === 'Hub' && useDisplayHub;
+  const sharePreference = shared || (useDisplayHub && !!saved.url && hubURL(upstreamUrl) === saved.url);
   const destination = shared ? url : upstreamUrl;
-  const destinationChanged = destination.trim().replace(/\/$/, '') !== (saved.roles?.upstreamUrl ?? '');
+  const destinationChanged = hubURL(destination) !== (saved.roles?.upstreamUrl ?? '');
 
   const [pending, setPending] = useState<DisplayChange>({});
   const [done, setDone] = useState(false);
@@ -71,7 +74,7 @@ function useDraft(saved: View) {
     hubReadToken !== '' ||
     upstreamEnabled !== (saved.roles?.upstreamEnabled ?? false) ||
     (upstreamEnabled && (
-      shared !== (saved.roles?.useDisplayHub ?? false) ||
+      sharePreference !== (saved.roles?.useDisplayHub ?? false) ||
       destination !== (saved.roles?.upstreamUrl ?? '') ||
       upstreamToken !== ''
     ));
@@ -97,7 +100,7 @@ function useDraft(saved: View) {
       hubIngestToken: hubEnabled ? hubIngestToken : '',
       hubReadToken: hubEnabled ? hubReadToken : '',
       upstreamEnabled,
-      useDisplayHub: shared,
+      useDisplayHub: sharePreference,
       upstreamUrl: shared ? '' : upstreamUrl,
       upstreamToken: upstreamEnabled ? upstreamToken : '',
     } : undefined;
@@ -174,7 +177,7 @@ function useDraft(saved: View) {
     collectorEnabled, collectLimits, nodeId, nodeName,
     hubEnabled, hubId, hubListen, hubIngestToken, hubReadToken,
     upstreamEnabled, upstreamUrl, upstreamToken, shared, destinationChanged,
-    sameHub: source === 'Hub' && (shared || (!!url.trim() && url.trim().replace(/\/$/, '') === upstreamUrl.trim().replace(/\/$/, ''))),
+    sameHub: source === 'Hub' && (shared || sameURL),
     setCollectorEnabled: edit(setCollectorEnabled),
     setCollectLimits: edit(setCollectLimits),
     setNodeId: edit(setNodeId),
@@ -184,17 +187,13 @@ function useDraft(saved: View) {
     setHubListen: edit(setHubListen),
     setHubIngestToken: edit(setHubIngestToken),
     setHubReadToken: edit(setHubReadToken),
-    setUpstreamEnabled: edit((enabled: boolean) => {
-      if (enabled && !hubEnabled) setCollectorEnabled(true);
-      setUpstreamEnabled(enabled);
-    }),
+    setUpstreamEnabled: edit(setUpstreamEnabled),
     setUseDisplayHub: edit((value: boolean) => {
       changeDestination(value ? url : upstreamUrl);
       setUseDisplayHub(value);
     }),
     setUpstreamUrl: edit((value: string) => {
       changeDestination(value);
-      if (source === 'Local' && url && value !== url) setUseDisplayHub(false);
       setUpstreamUrl(value);
     }),
     setUpstreamToken: edit(setUpstreamToken),
@@ -207,7 +206,9 @@ function useDraft(saved: View) {
     widget: currentWidget,
     notifications: currentNotifications,
     setSource: edit((value: string) => {
-      if (upstreamEnabled && value === 'Local' && shared && !upstreamUrl) {
+      if (source === 'Local' && value === 'Hub' && url && upstreamUrl && !sameURL) {
+        setUseDisplayHub(false);
+      } else if (upstreamEnabled && value === 'Local' && shared && !upstreamUrl) {
         setUpstreamUrl(url);
       } else if (upstreamEnabled && value === 'Hub' && useDisplayHub && !url) {
         setURL(upstreamUrl);

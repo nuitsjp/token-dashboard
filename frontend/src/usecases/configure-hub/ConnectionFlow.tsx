@@ -176,7 +176,7 @@ export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }
   }
   const remote = draft.source === 'Hub';
   const localLabel = host ? 'Built-in Hub' : 'This PC only';
-  const sending = host ? 'Forward to an upstream Hub' : send && !collect ? 'Forward stored usage' : 'Send this PC’s usage to a Hub';
+  const sending = host ? 'Forward to an upstream Hub' : !collect ? 'Forward stored usage' : 'Send this PC’s usage to a Hub';
   const example = preview && !host && !(remote && send && !draft.sameHub) && (!send || collect);
   const diagramKey = [remote, host, send, collect, draft.sameHub, preview].join('-');
   return <section className={styles.flow} aria-label="Usage flow">

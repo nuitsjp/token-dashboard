@@ -249,6 +249,29 @@ func TestSharedHubKeepsSeparateTokensAndPinsForwardingDestination(t *testing.T) 
 	}
 }
 
+func TestLocalForwardingRetainsSharingOnlyForTheSavedDisplayHub(t *testing.T) {
+	s, path := newService(t, &[]turzx.Device{})
+	const url = "https://one.example.com"
+	roles := &RolesSave{UpstreamEnabled: true, UseDisplayHub: true, UpstreamToken: "send"}
+	if _, err := s.Save(SaveRequest{Source: "Hub", URL: url, Token: "read", Roles: roles}); err != nil {
+		t.Fatal(err)
+	}
+	roles.UpstreamToken, roles.UpstreamURL = "", url+"/"
+	local := SaveRequest{Source: "Local", URL: "https://unsaved.example.com", Roles: roles}
+	if _, err := s.Save(local); err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(path, "test.app", func() ([]turzx.Device, error) { return nil, nil }, slog.Default())
+	view, err := reopened.Get()
+	if err != nil || !view.Roles.UseDisplayHub || view.Roles.UpstreamURL != url || view.URL != url {
+		t.Fatalf("Local mode did not preserve the shared destination: %v", err)
+	}
+	roles.UpstreamURL = "https://other.example.com"
+	if fieldErrors(t, mustFail(t, reopened, local))["roles.upstreamUrl"] == "" {
+		t.Fatal("a different Local destination cannot use the saved display URL")
+	}
+}
+
 func TestExistingForwardingPairSurvivesConnectionEdits(t *testing.T) {
 	s, path := newService(t, &[]turzx.Device{})
 	const url = "https://shared.example.com"
