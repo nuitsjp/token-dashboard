@@ -133,6 +133,21 @@ func themeData(stats *usage.Stats, now time.Time, source string, page int) Theme
 	return data
 }
 
+// WidgetPlans keeps gauge ordering and pace warnings without the USB page limit.
+func WidgetPlans(limits usage.Limits, now time.Time) []ThemeContract {
+	plans := []ThemeContract{}
+	for _, p := range panels(limits) {
+		plan := ThemeContract{Provider: p.provider, Plan: p.plan}
+		for _, c := range p.circles {
+			for _, w := range c.windows {
+				plan.Windows = append(plan.Windows, themeWindow(w, now))
+			}
+		}
+		plans = append(plans, plan)
+	}
+	return plans
+}
+
 func themeWindow(w usage.Window, now time.Time) ThemeWindow {
 	window := ThemeWindow{
 		ID: w.Kind + "/" + w.Label, Label: w.Label, Tone: "normal", PercentText: "—",

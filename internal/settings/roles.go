@@ -90,6 +90,8 @@ type WidgetConfig struct {
 	View    string `json:"view"`
 	X       *int   `json:"x,omitempty"`
 	Y       *int   `json:"y,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
 }
 
 // NotificationConfig controls Windows native alert rules.
@@ -398,9 +400,8 @@ func WidgetSetting(s *Service) WidgetConfig {
 	return widgetOf(saved)
 }
 
-// SaveWidgetPosition runs after a native drag. It only changes placement, so
-// other settings and the running collector don't need to be refreshed.
-func SaveWidgetPosition(s *Service, x, y int) error {
+// SaveWidgetBounds updates native geometry without restarting any roles.
+func SaveWidgetBounds(s *Service, x, y, width, height int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	saved, _, err := s.read()
@@ -408,10 +409,17 @@ func SaveWidgetPosition(s *Service, x, y int) error {
 		return err
 	}
 	w := widgetOf(saved)
-	if !w.Enabled || (w.X != nil && w.Y != nil && *w.X == x && *w.Y == y) {
+	if !w.Enabled {
+		return nil
+	}
+	if w.Mode == "theme" {
+		width, height = w.Width, w.Height
+	}
+	if w.X != nil && w.Y != nil && *w.X == x && *w.Y == y && w.Width == width && w.Height == height {
 		return nil
 	}
 	w.X, w.Y = &x, &y
+	w.Width, w.Height = width, height
 	saved.Widget = &w
 	return s.write(saved)
 }

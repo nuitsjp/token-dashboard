@@ -54,29 +54,29 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(true);
 
       await page.goto(`${server.url}/#/widget`);
-      await page.setViewportSize({ width: 300, height: 548 });
+      await page.setViewportSize({ width: 304, height: 388 });
       await expect(page.getByRole('navigation', { name: 'Menu' })).toHaveCount(0);
       const widget = page.getByLabel('Desktop widget', { exact: true });
       await expect(widget).toContainText('$0.95');
       await expect(widget).toContainText('68%');
       await expect(widget.getByText('68%', { exact: true })).toBeInViewport({ ratio: 1 });
-      expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(548);
+      expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(388);
       for (const [view, value] of [['Usage', '$0.95'], ['Limits', '68%'], ['Devices', 'Test Node']]) {
-        await page.getByRole('tab', { name: view }).click();
-        await expect(page.getByRole('tabpanel')).toContainText(value);
-        await expect(page.getByRole('tabpanel').getByText(value, { exact: true })).toBeInViewport({ ratio: 1 });
+        await page.getByRole('combobox', { name: 'Widget view' }).selectOption(view.toLowerCase());
+        await expect(page.getByRole('main')).toContainText(value);
+        await expect(page.getByRole('main').getByText(value, { exact: true })).toBeInViewport({ ratio: 1 });
         if (view === 'Limits') {
-          const color = await page.getByRole('tabpanel').getByText('68%', { exact: true }).evaluate(el => {
+          const color = await page.getByRole('main').getByText('68%', { exact: true }).evaluate(el => {
             const style = getComputedStyle(el);
             return { foreground: style.color, background: style.backgroundColor };
           });
           expect(color.foreground).not.toBe(color.background);
         }
         await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.view).toBe(view.toLowerCase());
-        expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([300, 548]);
+        expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([304, 388]);
       }
       await page.reload();
-      await expect(page.getByRole('tab', { name: 'Devices' })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('combobox', { name: 'Widget view' })).toHaveValue('devices');
       await page.setViewportSize({ width: 1280, height: 720 });
     });
 

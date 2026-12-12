@@ -301,6 +301,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		// coordinates from before the last drag when it saves a tab change.
 		current := widgetOf(saved)
 		w.X, w.Y = current.X, current.Y
+		w.Width, w.Height = current.Width, current.Height
 		if w.Mode == "" {
 			w.Mode = "compact"
 		}

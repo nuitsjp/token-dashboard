@@ -16,60 +16,31 @@ const mocks = vi.hoisted(() => {
     }),
   };
   const analytics = {
-    source: 'Local',
-    ready: true,
-    periods: {
-      today: { totalTokens: 64_000, costUsd: 0.95 },
-      month: { totalTokens: 320_000, costUsd: 8.5 },
-      allTime: { totalTokens: 900_000, costUsd: 24 },
-    },
-    limits: {
-      providers: [
-        {
-          provider: 'Claude with a deliberately long provider name',
-          accountLabel: 'work@example.com',
-          planLabel: 'Max',
-          windows: [{ kind: 'session', label: 'Long session window', showMeter: true, remainingPercent: 68, usedPercent: 32, resetsAt: null, windowMinutes: 300 }],
-        },
-        {
-          provider: 'OpenAI',
-          accountLabel: 'team@example.com',
-          planLabel: 'Team',
-          windows: [{ kind: 'weekly', label: 'Week', showMeter: true, remainingPercent: 42, usedPercent: 58, resetsAt: null, windowMinutes: 10_080 }],
-        },
-      ],
-    },
-    details: {
-      generatedAt: '2026-12-12T00:00:00Z',
-      nodes: [
-        {
-          nodeId: 'workstation-a', nodeName: 'A workstation with a long display name', timezone: 'Asia/Tokyo', via: null,
-          updatedAt: '2026-12-12T00:00:00Z', lastSeenAt: '2026-12-12T00:00:00Z', status: 'online',
-          todayTokens: 64_000, todayCostUsd: 0.95, monthTokens: 320_000, monthCostUsd: 8.5, allTimeTokens: 900_000, allTimeCostUsd: 24,
-        },
-        {
-          nodeId: 'laptop-b', nodeName: 'Laptop B', timezone: 'Asia/Tokyo', via: ['hub'],
-          updatedAt: '2026-12-12T00:00:00Z', lastSeenAt: '2026-12-11T23:55:00Z', status: 'offline',
-          todayTokens: 1_000, todayCostUsd: 0.02, monthTokens: 4_000, monthCostUsd: 0.1, allTimeTokens: 8_000, allTimeCostUsd: 0.2,
-        },
-      ],
-      daily: [
-        { date: '2026-12-10', tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, reasoning: 0 }, costUsd: 0.1 },
-        { date: '2026-12-11', tokens: { input: 3, output: 4, cacheRead: 5, cacheWrite: 6, reasoning: 0 }, costUsd: 0.2 },
-      ],
-      models: null,
-      clients: null,
-      tokens: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1, reasoning: 0 },
-      cacheHitRate: 25,
-      burnRate: { tokensPerMin: 240, costUsdPerHour: 0.18, windowMinutes: 10, computedAt: '2026-12-12T00:00:00Z' },
-      onlineNodes: 1,
-      totalNodes: 2,
-    },
+    plans: [{
+      provider: 'Claude with a deliberately long provider name', plan: 'Max',
+      windows: [{ id: 'session', label: 'Long session window', remainingPercent: 68, percentText: '68%', tone: 'warning', resetText: '4h 55m' }],
+    }],
+    nodes: [
+      {
+        nodeId: 'workstation-a', nodeName: 'A workstation with a long display name', timezone: 'Asia/Tokyo', via: null,
+        updatedAt: '2026-12-12T00:00:00Z', lastSeenAt: '2026-12-12T00:00:00Z', status: 'online',
+        todayTokens: 64_000, todayCostUsd: 0.95, monthTokens: 320_000, monthCostUsd: 8.5, allTimeTokens: 900_000, allTimeCostUsd: 24,
+      },
+      {
+        nodeId: 'laptop-b', nodeName: 'Laptop B', timezone: 'Asia/Tokyo', via: ['hub'],
+        updatedAt: '2026-12-12T00:00:00Z', lastSeenAt: '2026-12-11T23:55:00Z', status: 'offline',
+        todayTokens: 1_000, todayCostUsd: 0.02, monthTokens: 4_000, monthCostUsd: 0.1, allTimeTokens: 8_000, allTimeCostUsd: 0.2,
+      },
+    ],
+    daily: [
+      { date: '2026-12-10', tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, reasoning: 0 }, costUsd: 0.1 },
+      { date: '2026-12-11', tokens: { input: 3, output: 4, cacheRead: 5, cacheWrite: 6, reasoning: 0 }, costUsd: 0.2 },
+    ],
+    burnRate: { tokensPerMin: 240, costUsdPerHour: 0.18 },
     tray: {
       ready: true, todayTokens: 64_000, todayCostUsd: 0.95, monthTokens: 320_000, monthCostUsd: 8.5,
       worstLimitLabel: 'Long session window', worstLimitRemaining: 68, severity: 'ok', onlineNodes: 1, totalNodes: 2, tooltip: 'ok',
     },
-    notifications: [],
   };
   return { settings, draft, analytics, emit: vi.fn() };
 });
@@ -77,7 +48,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('@wailsio/runtime', () => ({ Events: { Emit: mocks.emit } }));
 vi.mock('../../src/features/analytics/queries', () => ({
   analyticsKey: ['analytics'],
-  getAnalytics: () => ({ queryKey: ['analytics'], queryFn: () => Promise.resolve(mocks.analytics) }),
+  getWidget: () => ({ queryKey: ['analytics'], queryFn: () => Promise.resolve(mocks.analytics) }),
   subscribeAnalytics: () => () => {},
 }));
 vi.mock('../../src/features/display/queries', () => ({
@@ -123,7 +94,7 @@ describe('DesktopWidget compact views', () => {
     fireEvent.doubleClick(screen.getByLabelText('Desktop widget'));
     expect(mocks.emit).toHaveBeenCalledTimes(2);
     fireEvent.doubleClick(open);
-    if (mode === 'compact') fireEvent.doubleClick(screen.getByRole('tab', { name: 'Limits' }));
+    if (mode === 'compact') fireEvent.doubleClick(screen.getByRole('combobox'));
     expect(mocks.emit).toHaveBeenCalledTimes(2);
     expect(mocks.draft.setWidget).not.toHaveBeenCalled();
   });
@@ -131,18 +102,18 @@ describe('DesktopWidget compact views', () => {
   it('restores a saved Usage view and keeps the compact summary readable', async () => {
     renderWidget();
 
-    expect(await screen.findByRole('tab', { name: 'Usage' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('combobox')).toHaveValue('usage');
     expect(await screen.findByText('$0.95')).toBeVisible();
     expect(screen.getByText('68%')).toBeVisible();
   });
 
-  it('switches views by click and persists the selected view', async () => {
+  it('switches views from the footer and persists the selected view', async () => {
     renderWidget();
 
     await screen.findByText('$0.95');
-    fireEvent.click(screen.getByRole('tab', { name: 'Limits' }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'limits' } });
 
-    expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('combobox')).toHaveValue('limits');
     expect(screen.getByLabelText('Usage limits list')).toBeVisible();
     expect(mocks.draft.setWidget).toHaveBeenCalledWith({ view: 'limits' });
     expect(screen.getByText('Claude with a deliberately long provider name')).toBeVisible();
@@ -151,20 +122,18 @@ describe('DesktopWidget compact views', () => {
   it('shows Limits first, with the plan, allowance and daily totals together', async () => {
     mocks.settings.widget.view = 'limits';
     renderWidget();
-    expect(screen.getAllByRole('tab')[0]).toHaveAccessibleName('Limits');
+    expect(screen.getAllByRole('option')[0]).toHaveAccessibleName('Limits');
     expect(await screen.findByText('Max')).toBeVisible();
     expect(screen.getByText('68%')).toBeVisible();
     expect(screen.getByText('$0.95')).toBeVisible();
   });
 
-  it('supports arrow-key navigation across the three views', async () => {
+  it('keeps all views in a native keyboard-accessible selector', async () => {
     renderWidget();
-
-    const usage = await screen.findByRole('tab', { name: 'Usage' });
-    fireEvent.keyDown(usage, { key: 'ArrowLeft' });
-    expect(screen.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Limits' }), { key: 'ArrowLeft' });
-    expect(screen.getByRole('tab', { name: 'Devices' })).toHaveAttribute('aria-selected', 'true');
+    const select = await screen.findByRole('combobox', { name: 'Widget view' });
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['Limits', 'Usage', 'Devices']);
+    fireEvent.change(select, { target: { value: 'devices' } });
+    expect(select).toHaveValue('devices');
     expect(mocks.draft.setWidget).toHaveBeenLastCalledWith({ view: 'devices' });
   });
 
@@ -173,7 +142,7 @@ describe('DesktopWidget compact views', () => {
     renderWidget();
 
     await waitFor(() => expect(screen.getByAltText('Desktop widget theme preview')).toBeVisible());
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 });
 

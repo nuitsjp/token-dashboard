@@ -4,6 +4,7 @@ package analytics
 import (
 	"time"
 
+	"token-monitor-turzx/internal/display"
 	"token-monitor-turzx/internal/notifications"
 	"token-monitor-turzx/internal/tray"
 	"token-monitor-turzx/internal/usage"
@@ -82,6 +83,27 @@ func (s *Service) Get() View {
 		Tray:          tray.Summarize(stats),
 		Notifications: alerts,
 	}
+}
+
+type WidgetView struct {
+	Tray     tray.Summary            `json:"tray"`
+	Plans    []display.ThemeContract `json:"plans"`
+	Daily    []usage.DayPoint        `json:"daily"`
+	BurnRate *usage.BurnRate         `json:"burnRate,omitempty"`
+	Nodes    []usage.NodeSummary     `json:"nodes"`
+}
+
+func (s *Service) GetWidget() WidgetView {
+	stats, _ := s.state.Snapshot()
+	view := WidgetView{Tray: tray.Summarize(stats)}
+	if stats != nil {
+		view.Plans = display.WidgetPlans(stats.Limits, time.Now())
+		if d := stats.Details; d != nil {
+			view.Daily = d.Daily[max(0, len(d.Daily)-12):]
+			view.BurnRate, view.Nodes = d.BurnRate, d.Nodes
+		}
+	}
+	return view
 }
 
 // ClearNotifications empties the in-memory notification history.

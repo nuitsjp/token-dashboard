@@ -40,6 +40,13 @@ export const getDashboard = (hub: string, device: string) =>
     refetchInterval: 5_000,
   });
 
+export const getWidget = () =>
+  queryOptions({
+    queryKey: [...analyticsKey, 'widget'],
+    queryFn: () => Analytics.GetWidget(),
+    refetchInterval: 5_000,
+  });
+
 export const getAnalytics = () =>
   queryOptions({
     queryKey: analyticsKey,

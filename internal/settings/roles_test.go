@@ -28,11 +28,11 @@ func TestWidgetView(t *testing.T) {
 	if WidgetSetting(svc).View != "usage" || !WidgetSetting(svc).Enabled {
 		t.Fatal("invalid widget view changed the saved configuration")
 	}
-	if err := SaveWidgetPosition(svc, -440, 47); err != nil {
+	if err := SaveWidgetBounds(svc, -440, 47, 310, 405); err != nil {
 		t.Fatal(err)
 	}
 	view, err := svc.Save(SaveRequest{Source: "Local", Widget: &WidgetConfig{Enabled: true, View: "limits"}})
-	if err != nil || view.Widget.X == nil || *view.Widget.X != -440 || view.Widget.Y == nil || *view.Widget.Y != 47 || view.Widget.View != "limits" {
+	if err != nil || view.Widget.X == nil || *view.Widget.X != -440 || view.Widget.Y == nil || *view.Widget.Y != 47 || view.Widget.Width != 310 || view.Widget.Height != 405 || view.Widget.View != "limits" {
 		t.Fatalf("changing tabs after moving the widget lost its placement: %+v %v", view.Widget, err)
 	}
 }

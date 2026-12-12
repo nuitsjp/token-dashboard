@@ -312,6 +312,7 @@ func run() error {
 		w.Focus()
 	}
 
+	var widgetMode string
 	syncWidgetWindow := func() {
 		if serverMode || app == nil {
 			return
@@ -326,7 +327,14 @@ func run() error {
 			}
 			return
 		}
-		width, height := 300, 548
+		if existing != nil && widgetMode == wCfg.Mode {
+			return
+		}
+		widgetMode = wCfg.Mode
+		width, height := 304, 388
+		if wCfg.Width >= 264 && wCfg.Height >= 192 {
+			width, height = wCfg.Width, wCfg.Height
+		}
 		if wCfg.Mode == "theme" {
 			width, height = 344, 192
 		}
@@ -336,10 +344,10 @@ func run() error {
 		}
 		opts := application.WebviewWindowOptions{
 			Title: "Token Dashboard Widget", Width: width, Height: height, URL: "/#/widget",
-			DisableResize: true,
-			AlwaysOnTop:   true,
-			Frameless:     true,
-			Windows:       application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350},
+			MinWidth: 264, MinHeight: 192,
+			AlwaysOnTop: true,
+			Frameless:   true,
+			Windows:     application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350},
 		}
 		if screen := app.Screen.GetPrimary(); screen != nil {
 			area := screen.WorkArea
@@ -360,18 +368,32 @@ func run() error {
 			}
 		}
 		w := app.Window.NewWithOptions(opts)
-		w.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
-			windowMu.Lock()
-			active := widgetWin == w
-			windowMu.Unlock()
-			if !active {
+		var pendingBounds *time.Timer
+		saveBounds := func(*application.WindowEvent) {
+			x, y := w.Position()
+			width, height := w.Size()
+			if width < 264 || height < 192 {
 				return
 			}
-			x, y := w.Position()
-			if err := settings.SaveWidgetPosition(settingsService, x, y); err != nil {
-				logger.Warn("widget_position_save_failed")
+			windowMu.Lock()
+			defer windowMu.Unlock()
+			if pendingBounds != nil {
+				pendingBounds.Stop()
 			}
-		})
+			pendingBounds = time.AfterFunc(250*time.Millisecond, func() {
+				windowMu.Lock()
+				active := widgetWin == w
+				windowMu.Unlock()
+				if !active {
+					return
+				}
+				if err := settings.SaveWidgetBounds(settingsService, x, y, width, height); err != nil {
+					logger.Warn("widget_bounds_save_failed")
+				}
+			})
+		}
+		w.OnWindowEvent(events.Common.WindowDidMove, saveBounds)
+		w.OnWindowEvent(events.Common.WindowDidResize, saveBounds)
 		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 			windowMu.Lock()
 			if widgetWin == w {

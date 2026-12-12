@@ -1,11 +1,12 @@
-import { useEffect, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, type MouseEvent, type ReactNode } from 'react';
 import { Events } from '@wailsio/runtime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Card, Group, Text } from '@mantine/core';
-import type { View as AnalyticsView } from '@bindings/token-monitor-turzx/internal/analytics/models';
-import type { NodeSummary, Provider, Window } from '@bindings/token-monitor-turzx/internal/usage/models';
+import type { WidgetView as AnalyticsView } from '@bindings/token-monitor-turzx/internal/analytics/models';
+import type { NodeSummary } from '@bindings/token-monitor-turzx/internal/usage/models';
+import type { ThemeContract, ThemeWindow } from '@bindings/token-monitor-turzx/internal/display/models';
 import type { Summary as TraySummary } from '@bindings/token-monitor-turzx/internal/tray/models';
-import { analyticsKey, getAnalytics, subscribeAnalytics } from '../../features/analytics/queries';
+import { analyticsKey, getWidget, subscribeAnalytics } from '../../features/analytics/queries';
 import { getPreview, previewKey, subscribePreview } from '../../features/display/queries';
 import { formatCost as cost, formatTokens as compact, totalVisibleTokens } from '../../features/analytics/metrics';
 import { useSettingsDraft } from '../configure-hub/SettingsDraft';
@@ -18,7 +19,7 @@ function openDashboard() {
 }
 
 function openFromBackground(event: MouseEvent) {
-  if (event.target instanceof Element && !event.target.closest('button, a, input, [role="tab"]')) openDashboard();
+  if (event.target instanceof Element && !event.target.closest('button, a, input, select')) openDashboard();
 }
 
 function OpenDashboard() {
@@ -39,26 +40,8 @@ export function normalizeWidgetView(value: unknown): WidgetView {
   return value === 'usage' || value === 'devices' ? value : 'limits';
 }
 
-function remaining(window: Window): number | null {
-  if (window.remainingPercent != null) return window.remainingPercent;
-  if (window.usedPercent != null) return 100 - window.usedPercent;
-  return null;
-}
-
-function boundedPercent(value: number): number {
-  return Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
-}
-
-function resetLabel(resetsAt: string | null): string | null {
-  if (!resetsAt) return null;
-  const delta = new Date(resetsAt).getTime() - Date.now();
-  if (!Number.isFinite(delta)) return null;
-  if (delta <= 0) return 'Due';
-  const minutes = Math.ceil(delta / 60_000);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${minutes % 60}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+function limitTone(tone: string) {
+  return tone === 'danger' ? styles.limitCritical : tone === 'warning' ? styles.limitWarn : styles.limitGood;
 }
 
 function sparklinePoints(values: number[], width = 136, height = 30): string {
@@ -112,45 +95,8 @@ function DragHeader({ tray }: { tray?: TraySummary }) {
   );
 }
 
-function ViewTabs({ active, onChange }: { active: WidgetView; onChange: (view: WidgetView) => void }) {
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const current = widgetViews.findIndex(view => view.id === active);
-    let next = -1;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % widgetViews.length;
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + widgetViews.length) % widgetViews.length;
-    if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = widgetViews.length - 1;
-    if (next < 0) return;
-    event.preventDefault();
-    const view = widgetViews[next].id;
-    onChange(view);
-    requestAnimationFrame(() => document.getElementById(`widget-tab-${view}`)?.focus());
-  };
-
-  return (
-    <div className={styles.tabs} role="tablist" aria-label="Desktop widget view">
-      {widgetViews.map(view => (
-        <button
-          key={view.id}
-          id={`widget-tab-${view.id}`}
-          className={styles.tab}
-          type="button"
-          role="tab"
-          aria-selected={active === view.id}
-          aria-controls={`widget-panel-${view.id}`}
-          tabIndex={active === view.id ? 0 : -1}
-          onClick={() => onChange(view.id)}
-          onKeyDown={handleKeyDown}
-        >
-          {view.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function Panel({ view, children }: { view: WidgetView; children: ReactNode }) {
-  return <section id={`widget-panel-${view}`} className={styles.panel} role="tabpanel" aria-labelledby={`widget-tab-${view}`}>{children}</section>;
+  return <section className={styles.panel} aria-label={view}>{children}</section>;
 }
 
 function EmptyState({ children }: { children: ReactNode }) {
@@ -159,12 +105,14 @@ function EmptyState({ children }: { children: ReactNode }) {
 
 function UsageView({ analytics }: { analytics?: AnalyticsView }) {
   const tray = analytics?.tray;
-  const details = analytics?.details;
-  const burn = details?.burnRate;
-  const dailyTokens = (details?.daily ?? []).slice(-12).map(day => totalVisibleTokens(day.tokens));
-  const tokens = tray?.todayTokens ?? analytics?.periods.today.totalTokens ?? 0;
-  const todayCost = tray?.todayCostUsd ?? analytics?.periods.today.costUsd ?? 0;
-  const hasData = Boolean(analytics?.ready || tray?.ready);
+  const burn = analytics?.burnRate;
+  const dailyTokens = (analytics?.daily ?? []).map(day => totalVisibleTokens(day.tokens));
+  const tokens = tray?.todayTokens ?? 0;
+  const todayCost = tray?.todayCostUsd ?? 0;
+  const plan = analytics?.plans?.[0];
+  const lowest = plan?.windows?.filter(w => w.remainingPercent != null)
+    .sort((a, b) => Number(a.remainingPercent) - Number(b.remainingPercent))[0];
+  const hasData = tray?.ready;
 
   if (!hasData) {
     return <Panel view="usage"><EmptyState>Waiting for usage data</EmptyState></Panel>;
@@ -192,55 +140,48 @@ function UsageView({ analytics }: { analytics?: AnalyticsView }) {
           </div>
           <Sparkline values={dailyTokens} />
         </div>
-        {tray?.worstLimitRemaining != null && <div className={styles.worstLimit}>
-          <span className={styles.truncate} title={tray.worstLimitLabel || 'Lowest remaining limit'}>{tray.worstLimitLabel || 'Lowest remaining limit'}</span>
-          <span>{Math.round(tray.worstLimitRemaining)}%</span>
-          <div className={styles.worstLimitBar} aria-hidden="true"><span style={{ width: `${boundedPercent(tray.worstLimitRemaining)}%` }} /></div>
+        {lowest && <div className={styles.worstLimit}>
+          <span className={styles.truncate} title={lowest.label}>{plan?.provider} {lowest.label}</span>
+          <span>{lowest.percentText}</span>
+          <div className={styles.worstLimitBar} aria-hidden="true"><span className={limitTone(lowest.tone)} style={{ width: `${lowest.remainingPercent}%` }} /></div>
         </div>}
       </div>
     </Panel>
   );
 }
 
-function LimitRow({ window }: { window: Window }) {
-  const value = remaining(window);
-  const percent = boundedPercent(value ?? 0);
-  const tone = value == null ? styles.unknown : percent <= 5 ? styles.limitCritical : percent <= 20 ? styles.limitWarn : styles.limitGood;
-  const reset = resetLabel(window.resetsAt);
+function LimitRow({ window }: { window: ThemeWindow }) {
+  const tone = limitTone(window.tone);
   return (
     <div className={styles.limitRow}>
-      <span className={styles.truncate} title={window.label || window.kind}>{window.label || window.kind}</span>
-      <div className={styles.limitBar} aria-hidden="true"><span className={tone} style={{ width: `${percent}%` }} /></div>
-      <span className={`${styles.rowValue} ${tone}`}>{value == null ? '—' : `${Math.round(value)}%`}</span>
-      <span className={styles.rowMeta}>{reset ?? '—'}</span>
+      <span className={styles.truncate} title={window.label}>{window.label}</span>
+      <div className={styles.limitBar} aria-hidden="true"><span className={tone} style={{ width: `${window.remainingPercent ?? 0}%` }} /></div>
+      <span className={styles.rowValue} title="Remaining">{window.percentText}</span>
+      <span className={styles.rowMeta} title="Resets in">{window.resetText}</span>
     </div>
   );
 }
 
-function ProviderCard({ provider }: { provider: Provider }) {
-  const windows = provider.windows?.filter(window => window.showMeter) ?? [];
+function ProviderCard({ plan }: { plan: ThemeContract }) {
   return (
     <article className={styles.providerCard}>
       <div className={styles.providerHeading}>
-        <span className={styles.providerName} title={provider.provider}>{provider.provider}</span>
-        <span className={styles.providerPlan} title={provider.planLabel || provider.accountLabel}>{provider.planLabel?.replaceAll('_', ' ') || provider.accountLabel || 'Account'}</span>
+        <span className={styles.providerName} title={plan.provider}>{plan.provider}</span>
+        {plan.plan && <span className={styles.providerPlan} title={plan.plan}>{plan.plan.replaceAll('_', ' ')}</span>}
       </div>
-      {windows.length === 0 ? <span className={styles.rowMeta}>No windows reported</span> : <div className={styles.limitRows}>{windows.map((window, index) => <LimitRow key={`${window.kind}-${window.label}-${index}`} window={window} />)}</div>}
+      {plan.windows?.map((window, i) => <LimitRow key={window.id + i} window={window} />)}
     </article>
   );
 }
 
 function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
-  const providers = analytics?.limits.providers?.filter(provider => provider.windows?.some(window => window.showMeter)) ?? [];
+  const plans = analytics?.plans ?? [];
   return (
     <Panel view="limits">
-      <div className={styles.limits}>
-        <div className={styles.columns}><span>{providers.length} {providers.length === 1 ? 'plan' : 'plans'}</span><span>Remaining</span><span>Resets in</span></div>
-        {providers.length === 0 ? <EmptyState>No usage limits reported</EmptyState> : <div className={styles.scrollArea} aria-label="Usage limits list">{providers.map((provider, index) => <ProviderCard key={`${provider.provider}-${provider.accountLabel}-${index}`} provider={provider} />)}</div>}
-        {analytics?.tray.ready && <footer className={styles.today}>
-          <span>Today</span><strong>{compact(analytics.tray.todayTokens)} tokens</strong><strong>{cost(analytics.tray.todayCostUsd)}</strong>
-        </footer>}
-      </div>
+      {plans.length === 0 ? <EmptyState>No usage limits reported</EmptyState> :
+        <div className={styles.scrollArea} aria-label="Usage limits list">
+          {plans.map((plan, i) => <ProviderCard key={plan.provider + plan.plan + i} plan={plan} />)}
+        </div>}
     </Panel>
   );
 }
@@ -250,7 +191,7 @@ function nodeIsOnline(node: NodeSummary): boolean {
 }
 
 function DevicesView({ analytics }: { analytics?: AnalyticsView }) {
-  const nodes = analytics?.details?.nodes ?? [];
+  const nodes = analytics?.nodes ?? [];
   return (
     <Panel view="devices">
       <div className={styles.listView}>
@@ -275,20 +216,26 @@ function CompactWidget({ analytics, view, onViewChange }: { analytics?: Analytic
   return (
     <div className={styles.widget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
       <DragHeader tray={tray} />
-      <ViewTabs active={view} onChange={onViewChange} />
       <main className={styles.content}>
         {view === 'usage' ? <UsageView analytics={analytics} /> : view === 'limits' ? <LimitsView analytics={analytics} /> : <DevicesView analytics={analytics} />}
       </main>
+      <footer className={styles.footer}>
+        <select aria-label="Widget view" value={view} onChange={event => onViewChange(normalizeWidgetView(event.target.value))}>
+          {widgetViews.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+        {tray?.ready && view !== 'usage' && <span title="Today">{compact(tray.todayTokens)} tokens · <strong>{cost(tray.todayCostUsd)}</strong></span>}
+        <span className={styles.grip} aria-hidden="true" />
+      </footer>
     </div>
   );
 }
 
 export function DesktopWidget() {
   const queryClient = useQueryClient();
-  const { data: analytics } = useQuery(getAnalytics());
   const draft = useSettingsDraft();
   const mode = draft?.widget.mode ?? 'compact';
   const view = normalizeWidgetView(draft?.widget.view);
+  const { data: analytics } = useQuery({ ...getWidget(), enabled: mode === 'compact' });
   const { data: preview } = useQuery({ ...getPreview(), enabled: mode === 'theme' });
 
   useEffect(() => {
