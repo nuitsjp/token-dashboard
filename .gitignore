@@ -2,6 +2,7 @@
 /bin/
 /dist/
 /frontend/node_modules/
+/node_modules/.vite/
 /frontend/dist/*
 !/frontend/dist/.gitkeep
 /frontend/bindings/

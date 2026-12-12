@@ -43,17 +43,37 @@ TURZX スマートディスプレイは、一般的な HDMI/DisplayPort 接続�
 
 ## インストール
 
-1. [GitHub Releases](https://github.com/nuitsjp/token-dashboard/releases) から最新版のインストーラー（`token-dashboard-<version>-amd64-setup.exe`）をダウンロードします。
+1. [GitHub Releases の最新版](https://github.com/nuitsjp/token-dashboard/releases/latest) から Windows 11 x64 用の `token-dashboard-<version>-amd64-setup.exe` をダウンロードします。[WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) が未導入の場合は先にインストールします。
 2. インストーラーを実行してセットアップを完了します。
-3. インストール完了後、アプリが自動起動してタスクトレイに常駐します。以降は Windows サインイン時にも自動起動します。
+3. 完了画面でアプリを起動すると Dashboard が開きます。メイン画面を閉じてもタスクトレイに常駐し、Windows へのサインイン時に自動起動します。
+
+**v0.2.x から切り替える場合**は、旧版の接続先と設定を控え、タスクトレイから旧版を終了してください。v1.0.0 でアプリ ID と設定の保存先が変わったため、初回は旧版をアンインストールしてから新版を手動で導入し、接続情報を設定します。旧 Token Monitor Hub には接続できません。
 
 ### Headless / Hub デーモンの配布
 
-描画を行わない `token-dashboard-agent` は、GitHub Releases の `token-dashboard-agent-<version>-<linux|windows>-<amd64|arm64>.zip` から取得できます。各 ZIP には単体実行ファイルだけが入っています。Linux では展開後に `chmod +x token-dashboard-agent` を実行してください。設定と起動の手順は [プロジェクトの実行・配布手順](docs/project.md#agent) を参照してください。
+画面のない端末には [GitHub Releases](https://github.com/nuitsjp/token-dashboard/releases/latest) から OS と CPU に合う `token-dashboard-agent-<version>-<linux|windows>-<amd64|arm64>.zip` を取得します。各 ZIP に実行ファイル、認証情報のない設定例、OS 別の手順書を同梱しています。
+
+- [Linux の導入と systemd ユーザーサービス](build/agent/README-linux-ja.md) には、同梱のユニットファイルを使います。
+- [Windows の導入とタスク スケジューラ](build/agent/README-windows-ja.md) では、サインイン時に起動できます。
+- Hub だけを動かす場合は Agent 単体で使えます。利用量も集める場合は別途 `tokscale` 4.25.0 を配置します。[ロールの設定例](docs/project.md#agent) を参照してください。
 
 ## クイックスタート
 
-### 1. USB ディスプレイを接続する
+### Dashboard と Mini mode を使う
+
+USB ディスプレイを接続しなくても利用できます。**Dashboard** で、今日・今月・累計の利用量と推定コスト、直近の消費速度、利用枠を確認できます。
+
+![Hub と端末を選べる Dashboard の表示例](docs/images/dashboard-usage.png)
+
+- **Hubs** で、接続先に直接送信する端末と、中継 Hub ごとの端末を比較できます。多段の中継では最後の中継先で一度だけ数えます。上部の Hub 選択では経路上の各 Hub に絞れます。
+- **Devices** で端末名を押すと、選んだ端末の集計、利用枠、ツール別・モデル別の内訳が表示されます。**Clear filters** で全体に戻れます。
+- **Daily usage** ではツールと指標を選び、7日・30日・90日の推移を比較できます。下のカレンダーでは過去の期間にも移動できます。
+
+左メニューで **Mini mode** をオンにすると、メイン画面を閉じても小さなウィンドウが最前面に残ります。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。**Settings** の **Widget mode** では TURZX と同じ画像を表示する **Theme preview** を選べます。
+
+![縮小表示で今日の利用量と残量を確認する例](docs/images/dashboard-mini.png)
+
+### 1. USB ディスプレイを接続する（任意）
 
 付属の USB ケーブルで TURZX ディスプレイを Windows PC に接続します。アプリ側の「Display」画面右上にある **Output** ドロップダウンにデバイス名（例: `TURZX1.0 (xxxx)`）が表示されていれば認識成功です。
 
@@ -113,7 +133,7 @@ Hub は配下ノードごとの日別利用履歴と最新の利用枠をデー�
 
 ## アプリの更新
 
-新バージョンが公開されると、ウィンドウ上部に通知バーが表示されます。「Update and restart」をクリックするだけで、最新版への更新とアプリの再起動が自動的に行われます。
+Windows デスクトップ版は起動時と6時間ごとに GitHub Releases を確認します。新版があると、署名付き更新情報とインストーラーのサイズ・SHA-256 を検証してから、Windows の通知、ウィンドウ上部、タスクトレイのメニューで知らせます。**Update and restart** を選んだときだけインストールと再起動を行います。単独の Agent は ZIP を使って手動で更新してください。
 
 ## 開発・カスタマイズ
 

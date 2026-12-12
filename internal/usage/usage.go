@@ -2,6 +2,7 @@
 package usage
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,33 @@ type Stats struct {
 	Periods Periods  `json:"periods"`
 	Limits  Limits   `json:"limits"`
 	Details *Details `json:"details,omitempty"`
+	nodes   []hubstore.NodeSnapshot
+}
+
+// Scope uses the connected Hub ID for direct devices, and a relaying Hub ID for
+// its entire subtree. Each node contributes at most once, even on a multi-hop path.
+func (s *Stats) Scope(hub, device string, now time.Time) *Stats {
+	if hub == "" && device == "" {
+		return s
+	}
+	if s == nil || s.Details == nil || s.Details.HubID == "" {
+		return nil
+	}
+	selected := make(map[string]hubstore.NodeSnapshot)
+	for _, node := range s.nodes {
+		if device != "" && device != node.NodeID {
+			continue
+		}
+		if hub == "" || (hub == s.Details.HubID && len(node.Via) == 0) || slices.Contains(node.Via, hub) {
+			selected[node.NodeID] = node
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	result := BuildStatsFromHub(s.Details.HubID, slices.Collect(maps.Values(selected)), hubstore.MergeLimits(selected), now)
+	result.Details.GeneratedAt = s.Details.GeneratedAt
+	return result
 }
 
 type Periods struct {
@@ -330,6 +358,14 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			CacheHitRate: cacheHitRate,
 			TotalNodes:   len(nodeSummaries),
 		},
+	}
+	if hubID != "" {
+		// The SSE receiver replaces whole days but reuses its map for later deltas.
+		// Keep this snapshot stable while the UI is reading an earlier generation.
+		for i := range sortedNodes {
+			sortedNodes[i].Days = maps.Clone(sortedNodes[i].Days)
+		}
+		stats.nodes = sortedNodes
 	}
 	stats.Details.updateActivity(now)
 	return stats

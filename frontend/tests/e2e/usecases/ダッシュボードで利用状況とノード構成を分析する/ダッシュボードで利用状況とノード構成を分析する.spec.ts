@@ -106,14 +106,45 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
     });
 
     await test.step('手順2', async () => {
+      const summary = page.getByLabel('All-time usage');
+      const limits = page.getByLabel('Usage limits overview');
+      const models = page.getByLabel('Models breakdown');
+      await page.getByRole('button', { name: 'Hubs', exact: true }).click();
+      await expect(page.getByLabel('Nodes topology')).toContainText('home-ubuntu · Direct');
+      await page.getByRole('button', { name: 'Analyze hub work-hub' }).click();
+      await expect(summary).toContainText('$1.15');
+      await expect(page.getByLabel('Burn rate')).toContainText('800/min');
+      await expect(page.getByLabel('Nodes topology')).not.toContainText('Home Windows A');
+      await expect(models).not.toContainText('claude-sonnet-4-5');
+      await expect(limits).toContainText('No usage limits reported.');
+      await page.getByRole('textbox', { name: 'Filter by hub' }).click();
+      await page.getByRole('option', { name: 'home-ubuntu · Direct' }).click();
+      await expect(summary).toContainText('$1.00');
+      await expect(models).not.toContainText('gpt-5');
+      await expect(page.getByLabel('Tools breakdown')).toContainText('claude');
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      await page.getByRole('button', { name: 'Analyze device work-win-b' }).click();
+      await expect(summary).toContainText('5.5K tokens');
+      await page.getByRole('textbox', { name: 'Filter by device' }).click();
+      await page.getByRole('option', { name: /Home Windows A/ }).click();
+      await expect(summary).toContainText('12.7K tokens');
+      await page.getByRole('button', { name: 'Clear filters' }).click();
+      await expect(summary).toContainText('$2.15');
+      await page.getByRole('button', { name: '7d', exact: true }).click();
+      await expect(page.getByRole('group', { name: 'Daily trend' }).getByRole('img')).toHaveCount(7);
+      await page.getByRole('button', { name: 'Cost', exact: true }).click();
+      await expect(page.getByLabel('Activity', { exact: true })).toContainText('$2.15');
       await page.getByRole('textbox', { name: 'Filter by tool' }).click();
       await page.getByRole('option', { name: 'codex' }).click();
+      await expect(page.getByLabel('Activity', { exact: true })).toContainText('$1.15');
       await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(2);
       await page.locator(`[data-date="${today}"]`).hover();
       await expect(page.getByRole('tooltip')).toContainText('5.5K tokens');
     });
 
     await test.step('手順3', async () => {
+      await page.getByRole('button', { name: 'Analyze device work-win-b' }).click();
+      await expect(page.getByLabel('All-time usage')).toContainText('$1.15');
       const twoDaysAgo = todayKey(-2);
       const nextIso = new Date().toISOString();
       hub.sendV1('update', {
@@ -148,6 +179,9 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
           }],
         },
       });
+      await expect(page.getByLabel('Today usage')).toContainText('$2.15');
+      await expect(page.getByLabel('All-time usage')).toContainText('$2.40');
+      await page.getByRole('button', { name: 'Clear filters' }).click();
       await expect(page.getByLabel('Today usage')).toContainText('$2.50');
       await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(3);
     });

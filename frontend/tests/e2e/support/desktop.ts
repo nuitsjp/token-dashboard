@@ -23,7 +23,7 @@ export function appProcesses(exe: string): number[] {
 // React may split one sentence into several text nodes; `text` joins them back.
 export interface WindowState { title: string; names: string[]; text: string; hubURL: string }
 
-// Read Display without navigating away while the test waits for a background update.
+// Wait for the Dashboard heading as well as the navigation link.
 export function windowState(pid: number, readConnection = false): WindowState {
   return JSON.parse(powershell(`
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -37,7 +37,7 @@ if (-not $win) { throw 'window not found' }
 $names = @()
 for ($i = 0; $i -lt 40; $i++) {
   $names = @($win.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-  if ($names -contains 'Output device') { break }
+  if (@($names -eq 'Dashboard').Count -ge 2) { break }
   Start-Sleep -Milliseconds 500
 }
 $url = ''

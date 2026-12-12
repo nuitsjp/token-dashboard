@@ -83,6 +83,7 @@ type rolesSecrets struct {
 type WidgetConfig struct {
 	Enabled bool   `json:"enabled"`
 	Mode    string `json:"mode"`
+	View    string `json:"view"`
 	X       *int   `json:"x,omitempty"`
 	Y       *int   `json:"y,omitempty"`
 }
@@ -122,7 +123,11 @@ func defaultNodeID() string {
 }
 
 func defaultWidget() WidgetConfig {
-	return WidgetConfig{Enabled: false, Mode: "compact"}
+	return WidgetConfig{Mode: "compact", View: "usage"}
+}
+
+func validWidgetView(view string) bool {
+	return view == "usage" || view == "limits" || view == "devices"
 }
 
 func defaultNotifications() NotificationConfig {
@@ -143,6 +148,9 @@ func widgetOf(saved file) WidgetConfig {
 	w := *saved.Widget
 	if w.Mode != "compact" && w.Mode != "theme" {
 		w.Mode = "compact"
+	}
+	if !validWidgetView(w.View) {
+		w.View = "usage"
 	}
 	return w
 }
@@ -375,6 +383,24 @@ func WidgetSetting(s *Service) WidgetConfig {
 		return defaultWidget()
 	}
 	return widgetOf(saved)
+}
+
+// SaveWidgetPosition runs after a native drag. It only changes placement, so
+// other settings and the running collector don't need to be refreshed.
+func SaveWidgetPosition(s *Service, x, y int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return err
+	}
+	w := widgetOf(saved)
+	if !w.Enabled || (w.X != nil && w.Y != nil && *w.X == x && *w.Y == y) {
+		return nil
+	}
+	w.X, w.Y = &x, &y
+	saved.Widget = &w
+	return s.write(saved)
 }
 
 // NotificationsSetting returns the current saved notification rules.

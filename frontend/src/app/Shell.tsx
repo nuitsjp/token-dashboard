@@ -5,11 +5,21 @@ import { Alert, Button, Group, Modal, NavLink, Stack, Text } from '@mantine/core
 import { appInfo, confirmQuit, ready, subscribeClose } from '../features/application/queries';
 import { ErrorNotice } from '../shared/ErrorNotice';
 import { ExitProvider, useExit } from '../shared/ExitContext';
-import { SettingsDraftProvider } from '../usecases/configure-hub/SettingsDraft';
+import { SettingsDraftProvider, useSettingsDraft } from '../usecases/configure-hub/SettingsDraft';
 import { UpdateApp } from '../usecases/update-app/UpdateApp';
 import styles from './Shell.module.css';
 
 const icon = (path: string) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={path} /></svg>;
+
+function MiniMode() {
+  const draft = useSettingsDraft();
+  const enabled = !!draft?.widget.enabled;
+  return <button className={styles.mini} type="button" aria-pressed={enabled}
+    disabled={!draft || draft.saving} onClick={() => draft?.setWidget({ enabled: !enabled })}>
+    {icon('M3 4h18v16H3zM11 11h7v6h-7z')} Mini mode
+    <span aria-hidden className={styles.toggle} />
+  </button>;
+}
 
 function Content() {
   const pathname = useRouterState({ select: s => s.location.pathname });
@@ -24,13 +34,23 @@ function Content() {
     return off;
   }, []);
   if (pathname === '/widget' || pathname === '/popover') {
-    return <SettingsDraftProvider><Outlet /></SettingsDraftProvider>;
+    return <Outlet />;
   }
   async function close() { try { await confirmQuit(); } catch (failure) { setError(failure); } }
   return <div className={styles.shell}>
     <nav className={styles.side} aria-label="Menu">
+      <div className={styles.brand}>
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden>
+          <rect width="28" height="28" rx="8" fill="#53d4ad" />
+          <path d="M7 18v-5m7 8V7m7 9v-6" stroke="#112922" strokeWidth="3.5" strokeLinecap="round" />
+        </svg>
+        <span>Token Dashboard</span>
+      </div>
+      <span className={styles.group}>Monitor</span>
+      <NavLink component={Link} to="/dashboard" label="Dashboard" leftSection={icon('M3 3v18h18M8 16v-4m5 4V6m5 10V9')} />
       <NavLink component={Link} to="/" label="Display" leftSection={icon('M3 4h18v12H3zM8 20h8M12 16v4')} activeOptions={{ exact: true }} />
-      <NavLink component={Link} to="/dashboard" label="Dashboard" leftSection={icon('M3 3v18h18M7 14l4-4 3 3 5-6')} />
+      <MiniMode />
+      <span className={styles.group}>Manage</span>
       <NavLink component={Link} to="/styles" label="Styles" leftSection={icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z')} />
       <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
       <NavLink component={Link} to="/settings" label="Settings" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />
@@ -41,7 +61,7 @@ function Content() {
         <UpdateApp />
         <ErrorNotice error={info.error || error} />
         {info.data && !info.data.diagnosticsAvailable && <Alert color="yellow">Diagnostic logs cannot be saved. Check the access rights and free space of the data folder.</Alert>}
-        <div className={styles.content}><SettingsDraftProvider><Outlet /></SettingsDraftProvider></div>
+        <div className={styles.content} key={pathname}><Outlet /></div>
       </Stack>
     </main>
     <Modal opened={closing} onClose={() => setClosing(false)} title="Exit the application?" centered>
@@ -53,4 +73,6 @@ function Content() {
     </Modal>
   </div>;
 }
-export function Shell() { return <ExitProvider><Content /></ExitProvider>; }
+export function Shell() {
+  return <ExitProvider><SettingsDraftProvider><Content /></SettingsDraftProvider></ExitProvider>;
+}

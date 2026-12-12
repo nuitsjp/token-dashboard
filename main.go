@@ -161,7 +161,13 @@ func run() error {
 		AppID: cfg.ID, Version: cfg.Version, Arch: runtime.GOARCH, Source: cfg.UpdateSource, PublicKey: cfg.UpdatePublicKey,
 		CacheDir: filepath.Join(dir, "updates"), Enabled: runtime.GOOS == "windows" && !serverMode,
 	}
-	updateService := updates.New(updateConfig, state, logger, emit, updates.LaunchInstaller, controls.ApproveQuit)
+	var refreshUpdateMenu func(updates.Status)
+	updateService := updates.New(updateConfig, state, logger, func(name string, data any) {
+		emit(name, data)
+		if status, ok := data.(updates.Status); ok && refreshUpdateMenu != nil {
+			refreshUpdateMenu(status)
+		}
+	}, updates.LaunchInstaller, controls.ApproveQuit)
 	usageState := usage.NewState()
 
 	alertEngine := notifications.New(func(ev notifications.Event) {
@@ -249,7 +255,7 @@ func run() error {
 		}
 		title := cfg.Name + " v" + cfg.Version
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Title: title, Width: 1330, Height: 880, URL: "/",
+			Title: title, Width: 1330, Height: 880, URL: "/#/dashboard",
 			Windows: application.WindowsWindow{Theme: application.Dark},
 		})
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -314,21 +320,45 @@ func run() error {
 			return
 		}
 		if existing != nil {
-			existing.Show()
 			return
 		}
 		opts := application.WebviewWindowOptions{
-			Title: "Token Dashboard Widget", Width: 360, Height: 220, URL: "/#/widget",
-			AlwaysOnTop: true,
-			Frameless:   true,
-			Windows:     application.WindowsWindow{Theme: application.Dark},
+			Title: "Token Dashboard Widget", Width: 344, Height: 192, URL: "/#/widget",
+			DisableResize: true,
+			AlwaysOnTop:   true,
+			Frameless:     true,
+			Windows:       application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350},
+		}
+		if screen := app.Screen.GetPrimary(); screen != nil {
+			area := screen.WorkArea
+			opts.InitialPosition = application.WindowXY
+			opts.X, opts.Y = area.X+area.Width-opts.Width-16, area.Y+16
 		}
 		if wCfg.X != nil && wCfg.Y != nil {
-			opts.InitialPosition = application.WindowXY
-			opts.X = *wCfg.X
-			opts.Y = *wCfg.Y
+			// Only restore if the drag handle is still on a connected screen.
+			for _, screen := range app.Screen.GetAll() {
+				area := screen.WorkArea
+				x, y := *wCfg.X+opts.Width/2, *wCfg.Y+12
+				if x >= area.X && x < area.X+area.Width && y >= area.Y && y < area.Y+area.Height {
+					opts.InitialPosition = application.WindowXY
+					opts.X, opts.Y = *wCfg.X, *wCfg.Y
+					break
+				}
+			}
 		}
 		w := app.Window.NewWithOptions(opts)
+		w.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
+			windowMu.Lock()
+			active := widgetWin == w
+			windowMu.Unlock()
+			if !active {
+				return
+			}
+			x, y := w.Position()
+			if err := settings.SaveWidgetPosition(settingsService, x, y); err != nil {
+				logger.Warn("widget_position_save_failed")
+			}
+		})
 		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 			windowMu.Lock()
 			if widgetWin == w {
@@ -495,21 +525,30 @@ func run() error {
 			go watchTray()
 		})
 
-		setUpdate := func(label string) {
+		refreshUpdateMenu = func(status updates.Status) {
+			switch status.Phase {
+			case "ready", "checked", "failed", "untrusted":
+			default:
+				return
+			}
 			application.InvokeSync(func() {
-				update.SetLabel(label).SetHidden(label == "")
+				update.SetLabel("Update and restart (v" + status.Version + ")").SetHidden(status.Phase != "ready")
 				sysTray.SetMenu(menu)
 			})
 		}
 		update.OnClick(func(*application.Context) {
 			if err := updateService.Apply(); err != nil {
-				setUpdate("")
 				application.InvokeSync(openWindow)
 				return
 			}
 			app.Quit()
 		})
-		updateReady = func(version string) { setUpdate("Update and restart (v" + version + ")") }
+		updateReady = func(version string) {
+			notifications.SendWindowsToast(cfg.ID, notifications.Event{
+				Title: "Token Dashboard v" + version + " is ready",
+				Body:  "Choose Update and restart in the app or the tray menu to install it.",
+			})
+		}
 	}
 	{
 		if serverMode {

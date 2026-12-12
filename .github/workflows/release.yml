@@ -31,6 +31,11 @@ jobs:
           restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
         run: node scripts/run.mjs setup
+      - name: Restore the Windows tokscale build
+        uses: actions/cache/restore@v4
+        with:
+          path: native/tokscale/target/cargo
+          key: tokscale-${{ runner.os }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/antigravity.patch', 'native/tokscale/windows_hub.rs') }}
       - name: Browser
         working-directory: frontend
         run: npx playwright install --only-shell chromium
@@ -53,12 +58,12 @@ jobs:
           $env:BUILD_APP_VERSION = $env:VERSION
           foreach ($os in 'linux', 'windows') {
             $env:GOOS = $os
-            $binary = if ($os -eq 'windows') { 'token-dashboard-agent.exe' } else { 'token-dashboard-agent' }
             foreach ($arch in 'arm64', 'amd64') {
               $env:GOARCH = $arch
               node scripts/build.mjs agent
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              Compress-Archive -LiteralPath "bin/$binary" -DestinationPath "bin/token-dashboard-agent-$env:VERSION-$os-$arch.zip"
+              python scripts/package-agent.py $env:VERSION $os $arch
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }
       - name: Signed update information
@@ -80,7 +85,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $agents = (Get-ChildItem "bin/token-dashboard-agent-$env:VERSION-*.zip").FullName
-          gh release create $env:GITHUB_REF_NAME $env:INSTALLER bin/update.json @agents --title $env:GITHUB_REF_NAME --generate-notes --verify-tag
+          if ($agents.Count -ne 4) { throw 'Expected four Agent archives.' }
+          $notes = @"
+          Windows 11 x64 のデスクトップ版は **token-dashboard-$env:VERSION-amd64-setup.exe** で導入します。v0.2.x からは設定を控え、旧版を終了してアンインストール後に手動で導入してください。旧 Token Monitor Hub には接続できません。
+
+          [導入手順と画面の使い方](https://github.com/nuitsjp/token-dashboard/blob/$env:GITHUB_REF_NAME/README.md) で、Dashboard の Hub・端末別集計と常駐する Mini mode を紹介しています。
+
+          画面のない端末では Windows または Linux 用の Agent ZIP を選んでください。設定例と起動手順を同梱しています。利用量の収集には別途 tokscale 4.25.0 が必要です。
+          "@
+          gh release create $env:GITHUB_REF_NAME $env:INSTALLER bin/update.json @agents --title $env:GITHUB_REF_NAME --notes $notes --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # A release made with github.token starts no workflow, but a workflow_dispatch does.
       - name: Product site

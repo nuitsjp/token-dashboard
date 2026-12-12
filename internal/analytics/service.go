@@ -2,6 +2,8 @@
 package analytics
 
 import (
+	"time"
+
 	"token-monitor-turzx/internal/notifications"
 	"token-monitor-turzx/internal/tray"
 	"token-monitor-turzx/internal/usage"
@@ -26,6 +28,25 @@ type Service struct {
 
 func New(state *usage.State, alerts *notifications.Engine) *Service {
 	return &Service{state: state, alerts: alerts}
+}
+
+// Dashboard combines the device picker and its filtered results from a single
+// generation. Per-device histories stay in Go, outside the widget and tray payloads.
+type Dashboard struct {
+	Source  string              `json:"source"`
+	HubID   string              `json:"hubId"`
+	Devices []usage.NodeSummary `json:"devices"`
+	Stats   *usage.Stats        `json:"stats"`
+}
+
+func (s *Service) GetDashboard(hub, device string) Dashboard {
+	stats, source := s.state.Snapshot()
+	result := Dashboard{Source: source, Stats: stats.Scope(hub, device, time.Now())}
+	if stats != nil && stats.Details != nil {
+		result.HubID = stats.Details.HubID
+		result.Devices = stats.Details.Nodes
+	}
+	return result
 }
 
 // Get returns the current full analytics snapshot, tray summary, and recent notifications.

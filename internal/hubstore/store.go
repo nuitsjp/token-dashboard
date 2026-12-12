@@ -195,7 +195,7 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 		HubID:       s.hubID,
 		GeneratedAt: now,
 		Nodes:       committedDeltas,
-		Limits:      mergeLimits(s.nodes),
+		Limits:      MergeLimits(s.nodes),
 	}
 	for ch := range s.subs {
 		select {
@@ -217,7 +217,7 @@ func (s *Store) snapshotLocked() StreamSnapshot {
 		HubID:       s.hubID,
 		GeneratedAt: s.now().UTC(),
 		Nodes:       nodes,
-		Limits:      mergeLimits(s.nodes),
+		Limits:      MergeLimits(s.nodes),
 	}
 }
 
@@ -294,9 +294,9 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	return merged, delta
 }
 
-// mergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel),
+// MergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel),
 // breaking ties deterministically by ascending nodeId.
-func mergeLimits(nodes map[string]NodeSnapshot) Limits {
+func MergeLimits(nodes map[string]NodeSnapshot) Limits {
 	type limitKey struct {
 		provider     string
 		accountLabel string

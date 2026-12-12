@@ -30,6 +30,7 @@
         <a href="#faq">よくある質問</a>
         <a href="https://github.com/nuitsjp/token-dashboard/blob/main/docs/turzx-architecture.md">アーキテクチャ</a>
         <a href="https://github.com/nuitsjp/token-dashboard">GitHub</a>
+        <a href="#download">配布物</a>
       </nav>
       <a class="button button-small" href="{{INSTALLER_URL}}">ダウンロード</a>
     </div>
@@ -60,6 +61,34 @@
           <li>OpenCode</li>
         </ul>
         <p><code>token-dashboard-agent</code> の Hub と連携すると、複数端末の AI ツール利用状況を集約できます。</p>
+      </div>
+    </section>
+
+    <section class="section" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <h2 id="download-title">実機がなくても、Dashboard と Mini mode を使えます</h2>
+        <p class="section-lead">Dashboard で Hub や端末別に利用量を比べ、Mini mode で利用量・利用枠・端末の状況を切り替えられます。TURZX は 9.2 インチと対応する 3.5 インチ機種を使えます。</p>
+        <div class="download-grid">
+          <article class="download-card">
+            <h3>Windows デスクトップ版</h3>
+            <p>Windows 11 (x64) 用の amd64 インストーラーです。v0.2.x をお使いの場合は、旧版の設定を控えてアンインストールしてから手動で導入してください。</p>
+            <div class="cta-row">
+              <a class="button" href="{{INSTALLER_URL}}">{{INSTALLER_NAME}} をダウンロード</a>
+              <a class="text-link" href="{{RELEASE_URL}}">v{{VERSION}} のリリース</a>
+            </div>
+          </article>
+          <article class="download-card">
+            <h3>単独 Agent（Windows / Linux）</h3>
+            <p>GUI や USB 表示器を使わず、別の PC の利用状況を収集したり Hub として集約したりできます。各 ZIP は GitHub Releases から取得します。</p>
+            <div class="download-links">
+              <a class="button button-quiet" href="{{AGENT_WINDOWS_AMD64_URL}}">Windows amd64</a>
+              <a class="button button-quiet" href="{{AGENT_WINDOWS_ARM64_URL}}">Windows arm64</a>
+              <a class="button button-quiet" href="{{AGENT_LINUX_AMD64_URL}}">Linux amd64</a>
+              <a class="button button-quiet" href="{{AGENT_LINUX_ARM64_URL}}">Linux arm64</a>
+            </div>
+            <p class="fineprint"><a href="{{RELEASES_URL}}">GitHub Releases 一覧</a>・<a href="https://github.com/nuitsjp/token-dashboard/blob/main/build/agent/README-windows-ja.md">Windows 導入ガイド</a>・<a href="https://github.com/nuitsjp/token-dashboard/blob/main/build/agent/README-linux-ja.md">Linux 導入ガイド</a></p>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -301,6 +330,7 @@
             <p>最初は、この PC のログを読む Local モードで表示します。この PC で Claude Code や Codex を使っていれば、設定しなくても利用状況が出ます。</p>
           </li>
         </ol>
+        <p class="release-note">アプリは起動時と6時間ごとに GitHub Releases を確認し、署名とハッシュを検証した更新だけを準備します。適用するのは、利用者が「Update and restart」を選んだときです。</p>
       </div>
     </section>
 
@@ -355,7 +385,7 @@
           </details>
           <details>
             <summary>新しいバージョンにはどう更新しますか</summary>
-            <p>アプリは起動するたびに、GitHub Releases の新版をバックグラウンドで確認します。見つかった新版は、Ed25519 の署名とインストーラーのハッシュを検証してから取得しておきます。ウィンドウ上部の通知に出る「Update and restart」を押すと、更新して再起動します。</p>
+            <p>アプリは起動時と6時間ごとに GitHub Releases の新版を確認します。更新情報の Ed25519 署名を検証し、取得したインストーラーのサイズとハッシュを照合します。ウィンドウ上部の通知に出る「Update and restart」を押すと、更新して再起動します。</p>
           </details>
           <details>
             <summary>Linux や Mac で使えますか</summary>

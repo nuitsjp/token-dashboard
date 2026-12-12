@@ -10,6 +10,33 @@ import (
 	"token-monitor-turzx/internal/turzx"
 )
 
+func TestWidgetView(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	svc := New(path, "app", func() ([]turzx.Device, error) { return nil, nil }, slog.Default())
+	if WidgetSetting(svc).View != "usage" {
+		t.Fatal("new widget should show usage")
+	}
+	for _, view := range []string{"limits", "devices", "usage"} {
+		cfg := &WidgetConfig{Enabled: true, Mode: "compact", View: view}
+		if _, err := svc.Save(SaveRequest{Source: "Local", Widget: cfg}); err != nil || WidgetSetting(svc) != *cfg {
+			t.Fatalf("save %q: %v", view, err)
+		}
+	}
+	if _, err := svc.Save(SaveRequest{Source: "Local", Widget: &WidgetConfig{View: "unknown"}}); err == nil {
+		t.Fatal("unexpected widget view accepted")
+	}
+	if WidgetSetting(svc).View != "usage" || !WidgetSetting(svc).Enabled {
+		t.Fatal("invalid widget view changed the saved configuration")
+	}
+	if err := SaveWidgetPosition(svc, -440, 47); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.Save(SaveRequest{Source: "Local", Widget: &WidgetConfig{Enabled: true, View: "limits"}})
+	if err != nil || view.Widget.X == nil || *view.Widget.X != -440 || view.Widget.Y == nil || *view.Widget.Y != 47 || view.Widget.View != "limits" {
+		t.Fatalf("changing tabs after moving the widget lost its placement: %+v %v", view.Widget, err)
+	}
+}
+
 func TestSaveRolesWidgetAndNotificationsEncryptsSecrets(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

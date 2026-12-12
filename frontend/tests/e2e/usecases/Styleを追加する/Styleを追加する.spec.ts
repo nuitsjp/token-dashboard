@@ -162,6 +162,8 @@ async function attach(): Promise<Page> {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
   const page = browser.contexts()[0]?.pages()[0];
   if (!page) throw new Error('desktop page did not open');
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
+  await page.getByRole('link', { name: 'Display', exact: true }).click();
   return page;
 }
 

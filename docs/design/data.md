@@ -23,7 +23,7 @@
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`・`upstreamUrl`） |
 | `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および上位転送用 `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
-| `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、任意の座標 `x`・`y`） |
+| `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `usage`（既定）・`limits`・`devices`、任意の座標 `x`・`y`） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
 `presentation`は実行時の`display.Presentation`と同じ構造です。

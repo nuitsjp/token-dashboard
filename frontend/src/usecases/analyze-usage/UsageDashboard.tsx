@@ -1,248 +1,176 @@
-import type { TokenBreakdown } from '@bindings/token-monitor-turzx/internal/usage/models';
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Badge, Card, Group, Progress, Select, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core';
-import { analyticsKey, getAnalytics, subscribeAnalytics } from '../../features/analytics/queries';
+import type { Details, Period, Stats, TokenBreakdown } from '@bindings/token-monitor-turzx/internal/usage/models';
+import { useEffect, useState } from 'react';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Select, Title } from '@mantine/core';
+import { analyticsKey, getDashboard, subscribeAnalytics } from '../../features/analytics/queries';
+import { ErrorNotice } from '../../shared/ErrorNotice';
+import { Activity } from './Activity';
+import { Comparison } from './Comparison';
+import { belongsTo, cacheHit, formatCost, formatTokens } from '../../features/analytics/metrics';
+import styles from './Dashboard.module.css';
 
-function formatTokens(n: number): string {
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(Math.round(n));
+function PeriodTotal({ period, name, label }: { period: Period; name: string; label: string }) {
+  return <div aria-label={label}>
+    <span>{name}</span>
+    <strong>{formatCost(period.costUsd)}</strong>
+    <small title={period.totalTokens.toLocaleString() + ' tokens'}>{formatTokens(period.totalTokens)} tokens</small>
+  </div>;
 }
 
-function formatCost(usd: number): string {
-  return `$${usd.toFixed(2)}`;
+function Summary({ stats }: { stats: Stats }) {
+  const { periods, details } = stats;
+  const burn = details?.burnRate;
+  return <section className={styles.summary} aria-label="Usage summary">
+    <PeriodTotal name="Today" label="Today usage" period={periods.today} />
+    <PeriodTotal name="This month" label="Month usage" period={periods.month} />
+    <PeriodTotal name="All time" label="All-time usage" period={periods.allTime} />
+    <div aria-label="Burn rate">
+      <span>Burn rate</span>
+      <strong>{burn ? formatTokens(burn.tokensPerMin) + '/min' : '—'}</strong>
+      <small>{burn ? formatCost(burn.costUsdPerHour) + '/hr' : 'No recent sample'}</small>
+    </div>
+    <div aria-label="Cache and nodes">
+      <span>Cache hit rate</span>
+      <strong>{details ? cacheHit(details.tokens, 1) : '—'}</strong>
+      <small>Nodes online: {details?.onlineNodes ?? 0} / {details?.totalNodes ?? 0}</small>
+    </div>
+  </section>;
 }
 
-export function totalVisibleTokens(tokens: TokenBreakdown): number {
-  return tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite + (tokens.unclassified ?? 0);
+function UsageLimits({ stats }: { stats: Stats }) {
+  const providers = stats.limits.providers?.filter(p => p.windows?.some(w => w.showMeter)) ?? [];
+  return <section className={styles.panel} aria-label="Usage limits overview">
+    <div className={styles.panelHead}><h3>Usage limits</h3><span className={styles.count}>{providers.length}</span></div>
+    {!providers.length ? <p className={styles.empty}>No usage limits reported.</p> :
+      <div className={styles.limits}>
+        {providers.map((provider, i) => <div key={provider.provider + i}>
+          <div className={styles.provider}>
+            <b>{provider.provider}</b>
+            {provider.planLabel && <span>{provider.planLabel}</span>}
+          </div>
+          {provider.accountLabel && <small title={provider.accountLabel}>{provider.accountLabel}</small>}
+          {provider.windows?.filter(w => w.showMeter).map((window, j) => {
+            const remaining = window.remainingPercent ?? (window.usedPercent == null ? null : 100 - window.usedPercent);
+            return <div key={window.kind + j} className={styles.limit}>
+              <div>
+                <span>{window.label || window.kind}</span>
+                <b>{remaining == null ? 'Unknown' : Math.round(remaining) + '% left'}</b>
+              </div>
+              {remaining != null && <progress max={100} value={remaining} aria-label={provider.provider + ' ' + (window.label || window.kind)}
+                data-level={remaining <= 5 ? 'low' : remaining <= 20 ? 'warning' : 'ok'} />}
+              {window.resetsAt && <small>Resets {new Date(window.resetsAt).toLocaleString('en-US',
+                { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>}
+            </div>;
+          })}
+        </div>)}
+      </div>}
+  </section>;
 }
 
-function heatColor(ratio: number): string {
-  if (ratio <= 0) return 'rgba(148, 163, 184, 0.14)';
-  if (ratio < 0.25) return '#0e4429';
-  if (ratio < 0.5) return '#006d32';
-  if (ratio < 0.75) return '#26a641';
-  return '#39d353';
+function Ranking({ details, models }: { details: Details; models: boolean }) {
+  const [all, setAll] = useState(false);
+  const rows = models ? details.models?.map(row => ({ ...row, name: row.modelId })) ?? []
+    : details.clients?.map(row => ({ ...row, name: row.client })) ?? [];
+  const title = models ? 'Models' : 'Tools';
+  return <section className={styles.panel} aria-label={title + ' breakdown'}>
+    <div className={styles.panelHead}>
+      <h3>{title} <span className={styles.count}>{rows.length}</span></h3>
+      <span className={styles.note}>All time</span>
+    </div>
+    {!rows.length ? <p className={styles.empty}>No breakdown reported.</p> : <>
+      <div className={styles.tableWrap}>
+        <table className={styles.rank}>
+          <thead><tr>
+            <th>{models ? 'Model' : 'Tool'}</th><th>Tokens</th><th>Cache hit</th><th aria-sort="descending">Cost ↓</th>
+          </tr></thead>
+          <tbody>
+            {(all ? rows : rows.slice(0, 6)).map(row => <tr key={row.name}>
+              <td title={row.name}>{row.name}</td>
+              <td title={row.totalTokens.toLocaleString()}>{formatTokens(row.totalTokens)}</td>
+              <td>{cacheHit(row.tokens)}</td>
+              <td><b>{formatCost(row.costUsd)}</b></td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > 6 && <button className={styles.more} aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? 'Show fewer' : 'View all ' + rows.length + ' ' + title.toLowerCase()}
+      </button>}
+    </>}
+  </section>;
+}
+
+function Breakdown({ tokens }: { tokens: TokenBreakdown }) {
+  const values = [
+    ['Input', tokens.input], ['Output', tokens.output], ['Cache read', tokens.cacheRead], ['Cache write', tokens.cacheWrite],
+    ['Unclassified', tokens.unclassified ?? 0], ['Reasoning', tokens.reasoning],
+  ] as const;
+  return <section className={styles.panel} aria-label="Token breakdown">
+    <div className={styles.panelHead}><h3>Token breakdown</h3><span className={styles.note}>All time</span></div>
+    <div className={styles.breakdown}>
+      {values.map(([name, count]) => <div key={name}><span>{name}</span><b title={count.toLocaleString()}>{formatTokens(count)}</b></div>)}
+    </div>
+    <p className={styles.note}>Totals include unclassified tokens. Reasoning is shown separately.</p>
+  </section>;
 }
 
 export function UsageDashboard() {
   const queryClient = useQueryClient();
-  const { data } = useQuery(getAnalytics());
-  const [clientFilter, setClientFilter] = useState<string>('all');
-
+  const [hub, setHub] = useState('');
+  const [device, setDevice] = useState('');
+  const { data, error, isPlaceholderData, isPending } = useQuery({ ...getDashboard(hub, device), placeholderData: keepPreviousData });
   useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey })), [queryClient]);
-
-  const details = data?.details;
-  const daily = useMemo(() => details?.daily ?? [], [details]);
-  const clientOptions = useMemo(() => {
-    const names = (details?.clients ?? []).map(c => c.client);
-    return [{ value: 'all', label: 'All tools' }, ...names.map(name => ({ value: name, label: name }))];
-  }, [details]);
-
-  const filteredDaily = useMemo(() => {
-    return daily.map(d => {
-      if (clientFilter === 'all') {
-        return { date: d.date, tokens: totalVisibleTokens(d.tokens), costUsd: d.costUsd };
-      }
-      const entry = d.clients?.[clientFilter];
-      if (!entry) return { date: d.date, tokens: 0, costUsd: 0 };
-      return { date: d.date, tokens: totalVisibleTokens(entry.tokens), costUsd: entry.costUsd };
-    });
-  }, [daily, clientFilter]);
-
-  const maxDayTokens = useMemo(() => Math.max(1, ...filteredDaily.map(d => d.tokens)), [filteredDaily]);
-
-  if (!data?.ready) {
-    return <Card withBorder padding="lg">
-      <Title order={3}>Dashboard</Title>
-      <Text c="dimmed" mt="xs">Waiting for usage data from {data?.source ?? 'Local'}...</Text>
-    </Card>;
+  const stats = data?.stats;
+  const details = stats?.details;
+  const devices = data?.devices ?? [];
+  const root = data?.hubId ?? '';
+  const hops = [...new Set(devices.flatMap(node => node.via ?? []))].sort();
+  const available = devices.filter(node => belongsTo(node, hub, root));
+  const scoped = !!hub || !!device;
+  function changeHub(value: string) {
+    setHub(value);
+    setDevice('');
   }
-
-  const periods = data.periods;
-  const tokens = details?.tokens;
-  const burn = details?.burnRate;
-  const nodes = details?.nodes ?? [];
-  const models = details?.models ?? [];
-  const limits = data.limits?.providers ?? [];
-
-  return <Stack gap="md">
-    <Group justify="space-between" align="center">
-      <Group gap="sm">
+  return <div className={styles.dashboard} aria-busy={isPending || isPlaceholderData}>
+    <div className={styles.head}>
+      <div className={styles.title}>
         <Title order={2}>Dashboard</Title>
-        <Badge variant="light" color="blue">{data.source}{details?.hubId ? ` · ${details.hubId}` : ''}</Badge>
-      </Group>
-      <Select aria-label="Filter by tool" w={200} data={clientOptions} value={clientFilter} allowDeselect={false}
-        onChange={v => { if (v) setClientFilter(v); }} />
-    </Group>
-
-    <SimpleGrid cols={{ base: 1, sm: 2, lg: 5 }} spacing="md">
-      <Card withBorder padding="md" aria-label="Today usage">
-        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Today</Text>
-        <Title order={3} mt={4}>{formatCost(periods.today.costUsd)}</Title>
-        <Text size="sm" c="dimmed">{formatTokens(periods.today.totalTokens)} tokens</Text>
-      </Card>
-      <Card withBorder padding="md" aria-label="Month usage">
-        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>This Month</Text>
-        <Title order={3} mt={4}>{formatCost(periods.month.costUsd)}</Title>
-        <Text size="sm" c="dimmed">{formatTokens(periods.month.totalTokens)} tokens</Text>
-      </Card>
-      <Card withBorder padding="md" aria-label="All-time usage">
-        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>All-Time</Text>
-        <Title order={3} mt={4}>{formatCost(periods.allTime.costUsd)}</Title>
-        <Text size="sm" c="dimmed">{formatTokens(periods.allTime.totalTokens)} tokens</Text>
-      </Card>
-      <Card withBorder padding="md" aria-label="Burn rate">
-        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Burn Rate</Text>
-        <Title order={3} mt={4}>{burn ? `${formatTokens(burn.tokensPerMin)}/min` : '0/min'}</Title>
-        <Text size="sm" c="dimmed">{burn ? `${formatCost(burn.costUsdPerHour)}/hr` : '$0.00/hr'}</Text>
-      </Card>
-      <Card withBorder padding="md" aria-label="Cache and nodes">
-        <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Cache &amp; Nodes</Text>
-        <Title order={3} mt={4}>{(details?.cacheHitRate ?? 0).toFixed(1)}% cache</Title>
-        <Text size="sm" c="dimmed">Nodes online: {details?.onlineNodes ?? 0} / {details?.totalNodes ?? 0}</Text>
-      </Card>
-    </SimpleGrid>
-
-    <Card withBorder padding="md" aria-label="Activity heatmap">
-      <Group justify="space-between" mb="sm">
-        <Title order={4}>Activity History ({filteredDaily.length} days)</Title>
-        {tokens && (
-          <Group gap="xs">
-            <Badge variant="outline" size="sm">In {formatTokens(tokens.input)}</Badge>
-            <Badge variant="outline" size="sm">Out {formatTokens(tokens.output)}</Badge>
-            <Badge variant="outline" size="sm" color="teal">Cache Read {formatTokens(tokens.cacheRead)}</Badge>
-            <Badge variant="outline" size="sm" color="grape">Reasoning {formatTokens(tokens.reasoning)}</Badge>
-            {!!tokens.unclassified && <Badge variant="outline" size="sm" color="orange">Unclassified {formatTokens(tokens.unclassified)}</Badge>}
-          </Group>
-        )}
-      </Group>
-      {filteredDaily.length === 0 ? (
-        <Text size="sm" c="dimmed">No daily history recorded yet.</Text>
-      ) : (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} role="list" aria-label="Daily activity cells">
-          {filteredDaily.map(d => (
-            <Tooltip key={d.date} label={`${d.date}: ${formatTokens(d.tokens)} tokens (${formatCost(d.costUsd)})`}>
-              <div role="listitem" data-date={d.date} style={{
-                width: 16, height: 16, borderRadius: 3,
-                backgroundColor: heatColor(d.tokens / maxDayTokens),
-              }} />
-            </Tooltip>
-          ))}
+        {data && <span title={root}>{root ? 'Hub · ' + root : data.source}</span>}
+      </div>
+      <div className={styles.controls}>
+        {scoped && <button className={styles.clear} onClick={() => changeHub('')}>Clear filters</button>}
+        {root && <>
+          <Select aria-label="Filter by hub" size="sm" w={170} allowDeselect={false} value={hub}
+            data={[{ value: '', label: 'All hubs' },
+              ...(devices.some(node => !node.via?.length) ? [{ value: root, label: root + ' · Direct' }] : []),
+              ...hops.map(id => ({ value: id, label: id }))]}
+            onChange={value => changeHub(value ?? '')} />
+          <Select aria-label="Filter by device" size="sm" w={190} allowDeselect={false} value={device}
+            data={[{ value: '', label: 'All devices' }, ...available.map(node => ({
+              value: node.nodeId, label: node.nodeName && node.nodeName !== node.nodeId ? node.nodeName + ' · ' + node.nodeId : node.nodeId,
+            }))]} onChange={value => setDevice(value ?? '')} />
+        </>}
+      </div>
+    </div>
+    <ErrorNotice error={error} />
+    {isPending || isPlaceholderData ? <p role="status" className={styles.empty}>Loading usage…</p> :
+      !stats ? !error && <p role="status" className={styles.empty}>
+        {scoped ? 'No data for this selection. Clear filters to see all devices.' :
+          'Waiting for usage data from ' + (data?.source || 'Local') + '…'}
+      </p> : <>
+        <Summary stats={stats} />
+        <div className={details ? styles.primary : undefined}>
+          {details && <Activity key={root + '/' + hub + '/' + device} details={details} />}
+          <UsageLimits stats={stats} />
         </div>
-      )}
-    </Card>
-
-    <Card withBorder padding="md" aria-label="Nodes topology">
-      <Title order={4} mb="sm">Nodes &amp; Topology ({nodes.length})</Title>
-      {nodes.length === 0 ? (
-        <Text size="sm" c="dimmed">No nodes reported.</Text>
-      ) : (
-        <Table striped highlightOnHover>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Node</Table.Th>
-              <Table.Th>Route (via)</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th style={{ textAlign: 'right' }}>Today</Table.Th>
-              <Table.Th style={{ textAlign: 'right' }}>Month</Table.Th>
-              <Table.Th style={{ textAlign: 'right' }}>All-Time</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {nodes.map(n => (
-              <Table.Tr key={n.nodeId}>
-                <Table.Td>
-                  <Text size="sm" fw={600}>{n.nodeName || n.nodeId}</Text>
-                  <Text size="xs" c="dimmed">{n.nodeId}</Text>
-                </Table.Td>
-                <Table.Td>
-                  {n.via && n.via.length > 0 ? (
-                    <Group gap={4}>{n.via.map(hop => <Badge key={hop} size="xs" variant="light">{hop}</Badge>)}</Group>
-                  ) : (
-                    <Text size="xs" c="dimmed">Direct</Text>
-                  )}
-                </Table.Td>
-                <Table.Td>
-                  <Badge size="sm" color={n.status === 'online' ? 'green' : n.status === 'stale' ? 'yellow' : 'gray'}>{n.status}</Badge>
-                </Table.Td>
-                <Table.Td style={{ textAlign: 'right' }}>{formatTokens(n.todayTokens)} ({formatCost(n.todayCostUsd)})</Table.Td>
-                <Table.Td style={{ textAlign: 'right' }}>{formatTokens(n.monthTokens)} ({formatCost(n.monthCostUsd)})</Table.Td>
-                <Table.Td style={{ textAlign: 'right' }}>{formatTokens(n.allTimeTokens)} ({formatCost(n.allTimeCostUsd)})</Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      )}
-    </Card>
-
-    <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
-      <Card withBorder padding="md" aria-label="Models breakdown">
-        <Title order={4} mb="sm">Models &amp; Cache Efficiency</Title>
-        {models.length === 0 ? (
-          <Text size="sm" c="dimmed">No model breakdown available.</Text>
-        ) : (
-          <Table striped>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Model</Table.Th>
-                <Table.Th style={{ textAlign: 'right' }}>Tokens</Table.Th>
-                <Table.Th style={{ textAlign: 'right' }}>Cache Hit</Table.Th>
-                <Table.Th style={{ textAlign: 'right' }}>Cost</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {models.map(m => {
-                const denom = m.tokens.input + m.tokens.cacheRead;
-                const hit = denom > 0 ? (m.tokens.cacheRead / denom) * 100 : 0;
-                return (
-                  <Table.Tr key={m.modelId}>
-                    <Table.Td><Text size="sm" fw={500}>{m.modelId}</Text></Table.Td>
-                    <Table.Td style={{ textAlign: 'right' }}>{formatTokens(m.totalTokens)}</Table.Td>
-                    <Table.Td style={{ textAlign: 'right' }}>{hit.toFixed(0)}%</Table.Td>
-                    <Table.Td style={{ textAlign: 'right' }}>{formatCost(m.costUsd)}</Table.Td>
-                  </Table.Tr>
-                );
-              })}
-            </Table.Tbody>
-          </Table>
-        )}
-      </Card>
-
-      <Card withBorder padding="md" aria-label="Usage limits overview">
-        <Title order={4} mb="sm">Usage Limits</Title>
-        {limits.length === 0 ? (
-          <Text size="sm" c="dimmed">No usage limits reported.</Text>
-        ) : (
-          <Stack gap="sm">
-            {limits.map((p, idx) => (
-              <div key={`${p.provider}-${p.accountLabel}-${idx}`}>
-                <Group justify="space-between" mb={4}>
-                  <Text size="sm" fw={600}>{p.provider}{p.accountLabel ? ` (${p.accountLabel})` : ''}</Text>
-                  {p.planLabel && <Badge size="xs" variant="light">{p.planLabel}</Badge>}
-                </Group>
-                <Stack gap={6}>
-                  {(p.windows ?? []).filter(w => w.showMeter).map((w, wIdx) => {
-                    const rem = w.remainingPercent ?? (w.usedPercent != null ? 100 - w.usedPercent : 0);
-                    const color = rem <= 5 ? 'red' : rem <= 20 ? 'yellow' : 'teal';
-                    return (
-                      <div key={`${w.label}-${wIdx}`}>
-                        <Group justify="space-between" mb={2}>
-                          <Text size="xs" c="dimmed">{w.label || w.kind}</Text>
-                          <Text size="xs" fw={600}>{Math.round(rem)}% left</Text>
-                        </Group>
-                        <Progress value={Math.max(0, Math.min(100, rem))} color={color} size="sm" />
-                      </div>
-                    );
-                  })}
-                </Stack>
-              </div>
-            ))}
-          </Stack>
-        )}
-      </Card>
-    </SimpleGrid>
-  </Stack>;
+        {details && <>
+          <Comparison devices={devices} visible={details.nodes ?? []} root={root} selectHub={changeHub} selectDevice={setDevice} />
+          <div className={styles.rankings}>
+            <Ranking details={details} models={false} />
+            <Ranking details={details} models />
+          </div>
+          <Breakdown tokens={details.tokens} />
+        </>}
+      </>}
+  </div>;
 }

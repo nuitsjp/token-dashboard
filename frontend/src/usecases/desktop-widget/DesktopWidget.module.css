@@ -1,0 +1,125 @@
+.widget, .themeWidget {
+  --edge: #ffffff17;
+  --muted: #abb8c5;
+  --mint: #53d4ad;
+  --blue: #85b9fa;
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: #131920;
+  color: #ecf4f8;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+.widget {
+  display: grid;
+  grid-template-rows: 27px 29px minmax(0, 1fr);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.themeWidget { display: flex; flex-direction: column; }
+.themeHeader { flex-shrink: 0; user-select: none; }
+.themePreview { width: 100%; flex: 1; min-height: 0; object-fit: contain; }
+.dragHeader, .brand, .status, .providerHeading, .rowHeading, .deviceRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.dragHeader {
+  padding: 0 11px;
+  user-select: none;
+  justify-content: space-between;
+  color: var(--muted);
+}
+.brandName { color: #dbe6ee; font-weight: 650; }
+.brandMark, .statusDot, .deviceDot {
+  width: 6px; height: 6px; flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.brandMark { width: 8px; height: 8px; color: var(--mint); box-shadow: 0 0 0 3px #53d4ad25; }
+.ok, .limitGood, .deviceOnlineText, .deviceOnline { color: var(--mint); }
+.warn, .limitWarn { color: #ffca7b; }
+.critical, .limitCritical { color: #ff9299; }
+.unknown, .deviceOffline, .deviceOfflineText { color: var(--muted); }
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0,1fr));
+  gap: 4px;
+  padding: 2px 8px;
+  background: #0002;
+}
+.tab {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.tab:hover { color: #fff; background: #ffffff09; }
+.tab[aria-selected=true] { color: var(--mint); background: #53d4ad1a; border-color: #53d4ad48; }
+.tab:focus-visible { outline: 2px solid var(--blue); }
+.content { min-height: 0; padding: 6px 9px 7px; }
+.panel, .listView, .usageView, .scrollArea { height: 100%; min-height: 0; min-width: 0; }
+.usageView { display: grid; grid-template-rows: 54px 30px auto; gap: 6px; }
+.metricGrid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 6px; }
+.metric {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--edge);
+  background: #ffffff05;
+}
+.metricPrimary { border-color: #53d4ad30; background: #53d4ad0a; }
+.metricValue, .metricValueSmall, .metricHint, .truncate, .providerName, .providerPlan {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.metricValue, .metricValueSmall { font-size: 18px; font-weight: 640; letter-spacing: -.025em; }
+.metricValue { color: var(--mint); }
+.metricHint, .trendValue, .rowMeta, .providerPlan { color: var(--muted); font-size: 10px; }
+.eyebrow { color: var(--muted); font-size: 9px; font-weight: 650; letter-spacing: .09em; }
+.trendCard { min-width: 0; display: flex; gap: 14px; align-items: center; padding-inline: 5px; }
+.trendCopy { display: grid; gap: 2px; }
+.sparkline, .sparklineEmpty { min-width: 0; width: 0; flex: 1; height: 24px; color: var(--blue); }
+.worstLimit {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 3px 8px;
+  font-size: 11px;
+  align-content: center;
+}
+.worstLimitBar, .limitBar { height: 4px; overflow: hidden; border-radius: 2px; background: #303c46; }
+.worstLimitBar { grid-column: 1 / -1; color: var(--mint); }
+.worstLimitBar span, .limitBar span { display: block; height: 100%; border-radius: 2px; background: currentColor; }
+.scrollArea { overflow-y: auto; scrollbar-width: thin; padding-right: 3px; }
+.providerCard, .deviceRow {
+  padding: 5px 7px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: #ffffff04;
+}
+.providerCard + .providerCard, .deviceRow + .deviceRow { margin-top: 4px; }
+.providerHeading, .rowHeading { justify-content: space-between; }
+.providerHeading { margin-bottom: 6px; }
+.providerName, .rowValue { font-weight: 650; }
+.providerPlan { max-width: 48%; }
+.limitRows { display: grid; gap: 6px; }
+.limitBar { margin: 3px 0 1px; }
+.deviceRow { min-height: 37px; gap: 8px; }
+.deviceCopy, .deviceStat { display: grid; min-width: 0; }
+.deviceCopy { flex: 1; }
+.deviceStat { text-align: right; }
+.deviceCopy span, .deviceStat span { font-size: 10px; color: var(--muted); }
+.deviceStatus { width: 43px; font-size: 11px; text-align: right; }
+.emptyState { display: grid; place-content: center; height: 100%; text-align: center; color: var(--muted); }
+.emptyIcon { color: var(--mint); }

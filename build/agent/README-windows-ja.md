@@ -1,0 +1,55 @@
+# Token Dashboard Agent（Windows）
+
+このアーカイブで画面を開かずに Hub や Collector を実行できます。認証情報は含まれていません。デスクトップ版には専用のインストーラーを使用してください。
+
+## 配置
+
+以下は v1.0.0 の amd64 版を初めて導入する例です。ダウンロードした ZIP のあるディレクトリで PowerShell を開き、版と CPU に合うファイル名を指定します。
+
+```powershell
+$install = Join-Path $env:LOCALAPPDATA 'TokenDashboardAgent'
+New-Item -ItemType Directory -Force -Path $install | Out-Null
+Expand-Archive -LiteralPath .\token-dashboard-agent-1.0.0-windows-amd64.zip -DestinationPath $install -Force
+Copy-Item (Join-Path $install 'agent.example.json') (Join-Path $install 'agent.json')
+```
+
+`agent.json` の `dataDir` は、タスクの作業フォルダーを `$install` にする限り、その配下の `data` ディレクトリとして機能します。外部の端末から接続する場合は `hub.listen` をプライベートネットワーク上の待受アドレスに変更し、Windows Defender Firewall でも必要なポートだけを許可してください。
+
+## 認証情報
+
+`agent.json` にはトークンを書き込まず、ユーザー環境変数に設定します。Windows の「環境変数」画面で、次の 2 つのユーザー環境変数を追加し、手元で発行した値を入力してください。
+
+```text
+TOKEN_DASHBOARD_INGEST_TOKEN
+TOKEN_DASHBOARD_READ_TOKEN
+```
+
+環境変数の追加後に、PowerShell から一時的に動作確認する場合は次のようにします。
+
+```powershell
+Set-Location -LiteralPath $install
+$env:TOKEN_DASHBOARD_INGEST_TOKEN = (Get-Credential -UserName 'ingest' -Message 'Hub ingest token').GetNetworkCredential().Password
+$env:TOKEN_DASHBOARD_READ_TOKEN = (Get-Credential -UserName 'read' -Message 'Hub read token').GetNetworkCredential().Password
+& (Join-Path $install 'token-dashboard-agent.exe') --config (Join-Path $install 'agent.json')
+```
+
+別の端末から送信する場合は送信用トークン、ストリームを読む場合は参照用トークンをそれぞれ `Authorization: Bearer ...` に指定します。起動確認は別の PowerShell から次のコマンドで行えます。
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:17321/healthz
+```
+
+## タスク スケジューラで起動する
+
+手動で起動した Agent は Ctrl+C で終了し、タスク スケジューラでユーザー単位のタスクを作成します。タスクを作成する前にユーザー環境変数を保存し、反映されていない場合は一度サインアウトしてからサインインしてください。
+
+1. 「タスク スケジューラ」で「タスクの作成」を選びます。
+2. 「全般」で任意の名前（例: `Token Dashboard Agent`）を入力し、「ユーザーがログオンしているときのみ実行する」を選びます。管理者権限は必要ありません。
+3. 「トリガー」で「ログオン時」を選び、対象ユーザーを指定します。
+4. 「操作」で「プログラムの開始」を選び、次を入力します。
+   - プログラム: `%LOCALAPPDATA%\TokenDashboardAgent\token-dashboard-agent.exe`
+   - 引数: `--config "%LOCALAPPDATA%\TokenDashboardAgent\agent.json"`
+   - 開始（オプション）: `%LOCALAPPDATA%\TokenDashboardAgent`
+5. 保存後にタスクを手動実行し、`http://127.0.0.1:17321/healthz` が `200 OK` を返すことを確認します。
+
+Collector を使う場合は、同じディレクトリに Windows 用の `tokscale.exe` 4.25.0 を配置するか PATH に追加し、`agent.json` に `nodeId` と `"collector": { "enabled": true }` を追加します。Collector だけを動かして別 Hub に転送する構成では、`hub.enabled` を `false` にして `upstream` と `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を設定してください。

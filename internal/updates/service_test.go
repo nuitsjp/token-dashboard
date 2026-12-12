@@ -14,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"token-monitor-turzx/internal/appstate"
+	"token-monitor-turzx/internal/fault"
 )
 
 func fixture(t *testing.T, version string) (Config, ed25519.PrivateKey, Manifest) {
@@ -180,4 +182,163 @@ func TestCancelledDownloadCleansStage(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatal("failed download retained")
 	}
+}
+
+func TestBusyCheckLeavesStatusUnchanged(t *testing.T) {
+	cfg, _, _ := fixture(t, "0.2.0")
+	s := testUpdater(cfg, &appstate.State{}, nil, func() {})
+	release, err := s.acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	before := s.GetStatus()
+	if _, err = s.Check(context.Background()); fault.Public(err).Code != "BUSY" {
+		t.Fatalf("busy check error = %v", err)
+	}
+	if after := s.GetStatus(); after != before {
+		t.Fatalf("busy check changed status: before %#v after %#v", before, after)
+	}
+}
+
+func waitForReadyStatus(t *testing.T, statuses <-chan Status, version string) Status {
+	t.Helper()
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case status := <-statuses:
+			if status.Version == version {
+				return status
+			}
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for ready %s", version)
+		}
+	}
+}
+
+func drainReadyStatuses(statuses chan Status) {
+	for {
+		select {
+		case <-statuses:
+		default:
+			return
+		}
+	}
+}
+
+func TestRunPeriodicallyPreservesReadyAndAvoidsDuplicates(t *testing.T) {
+	cfg, key, m := fixture(t, "0.2.0")
+	readyStatuses := make(chan Status, 32)
+	readyVersions := make(chan string, 8)
+	s := New(cfg, &appstate.State{}, slog.New(slog.NewTextHandler(io.Discard, nil)), func(event string, value any) {
+		if event == ProgressEvent {
+			if status, ok := value.(Status); ok && status.Phase == "ready" {
+				readyStatuses <- status
+			}
+		}
+	}, nil, func() {})
+	ticks := make(chan time.Time, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		runWithTicker(ctx, s, func(version string) { readyVersions <- version }, ticks)
+		close(done)
+	}()
+
+	select {
+	case version := <-readyVersions:
+		if version != m.Version {
+			t.Fatalf("startup notification version = %s, want %s", version, m.Version)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for startup notification")
+	}
+	drainReadyStatuses(readyStatuses)
+
+	// A failed periodic manifest request leaves the verified ready state intact.
+	missing := t.TempDir()
+	s.cfg.Source = filepath.Join(missing, "does-not-exist")
+	ticks <- time.Now()
+	status := waitForReadyStatus(t, readyStatuses, m.Version)
+	if status.Phase != "ready" || !status.Available {
+		t.Fatalf("ready state lost after check failure: %#v", status)
+	}
+	select {
+	case version := <-readyVersions:
+		t.Fatalf("duplicate notification after failed check: %s", version)
+	default:
+	}
+	s.cfg.Source = cfg.Source
+
+	// A successful same-version check must retain the staged bytes and avoid a
+	// second download. Corrupting the source makes a duplicate download fail.
+	if err := os.WriteFile(filepath.Join(cfg.Source, m.Filename), []byte("changed source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	drainReadyStatuses(readyStatuses)
+	ticks <- time.Now()
+	waitForReadyStatus(t, readyStatuses, m.Version)
+	if status := s.GetStatus(); status.Phase != "ready" || status.Version != m.Version {
+		t.Fatalf("same-version check changed state: %#v", status)
+	}
+	select {
+	case version := <-readyVersions:
+		t.Fatalf("duplicate notification for same version: %s", version)
+	default:
+	}
+
+	// Restore the source and publish a newer signed release. It is staged and
+	// announced once, while a later same-version check remains idempotent.
+	m = writeTestRelease(t, cfg.Source, key, m, "0.3.0", []byte("new installer bytes"))
+	drainReadyStatuses(readyStatuses)
+	ticks <- time.Now()
+	select {
+	case version := <-readyVersions:
+		if version != m.Version {
+			t.Fatalf("new release notification version = %s, want %s", version, m.Version)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for new release notification")
+	}
+	waitForReadyStatus(t, readyStatuses, m.Version)
+	if status := s.GetStatus(); status.Phase != "ready" || status.Version != m.Version {
+		t.Fatalf("new release was not staged: %#v", status)
+	}
+
+	drainReadyStatuses(readyStatuses)
+	ticks <- time.Now()
+	waitForReadyStatus(t, readyStatuses, m.Version)
+	select {
+	case version := <-readyVersions:
+		t.Fatalf("duplicate notification for newer version: %s", version)
+	default:
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Run did not stop after context cancellation")
+	}
+}
+
+func writeTestRelease(t *testing.T, dir string, key ed25519.PrivateKey, previous Manifest, version string, data []byte) Manifest {
+	t.Helper()
+	hash := sha256.Sum256(data)
+	m := previous
+	m.Version = version
+	m.Size = int64(len(data))
+	m.SHA256 = hex.EncodeToString(hash[:])
+	if err := os.WriteFile(filepath.Join(dir, m.Filename), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	signed, err := Sign(m, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), signed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return m
 }

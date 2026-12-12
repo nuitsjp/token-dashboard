@@ -142,7 +142,7 @@ function useDraft(saved: View) {
     void applyDisplay({ presentation });
   }
 
-  const currentWidget: WidgetConfig = pending.widget ?? saved.widget ?? { enabled: false, mode: 'compact' };
+  const currentWidget: WidgetConfig = pending.widget ?? saved.widget ?? { enabled: false, mode: 'compact', view: 'usage' };
   const currentNotifications: NotificationConfig = pending.notifications ?? saved.notifications ?? {
     enabled: true, limitWarnPercent: 20, limitCriticalPercent: 5, notifyReset: true, dailyCostLimitUsd: 0, nodeOfflineMinutes: 10,
   };

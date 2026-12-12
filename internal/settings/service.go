@@ -286,11 +286,20 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	}
 	if req.Widget != nil {
 		w := *req.Widget
+		// The native window owns its position. A WebView may still have the
+		// coordinates from before the last drag when it saves a tab change.
+		current := widgetOf(saved)
+		w.X, w.Y = current.X, current.Y
 		if w.Mode == "" {
 			w.Mode = "compact"
 		}
+		if w.View == "" {
+			w.View = "usage"
+		}
 		if w.Mode != "compact" && w.Mode != "theme" {
 			fields["widget.mode"] = "Choose compact or theme."
+		} else if !validWidgetView(w.View) {
+			fields["widget.view"] = "Choose usage, limits, or devices."
 		} else {
 			next.Widget = &w
 		}
