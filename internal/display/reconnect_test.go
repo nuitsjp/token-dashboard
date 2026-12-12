@@ -3,12 +3,14 @@ package display
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"token-monitor-turzx/internal/turzx"
 	"token-monitor-turzx/internal/usage"
 )
 
@@ -40,12 +42,13 @@ func TestPresentationResendsUnchangedLargeFrameAfterReconnect(t *testing.T) {
 		output.Redraw = s.State.Touch
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		failNextOpen := false
+		var nextOpenErr error
 		go output.run(ctx, nil, func(id string) (outputConnection, error) {
 			events <- id + ":open"
-			if failNextOpen {
-				failNextOpen = false
-				return nil, errors.New("device not ready")
+			if nextOpenErr != nil {
+				err := nextOpenErr
+				nextOpenErr = nil
+				return nil, err
 			}
 			return &recordingOutputConnection{id: id, events: events}, nil
 		})
@@ -79,10 +82,26 @@ func TestPresentationResendsUnchangedLargeFrameAfterReconnect(t *testing.T) {
 		// Windows may announce the USB device before it can be opened.
 		setConnected(false)
 		expect(id + ":close")
-		failNextOpen = true
+		nextOpenErr = errors.New("device not ready")
 		setConnected(true)
 		expect(id + ":open")
-		time.Sleep(2 * time.Second)
+		time.Sleep(1999 * time.Millisecond)
+		expect()
+		time.Sleep(time.Millisecond)
 		expect(id+":open", id+":send")
+
+		setConnected(false)
+		expect(id + ":close")
+		nextOpenErr = fmt.Errorf("wrapped sync echo: %w", turzx.ErrSyncEcho)
+		setConnected(true)
+		expect(id + ":open")
+		renderedBeforeRetry := len(rendered)
+		time.Sleep(99 * time.Millisecond)
+		expect()
+		time.Sleep(time.Millisecond)
+		expect(id+":open", id+":send")
+		if len(rendered) != renderedBeforeRetry {
+			t.Fatalf("expected sync retry to reuse the pending frame, renders = %d, want %d", len(rendered), renderedBeforeRetry)
+		}
 	})
 }

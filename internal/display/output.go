@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image/png"
 	"log/slog"
@@ -179,7 +180,11 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 				fail("turzx_open_failed", err)
 				// USB arrival can precede driver readiness. Keep the newest unsent
 				// frame for the retry, even if the presentation data never changes.
-				retryAt = time.Now().Add(2 * time.Second)
+				delay := 2 * time.Second
+				if errors.Is(err, turzx.ErrSyncEcho) {
+					delay = 100 * time.Millisecond
+				}
+				retryAt = time.Now().Add(delay)
 				continue
 			}
 			connID = id
