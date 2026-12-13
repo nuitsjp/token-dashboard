@@ -1,6 +1,9 @@
 package notifications
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,5 +64,71 @@ func TestEngineLimitWarnCriticalResetCostAndOffline(t *testing.T) {
 
 	if len(eng.History()) != 5 || len(delivered) != 5 {
 		t.Fatalf("expected 5 total events, history=%d delivered=%d", len(eng.History()), len(delivered))
+	}
+}
+
+func TestDuplicateQuotaAndRestart(t *testing.T) {
+	cfg := settings.NotificationConfig{Enabled: true, LimitWarnPercent: 20, LimitCriticalPercent: 5, NotifyReset: true}
+	path := filepath.Join(t.TempDir(), "state.json")
+	e := Open(path, nil, nil)
+	evaluate := func(want string, values ...float64) {
+		t.Helper()
+		stats := &usage.Stats{}
+		for _, v := range values {
+			stats.Limits.Providers = append(stats.Limits.Providers, usage.Provider{Provider: "Antigravity", Windows: []usage.Window{{Kind: "weekly", Label: "weekly", ShowMeter: true, RemainingPercent: fptr(v)}}})
+		}
+		got := e.Evaluate(stats, cfg, time.Now())
+		if want == "" && len(got) == 0 {
+			return
+		}
+		if len(got) != 1 || got[0].Kind != want || got[0].Silent == cfg.SoundEnabled {
+			t.Fatalf("want %q for %v, got %+v", want, values, got)
+		}
+	}
+	evaluate("limit_warn", 12.836, 100)
+	evaluate("", 100, 12.836)
+	evaluate("", 12.836, 100)
+	e.Clear()
+	e = Open(path, nil, nil)
+	evaluate("", 13, 100)
+	cfg.SoundEnabled = true
+	evaluate("limit_critical", 100, 4, 13)
+	e = Open(path, nil, nil)
+	evaluate("", 4, 100)
+	evaluate("limit_reset", 100, 100)
+	evaluate("", 100)
+	cfg.NotifyReset = false
+	evaluate("limit_warn", 100, 13)
+	evaluate("", 13, 100)
+	evaluate("", 22)
+	evaluate("", 13)
+	evaluate("", 100)
+	evaluate("limit_warn", 13)
+}
+
+func TestSuppressionDoesNotExposeIdentityOrMixAccounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	now := time.Now()
+	cfg := settings.NotificationConfig{Enabled: true, LimitWarnPercent: 20, LimitCriticalPercent: 5, DailyCostLimitUSD: 1, NodeOfflineMinutes: 10}
+	stats := &usage.Stats{Details: &usage.Details{Nodes: []usage.NodeSummary{{NodeID: "private-pc", LastSeenAt: now.Add(-time.Hour)}}}}
+	stats.Periods.Today.CostUSD = 2
+	for _, account := range []string{"personal@example.org", "work@example.org"} {
+		stats.Limits.Providers = append(stats.Limits.Providers, usage.Provider{Provider: "Antigravity", AccountLabel: account, Windows: []usage.Window{{Kind: "weekly", ShowMeter: true, UsedPercent: fptr(87)}}})
+	}
+	if got := Open(path, nil, nil).Evaluate(stats, cfg, now); len(got) != 4 {
+		t.Fatalf("got %v", got)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(raw), "example.org") || strings.Contains(string(raw), "private-pc") {
+		t.Fatalf("state leaked identity or was missing: %v", err)
+	}
+	e := Open(path, nil, nil)
+	if len(e.History()) != 0 || len(e.Evaluate(stats, cfg, now)) != 0 {
+		t.Fatal("history or events repeated")
+	}
+	stats.Details.Nodes[0].LastSeenAt = now
+	e.Evaluate(stats, cfg, now)
+	if got := Open(path, nil, nil).Evaluate(stats, cfg, now.AddDate(0, 0, 1)); len(got) != 2 {
+		t.Fatalf("new day and new outage should rearm: %v", got)
 	}
 }

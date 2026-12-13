@@ -315,3 +315,19 @@ func main() {
 	_ = json.Valid([]byte("{}"))
 	return out
 }
+
+func TestParseDuplicateQuotaBeforeSending(t *testing.T) {
+	full := `{"provider":"Antigravity","metrics":[{"label":"weekly","remaining_percent":100},{"label":"5h","remaining_percent":100}]}`
+	low := `{"provider":"Antigravity","metrics":[{"label":"weekly","used_percent":87}]}`
+	other := `{"provider":"Antigravity","email":"other","metrics":[{"label":"weekly","remaining_percent":90}]}`
+	for _, pair := range []string{full + "," + low, low + "," + full} {
+		limits, err := ParseLimits([]byte("[" + pair + "," + other + "]"))
+		if err != nil || len(limits.Providers) != 2 {
+			t.Fatalf("unexpected providers: %+v %v", limits, err)
+		}
+		w := limits.Providers[0].Windows
+		if len(w) != 2 || w[0].UsedPercent == nil || *w[0].UsedPercent != 87 || w[1].Label != "5h" {
+			t.Fatalf("unexpected windows: %+v", w)
+		}
+	}
+}

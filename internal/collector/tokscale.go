@@ -131,30 +131,62 @@ func ParseLimits(raw []byte) (hubstore.Limits, error) {
 		return hubstore.Limits{}, fmt.Errorf("parse tokscale usage: %w", err)
 	}
 	out := hubstore.Limits{Providers: make([]hubstore.ProviderLimit, 0, len(providers))}
+	// A Hub selects one provider row per account. Combine duplicate rows
+	// before sending so row order cannot hide a depleted window.
+	indices := make(map[[3]string]int)
 	for _, p := range providers {
-		converted := hubstore.ProviderLimit{
-			Provider:     p.Provider,
-			AccountLabel: p.Email,
-			PlanLabel:    p.Plan,
-			Windows:      make([]hubstore.Window, 0, len(p.Metrics)),
+		key := [3]string{p.Provider, p.Email, p.Plan}
+		i, found := indices[key]
+		if !found {
+			i = len(out.Providers)
+			indices[key] = i
+			out.Providers = append(out.Providers, hubstore.ProviderLimit{
+				Provider:     p.Provider,
+				AccountLabel: p.Email,
+				PlanLabel:    p.Plan,
+				Windows:      make([]hubstore.Window, 0, len(p.Metrics)),
+			})
 		}
+		converted := &out.Providers[i]
 		for _, m := range p.Metrics {
 			reset, err := parseReset(m.ResetsAt)
 			if err != nil {
 				return hubstore.Limits{}, err
 			}
-			converted.Windows = append(converted.Windows, hubstore.Window{
+			w := hubstore.Window{
 				Kind:             kindOf(m.Label),
 				Label:            m.Label,
 				ShowMeter:        m.UsedPercent != nil || m.RemainingPercent != nil,
 				UsedPercent:      m.UsedPercent,
 				RemainingPercent: m.RemainingPercent,
 				ResetsAt:         reset,
-			})
+			}
+			addWindow(converted, w)
 		}
-		out.Providers = append(out.Providers, converted)
 	}
 	return out, nil
+}
+
+func addWindow(p *hubstore.ProviderLimit, w hubstore.Window) {
+	for i, old := range p.Windows {
+		if old.Kind == w.Kind && old.Label == w.Label {
+			if remaining(w) < remaining(old) {
+				p.Windows[i] = w
+			}
+			return
+		}
+	}
+	p.Windows = append(p.Windows, w)
+}
+
+func remaining(w hubstore.Window) float64 {
+	if w.RemainingPercent != nil {
+		return *w.RemainingPercent
+	}
+	if w.UsedPercent != nil {
+		return 100 - *w.UsedPercent
+	}
+	return 101 // Prefer any measured percentage over a missing value.
 }
 
 func parseCursorSync(raw []byte) (synced bool, disabled bool, err error) {

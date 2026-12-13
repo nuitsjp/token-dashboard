@@ -58,6 +58,10 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
 
     await test.step('手順1', async () => {
       await page.getByRole('link', { name: 'Settings' }).click();
+      const sound = page.getByRole('switch', { name: 'Notification sound' });
+      await expect(sound).toHaveAttribute('aria-checked', 'false');
+      await sound.click();
+      await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.soundEnabled).toBe(true);
       const costInput = page.getByRole('textbox', { name: 'Daily cost limit' });
       await costInput.fill('5');
       await costInput.press('Enter');
@@ -86,6 +90,7 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
       await server.stop();
       server = await startServer(dataDir, 34184, shortIntervals);
       await page.goto(`${server.url}/#/settings`);
+      await expect(page.getByRole('switch', { name: 'Notification sound' })).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('textbox', { name: 'Daily cost limit' })).toHaveValue('$5');
       await expect(page.getByRole('textbox', { name: 'Node offline alert' })).toHaveValue('10 min');
     });

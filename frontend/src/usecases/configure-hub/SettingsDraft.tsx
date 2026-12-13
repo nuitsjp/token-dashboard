@@ -173,7 +173,7 @@ function useDraft(saved: View) {
 
   const currentWidget: WidgetConfig = pending.widget ?? saved.widget ?? { enabled: false, mode: 'compact', view: 'limits' };
   const currentNotifications: NotificationConfig = pending.notifications ?? saved.notifications ?? {
-    enabled: true, limitWarnPercent: 20, limitCriticalPercent: 5, notifyReset: true, dailyCostLimitUsd: 0, nodeOfflineMinutes: 10,
+    enabled: true, limitWarnPercent: 20, limitCriticalPercent: 5, notifyReset: true, soundEnabled: false, dailyCostLimitUsd: 0, nodeOfflineMinutes: 10,
   };
 
   return {

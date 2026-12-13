@@ -24,7 +24,7 @@
 | `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`）。`useDisplayHub` は表示元の Hub と転送先で URL を共有する選択 |
 | `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
 | `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とコンパクト表示の幅 `width`・高さ `height`（未設定時は296×432）） |
-| `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
+| `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`soundEnabled`（既定オフ）・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
 `presentation`は実行時の`display.Presentation`と同じ構造です。
 
@@ -56,6 +56,10 @@
 - `serviceCycleSeconds`が未設定であることを理由に起動時にファイルを書き換えず、既存の`cycle`と`cycleSeconds`を保持します。3.5インチ用の巡回ON/OFF、現在のページ番号、巡回期限は保存しません。
 - 離席と判定する無操作時間の保存は、同じファイルの1回の置き換えで、ほかの項目を現在の値のまま保ちます。範囲外の分数は保存せず、エラーを返します。離席中かどうか、消灯中かどうかは保存しません。
 - 接続先 URL と認証トークンの平文は、ファイルにもログにも書きません。
+
+## 通知の重複防止
+
+設定ファイルと同じディレクトリの `notification-state.json` に、利用枠ごとの警告・緊急の通知済み状態と前回の残量が95%未満だったか、日次コストの通知日、途絶を通知済みの端末を保存する。利用枠は提供元・アカウント・プラン・種類・ラベルの組、端末はノード ID を SHA-256 でハッシュ化して識別する。通知文や履歴は保存しない。`Clear` は表示履歴だけを消す。同一の利用枠が1回の受信に複数含まれる場合は最小残量を1回だけ判定する。
 
 ## 更新ファイル
 
