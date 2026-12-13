@@ -43,6 +43,38 @@ func TestInitialDashboardDoesNotPublishPartialUsage(t *testing.T) {
 	}
 }
 
+func TestDashboardPreviewIsLocalAndTemporary(t *testing.T) {
+	now := time.Now()
+	path := t.TempDir() + "/dashboard-summary.json"
+	periods := usage.Periods{Today: usage.Period{TotalTokens: 123, CostUSD: 1, ClientBreakdown: &usage.ClientBreakdown{Clients: map[string]int64{"tool": 123}}}}
+	if err := saveSummary(path, periods, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readSummary(path, now.AddDate(0, 0, 1)); ok {
+		t.Fatal("yesterday displayed as today")
+	}
+	saved, ok := readSummary(path, now)
+	if !ok || saved.Today.TotalTokens != 123 || saved.Today.ClientBreakdown != nil || periods.Today.ClientBreakdown == nil {
+		t.Fatal("snapshot must contain totals only")
+	}
+	for _, stage := range []string{"cached", "today"} {
+		state := usage.NewState()
+		l := loop{r: &Reader{state: state}, preview: saved, pending: stage}
+		l.publish()
+		l.limits = &usage.Limits{Providers: []usage.Provider{{Provider: "Codex"}}}
+		l.publish()
+		got, _, pending := state.DashboardSnapshot()
+		if pending != stage || got.Periods.Today.TotalTokens != 123 || len(got.Limits.Providers) != 1 || state.Latest() != nil || len(state.Changed()) != 0 {
+			t.Fatal("incorrect partial state", stage)
+		}
+		l.periods = &usage.Periods{Today: usage.Period{TotalTokens: 456}}
+		l.publish()
+		if got, _, pending := state.DashboardSnapshot(); pending != "" || got.Periods.Today.TotalTokens != 456 || got != state.Latest() {
+			t.Fatal("preview not replaced", stage)
+		}
+	}
+}
+
 func TestConvertTokscalePeriods(t *testing.T) {
 	const input = `{"contributions": [
   {"date": "2026-08-31", "totals": {"cost": 113.25}, "tokenBreakdown": {"input": 9000, "output": 18000, "cacheRead": 27000, "cacheWrite": 36000, "reasoning": 5}},

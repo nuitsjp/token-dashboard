@@ -37,6 +37,33 @@ function Summary({ stats }: { stats: Stats }) {
   </section>;
 }
 
+function LoadingSummary({ stats, stage }: { stats: Stats; stage: string }) {
+  const cached = stage === 'cached';
+  const today = stage === 'today';
+  const message = cached ? 'Showing the last snapshot · Refreshing usage…'
+    : today ? 'Today is provisional · Reading full history and calculating costs…'
+    : stage === 'discovering' ? 'Discovering AI tools…' : 'Loading usage history…';
+  return <>
+    <div className={styles.summary}>
+      {(['today', 'month', 'allTime', 'burn', 'cache'] as const).map((key, index) => {
+        const name = ['Today', 'This month', 'All time', 'Burn rate', 'Cache hit rate'][index];
+        if (cached && key !== 'burn' && key !== 'cache') {
+          return <PeriodTotal key={key} period={stats.periods[key]} name={name} label={name + ' (last snapshot)'} />;
+        }
+        if (today && key === 'today') {
+          return <div key={key} aria-label="Today provisional">
+            <span>Today · provisional</span>
+            <strong>{formatTokens(stats.periods.today.totalTokens)} tokens</strong>
+            <i className={styles.skeleton} aria-hidden />
+          </div>;
+        }
+        return <div key={key} aria-hidden><span>{name}</span><i className={styles.skeleton} /><i className={styles.skeleton} /></div>;
+      })}
+    </div>
+    <p role="status" className={styles.loading}>{message}</p>
+  </>;
+}
+
 function UsageLimits({ stats }: { stats: Stats }) {
   const providers = stats.limits.providers?.filter(p => p.windows?.some(w => w.showMeter)) ?? [];
   return <section className={styles.panel} aria-label="Usage limits overview">
@@ -135,7 +162,7 @@ export function UsageDashboard() {
     setHub(value);
     setDevice('');
   }
-  return <div className={styles.dashboard} aria-busy={isPending || isPlaceholderData}>
+  return <div className={styles.dashboard} aria-busy={isPending || isPlaceholderData || !!data?.pending}>
     <div className={styles.head}>
       <div className={styles.title}>
         <Title order={2}>Dashboard</Title>
@@ -162,12 +189,14 @@ export function UsageDashboard() {
         {scoped ? 'No data for this selection. Clear filters to see all devices.' :
           'Waiting for usage data from ' + (data?.source || 'Local') + '…'}
       </p> : <>
-        {data.pending === 'periods' ? <p role="status" className={styles.empty}>Loading usage history…</p> :
+        {data.pending && data.pending !== 'limits' ? <LoadingSummary stats={stats} stage={data.pending} /> :
           <Summary stats={stats} />}
         <div className={details ? styles.primary : undefined}>
           {details && <Activity key={root + '/' + hub + '/' + device} details={details} />}
-          {data.pending === 'limits' ? <p role="status" className={styles.empty}>Loading usage limits…</p> :
-            <UsageLimits stats={stats} />}
+          {data.pending === 'limits' ? <p role="status" className={styles.loading}>Loading usage limits…</p> :
+            data.pending && !stats.limits.providers?.length ?
+              <section className={styles.panel} aria-hidden><h3>Usage limits</h3><i className={styles.skeleton} /></section> :
+              <UsageLimits stats={stats} />}
         </div>
         {details && <>
           <Comparison devices={devices} visible={details.nodes ?? []} root={root} selectHub={changeHub} selectDevice={setDevice} />

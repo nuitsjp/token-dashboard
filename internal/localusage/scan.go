@@ -26,7 +26,11 @@ func loadScan(path string) (scan, error) {
 
 // saveScan writes s to a temporary file next to path and then replaces path with it.
 func saveScan(path string, s scan) error {
-	data, err := json.Marshal(s)
+	return saveJSON(path, s)
+}
+
+func saveJSON(path string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}

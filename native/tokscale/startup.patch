@@ -1,12 +1,15 @@
 --- a/crates/tokscale-cli/src/main.rs
 +++ b/crates/tokscale-cli/src/main.rs
-@@ -855,5 +855,7 @@
+@@ -855,5 +855,10 @@
          })
      );
 -    if !config_mutates_timezone {
-+    // Usage reads quota windows, never the scanner's day buckets. On a
-+    // fresh install the scanner pins the timezone independently.
-+    if !config_mutates_timezone && !matches!(&cli.command, Some(Commands::Usage { .. })) {
++    // The scanner pins the timezone. Concurrent startup commands must
++    // not repeat that work or race to write settings on a fresh install.
++    if !config_mutates_timezone
++        && !matches!(&cli.command, Some(Commands::Usage { .. } | Commands::Cursor { .. }))
++        && std::env::var_os("TOKEN_DASHBOARD_RECENT_FROM").is_none()
++    {
          tui::settings::pin_bucket_timezone_if_unset(&cli.home);
      }
 @@ -4970,19 +4972,28 @@
@@ -28,7 +31,7 @@
 -    })
 -    .map_err(|e| anyhow::anyhow!(e))?;
 +    // Token Dashboard reads only the watch paths. The following graph command
-+    // parses the actual sessions once, after Cursor has synced.
++    // parses the full history independently of Cursor sync.
 +    let paths_only = json && std::env::var_os("TOKEN_DASHBOARD_PATHS_ONLY").is_some();
 +    let parsed = if paths_only {
 +        None
@@ -289,3 +292,41 @@ index 4839602..07efe53 100644
 +reqwest = { workspace = true, features = ["gzip"] }
  tokio = { workspace = true }
  dirs = { workspace = true }
+--- a/crates/tokscale-cli/src/main.rs
++++ b/crates/tokscale-cli/src/main.rs
+@@ -2016,5 +2016,6 @@
+     clients: &Option<Vec<String>>,
+ ) -> bool {
+-    !tokscale_core::network::is_offline()
++    std::env::var_os("TOKEN_DASHBOARD_EXTERNAL_CURSOR_SYNC").is_none()
++        && !tokscale_core::network::is_offline()
+         && home_dir.is_none()
+         && client_filter_includes_cursor(clients)
+--- a/crates/tokscale-core/src/lib.rs
++++ b/crates/tokscale-core/src/lib.rs
+@@ -3548,3 +3548,3 @@
+-    let scan_result = scanner::scan_all_clients_with_scanner_settings(
++    let mut scan_result = scanner::scan_all_clients_with_scanner_settings(
+         home_dir,
+         clients,
+@@ -3552,4 +3552,20 @@
+         scanner_settings,
+     );
++    // Provisional offline count only. Keep databases (their WAL can be
++    // newer), and never write a partial scan to the shared message cache.
++    let cache_policy = if let Some(start) = std::env::var("TOKEN_DASHBOARD_RECENT_FROM")
++        .ok()
++        .and_then(|value| value.parse::<u64>().ok())
++        .and_then(|seconds| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds)))
++    {
++        for paths in &mut scan_result.files {
++            paths.retain(|path| {
++                path.metadata().and_then(|m| m.modified()).map_or(true, |t| t >= start)
++            });
++        }
++        SourceCachePolicy::InMemory
++    } else {
++        cache_policy
++    };
+     let headless_roots = scanner::headless_roots_with_env_strategy(home_dir, use_env_roots);
+     // `load` reads no shard: each namespace is deserialized the first time a

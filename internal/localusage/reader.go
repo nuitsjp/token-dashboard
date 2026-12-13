@@ -3,6 +3,7 @@ package localusage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +11,10 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -61,6 +64,7 @@ const (
 	usageJob
 	syncJob
 	scanJob
+	todayJob
 )
 
 type result struct {
@@ -97,6 +101,8 @@ type loop struct {
 	details   *usage.Details
 	limits    *usage.Limits
 	published *usage.Stats
+	preview   usage.Periods
+	pending   string
 
 	changed   chan struct{}
 	stopWatch context.CancelFunc
@@ -104,10 +110,9 @@ type loop struct {
 	known     map[string]bool
 	afterScan afterScan
 
-	// Scan, sync and graph share one slot so that no two of them run at once.
+	// The full graph waits for watch paths. Cursor refreshes independently.
 	busy        bool
 	scanWanted  bool
-	syncWanted  bool
 	graphWanted bool
 	lastGraph   time.Time
 	graphReady  <-chan time.Time
@@ -124,7 +129,7 @@ type loop struct {
 // It returns after every watcher and tokscale process has stopped.
 func (r *Reader) Run(ctx context.Context) {
 	started := time.Now()
-	startup := [...]string{graphJob: "graph", usageJob: "usage", syncJob: "cursor", scanJob: "clients"}
+	startup := [...]string{graphJob: "graph", usageJob: "usage", syncJob: "cursor", scanJob: "clients", todayJob: "today"}
 	ctx, cancel := context.WithCancel(ctx)
 	l := &loop{r: r, ctx: ctx, results: make(chan result), syncDelay: r.intervals.Poll, changed: make(chan struct{}, 1)}
 	defer l.wg.Wait()
@@ -150,8 +155,21 @@ func (r *Reader) Run(ctx context.Context) {
 		antigravity.Run(ctx, r.intervals.Poll, r.run, r.logger, l.changed)
 	})
 
-	// At start, the Cursor sync decides whether to keep syncing, and the graph follows it.
-	l.syncWanted, l.graphWanted = true, true
+	if l.scanWanted {
+		l.pending = "discovering"
+	}
+	cachePath := filepath.Join(filepath.Dir(r.scanFile), "dashboard-summary.json")
+	if cached, ok := readSummary(cachePath, started); ok {
+		l.preview, l.pending = cached, "cached"
+	} else {
+		l.start(func(ctx context.Context) result {
+			periods, _, _, err := r.readGraph(ctx, "--offline", "graph", "--today", "--no-spinner")
+			return result{job: todayJob, periods: periods, err: err}
+		})
+	}
+	l.publish()
+	l.graphWanted = true
+	l.syncCursor()
 	l.requestUsage()
 	l.dispatch()
 	var settle, graphRetry <-chan time.Time
@@ -173,19 +191,30 @@ func (r *Reader) Run(ctx context.Context) {
 			graphRetry = nil
 			l.graphWanted = true
 		case <-midnight:
+			if l.periods == nil {
+				l.preview = usage.Periods{}
+				l.pending = ""
+				l.publish()
+			}
 			midnight = time.After(untilMidnight(time.Now()))
 			l.graphWanted = true
 		case <-l.usageTick:
 			l.requestUsage()
 		case <-l.syncTick:
 			l.syncTick = nil
-			l.syncWanted = true
+			l.syncCursor()
 		case res := <-l.results:
 			if l.published == nil && startup[res.job] != "" {
 				r.logger.Info("local_startup_step", "command", startup[res.job], "elapsed_ms", time.Since(started).Milliseconds())
 				startup[res.job] = ""
 			}
 			switch res.job {
+			case todayJob:
+				if l.periods == nil && res.err == nil && res.periods.Today.TotalTokens > 0 {
+					l.preview.Today.TotalTokens = res.periods.Today.TotalTokens
+					l.pending = "today"
+					l.publish()
+				}
 			case graphJob:
 				l.busy = false
 				if res.err != nil {
@@ -193,6 +222,11 @@ func (r *Reader) Run(ctx context.Context) {
 					r.logger.Warn("local_usage_graph_failed", "cause", res.err)
 					graphRetry = time.After(r.intervals.Poll)
 				} else {
+					if l.periods == nil || !reflect.DeepEqual(*l.periods, res.periods) {
+						if err := saveSummary(cachePath, res.periods, time.Now()); err != nil {
+							r.logger.Warn("dashboard_summary_save_failed", "cause", err)
+						}
+					}
 					l.periods = &res.periods
 					l.details = localDetails(res.days)
 					if l.limits != nil {
@@ -221,9 +255,12 @@ func (r *Reader) Run(ctx context.Context) {
 					l.requestUsage()
 				}
 			case syncJob:
-				l.busy = false
 				l.handleSync(res)
 			case scanJob:
+				if l.pending == "discovering" {
+					l.pending = ""
+					l.publish()
+				}
 				l.busy = false
 				if res.err != nil {
 					r.logger.Warn("local_usage_scan_failed", "cause", res.err)
@@ -275,7 +312,13 @@ func (l *loop) requestUsage() {
 	})
 }
 
-// dispatch starts the queued scan, sync or graph when the slot is free, in that order.
+func (l *loop) syncCursor() {
+	l.start(func(ctx context.Context) result {
+		outcome, err := l.r.syncCursor(ctx)
+		return result{job: syncJob, cursor: outcome, err: err}
+	})
+}
+
 func (l *loop) dispatch() {
 	if l.busy {
 		return
@@ -285,14 +328,6 @@ func (l *loop) dispatch() {
 		l.start(func(ctx context.Context) result {
 			paths, err := l.r.watchPaths(ctx)
 			return result{job: scanJob, paths: paths, err: err}
-		})
-		return
-	}
-	if l.syncWanted {
-		l.syncWanted, l.busy = false, true
-		l.start(func(ctx context.Context) result {
-			outcome, err := l.r.syncCursor(ctx)
-			return result{job: syncJob, cursor: outcome, err: err}
 		})
 		return
 	}
@@ -407,9 +442,39 @@ func localDetails(days map[string]hubstore.DailyUsage) *usage.Details {
 	return built.Details
 }
 
+// Only the dashboard can show a previous reading while live data is pending.
+type summary struct {
+	Date    string
+	Periods *usage.Periods
+}
+
+func saveSummary(path string, periods usage.Periods, now time.Time) error {
+	periods.Today.ClientBreakdown = nil
+	periods.Month.ClientBreakdown = nil
+	periods.AllTime.ClientBreakdown = nil
+	return saveJSON(path, summary{Date: now.Format(time.DateOnly), Periods: &periods})
+}
+
+func readSummary(path string, now time.Time) (usage.Periods, bool) {
+	var s summary
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &s) != nil || s.Periods == nil || s.Date != now.Format(time.DateOnly) {
+		return usage.Periods{}, false
+	}
+	return *s.Periods, true
+}
+
 func (l *loop) publish() {
 	if l.periods == nil {
-		l.r.state.SetInitial(&usage.Stats{Limits: *l.limits}, "periods")
+		stats := &usage.Stats{Periods: l.preview}
+		if l.limits != nil {
+			stats.Limits = *l.limits
+		}
+		pending := l.pending
+		if pending == "" {
+			pending = "periods"
+		}
+		l.r.state.SetInitial(stats, pending)
 		return
 	}
 	if l.limits == nil {
@@ -469,6 +534,14 @@ func untilMidnight(now time.Time) time.Duration {
 func (r *Reader) run(ctx context.Context, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, r.executable, args...)
 	command.Env = append(os.Environ(), "TOKSCALE_CONFIG_DIR="+r.configDir)
+	if args[0] == "graph" {
+		command.Env = append(command.Env, "TOKEN_DASHBOARD_EXTERNAL_CURSOR_SYNC=1")
+	}
+	if args[0] == "--offline" {
+		now := time.Now()
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		command.Env = append(command.Env, "TOKEN_DASHBOARD_RECENT_FROM="+strconv.FormatInt(start.Unix(), 10))
+	}
 	if args[0] == "clients" {
 		// The bundled CLI can enumerate paths without parsing all sessions twice.
 		command.Env = append(command.Env, "TOKEN_DASHBOARD_PATHS_ONLY=1")

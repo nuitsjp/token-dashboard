@@ -30,9 +30,28 @@ it.each(['limits', 'periods'])('shows the first result while %s are still pendin
   </QueryClientProvider>);
   act(() => listeners.get('usage:changed')!());
   expect(await screen.findByText(pending === 'limits' ? 'Today' : 'Codex')).toBeInTheDocument();
-  expect(screen.queryByText(pending === 'limits' ? 'Codex' : 'Today')).toBeNull();
+  expect(pending === 'limits' ? screen.queryByText('Codex') : screen.queryByLabelText('Today usage')).toBeNull();
   expect(screen.getByRole('status')).toHaveTextContent('Loading usage');
   act(() => listeners.get('usage:changed')!());
-  expect(await screen.findByText(pending === 'limits' ? 'Codex' : 'Today')).toBeInTheDocument();
+  expect(pending === 'limits' ? await screen.findByText('Codex') : await screen.findByLabelText('Today usage')).toBeInTheDocument();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it.each(['cached', 'today'])('replaces %s totals without publishing unconfirmed costs', async pending => {
+  const stats = (n: number) => {
+    const period = { totalTokens: n, costUsd: 9 };
+    return { periods: { today: period, month: period, allTime: period }, limits: { providers: [] } };
+  };
+  get.mockResolvedValueOnce({ source: 'Local', pending, stats: stats(42) })
+    .mockResolvedValue({ source: 'Local', stats: stats(123) });
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MantineProvider><UsageDashboard /></MantineProvider>
+  </QueryClientProvider>);
+  expect(await screen.findByText(pending === 'cached' ? /Showing the last snapshot/ : /Today is provisional/)).toHaveAttribute('role', 'status');
+  expect(screen.getAllByText('42 tokens')).toHaveLength(pending === 'cached' ? 3 : 1);
+  expect(screen.queryAllByText('$9.00')).toHaveLength(pending === 'cached' ? 3 : 0);
+  expect(screen.queryByText('No usage limits reported.')).toBeNull();
+  act(() => listeners.get('usage:changed')!());
+  expect(await screen.findByLabelText('Today usage')).toHaveTextContent('123 tokens');
   expect(screen.queryByRole('status')).toBeNull();
 });
