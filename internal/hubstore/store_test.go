@@ -13,6 +13,44 @@ import (
 
 func floatPtr(v float64) *float64 { return &v }
 
+func TestDeviceCountsReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := DeviceCounts(dir, time.Now()); err == nil {
+		t.Fatal("missing store reported as zero devices")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hub")); !os.IsNotExist(err) {
+		t.Fatal("status created the store")
+	}
+	store, err := Open(dir, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for id, age := range map[string]time.Duration{"fresh": 0, "edge": 5 * time.Minute, "stale": 5*time.Minute + time.Second, "old": time.Hour} {
+		store.now = func() time.Time { return now.Add(-age) }
+		if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{NodeID: id, UpdatedAt: now.Add(-24 * time.Hour)}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inFlight := filepath.Join(store.nodesDir, tempPrefix+"pc.json")
+	if err := os.WriteFile(inFlight, []byte("writing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	online, total, err := DeviceCounts(dir, now)
+	if err != nil || online != 2 || total != 4 {
+		t.Fatalf("online %d, total %d, err %v", online, total, err)
+	}
+	if data, err := os.ReadFile(inFlight); err != nil || string(data) != "writing" {
+		t.Fatal("status changed an in-progress write")
+	}
+	if err := os.WriteFile(filepath.Join(store.nodesDir, "bad.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DeviceCounts(dir, now); err == nil {
+		t.Fatal("counted a damaged store")
+	}
+}
+
 func TestSlowSubscriberRetainsMissedDates(t *testing.T) {
 	store, err := Open(t.TempDir(), "home")
 	if err != nil {

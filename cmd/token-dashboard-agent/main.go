@@ -24,17 +24,31 @@ import (
 var buildVersion = "1.0.0-dev"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "token-dashboard-agent:", err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string) error {
+	status := len(args) > 0 && args[0] == "status"
+	if status {
+		args = args[1:]
+	}
 	fs := flag.NewFlagSet("token-dashboard-agent", flag.ContinueOnError)
-	configPath := fs.String("config", "", "path to agent JSON config file")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: token-dashboard-agent --config FILE\n       token-dashboard-agent status [--config FILE]")
+		fs.PrintDefaults()
+	}
+	configPath := fs.String("config", "", "agent JSON config file (status defaults to agent.json beside the executable)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected argument; use token-dashboard-agent status [--config FILE] to check the Hub")
+	}
+	if status {
+		return showStatus(*configPath, os.Stdout)
 	}
 	if *configPath == "" {
 		return errors.New("--config is required")

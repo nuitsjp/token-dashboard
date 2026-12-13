@@ -16,7 +16,7 @@
 - **動作環境**: デスクトップアプリは Windows 11（x64）と WebView2 Runtime、TURZX 9.2インチ（USB `1CBE:0092`、WinUSB）または対応3.5インチ USB シリアル機種を対象とします。Headless / Hub デーモンは Linux（x64 / arm64）および Windows（x64 / arm64）を対象とし、GUI ランタイムや USB ドライバーを要求しません。
 - **独自収集（Collector）**: 対象 OS 用の `tokscale` 実行ファイルから日別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）、ツール別・モデル別のトークン数と推定コスト、および利用枠を取得します。利用枠ポーリングの有効・無効はノードごとに切り替えられます。
 - **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は SSE で行い、切断時は1秒から倍（上限60秒）で再接続します。
-- **秘密情報の保護**: Hub の接続先 URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
+- **秘密情報の保護**: 接続先の Hub URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
 - **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
 - **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
 - **配布と更新**: デスクトップ版は NSIS インストーラーと Ed25519 署名付き `update.json` による GitHub Releases 自動確認・手動適用を維持します。Headless / Hub デーモンは Linux・Windows 向けの単体アーカイブとして GitHub Releases に公開します。
@@ -205,7 +205,7 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 }
 ```
 
-環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`（送信用）と `TOKEN_DASHBOARD_READ_TOKEN`（表示用）に別々の秘密値を設定し、Windows では `.\token-dashboard-agent.exe --config agent.json`、Linux では `./token-dashboard-agent --config agent.json` を実行します。別の端末から接続する場合は `hub.listen` のホストをその端末から到達できるプライベートネットワーク上のアドレスに変更します。
+環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN`（送信用）と `TOKEN_DASHBOARD_READ_TOKEN`（表示用）に別々の秘密値を設定し、Windows では `.\token-dashboard-agent.exe --config agent.json`、Linux では `./token-dashboard-agent --config agent.json` を実行します。別の端末から接続する場合の URL の確認方法は [Linux 版の手順](../build/agent/README-linux-ja.md#hub-の接続先を確認する) と [Windows 版の手順](../build/agent/README-windows-ja.md) を参照してください。
 
 この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` 4.25.0 を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。Windows で Antigravity IDE と同期する場合はデスクトップ版に同梱した `tokscale.exe` または[同じソースからビルドしたもの](#commands)を使います。[デーモンの設定項目](design/data.md)も参照してください。
 

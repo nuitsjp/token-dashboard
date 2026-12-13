@@ -27,6 +27,9 @@ func TestLoadRejectsWorldReadableTokenFileOnUnix(t *testing.T) {
 	if _, err := Load(cfgPath); err == nil {
 		t.Fatalf("expected 0644 token config file to be rejected on Unix")
 	}
+	if _, err := LoadHubTarget(cfgPath); err == nil {
+		t.Fatal("status accepted a world-readable token file")
+	}
 	if err := os.Chmod(cfgPath, 0o600); err != nil {
 		t.Fatal(err)
 	}

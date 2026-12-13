@@ -4,12 +4,12 @@
 
 ## 配置
 
-以下は v1.0.0 の amd64 版を初めて導入する例です。ダウンロードした ZIP のあるディレクトリで PowerShell を開き、版と CPU に合うファイル名を指定します。
+以下は amd64 版を初めて導入する例です。ダウンロードした ZIP のあるディレクトリで PowerShell を開き、以下の `<version>` を取得した版に置き換えます。
 
 ```powershell
 $install = Join-Path $env:LOCALAPPDATA 'TokenDashboardAgent'
 New-Item -ItemType Directory -Force -Path $install | Out-Null
-Expand-Archive -LiteralPath .\token-dashboard-agent-1.0.0-windows-amd64.zip -DestinationPath $install -Force
+Expand-Archive -LiteralPath '.\token-dashboard-agent-<version>-windows-amd64.zip' -DestinationPath $install -Force
 Copy-Item (Join-Path $install 'agent.example.json') (Join-Path $install 'agent.json')
 ```
 
@@ -33,11 +33,15 @@ $env:TOKEN_DASHBOARD_READ_TOKEN = (Get-Credential -UserName 'read' -Message 'Hub
 & (Join-Path $install 'token-dashboard-agent.exe') --config (Join-Path $install 'agent.json')
 ```
 
-別の端末から送信する場合は送信用トークン、ストリームを読む場合は参照用トークンをそれぞれ `Authorization: Bearer ...` に指定します。起動確認は別の PowerShell から次のコマンドで行えます。
+別の端末から送信する場合は送信用トークン、ストリームを読む場合は参照用トークンをそれぞれ `Authorization: Bearer ...` に指定します。別の PowerShell から、Hub を起動したユーザーで次のように接続先を確認できます。
 
 ```powershell
-Invoke-WebRequest http://127.0.0.1:17321/healthz
+& (Join-Path $env:LOCALAPPDATA 'TokenDashboardAgent\token-dashboard-agent.exe') status
 ```
+
+実行ファイルと同じディレクトリの `agent.json` を使います。設定が別の場所にある場合は、起動時と同じ作業フォルダーで `status --config 設定ファイルのパス` を指定します。確認のためにトークンを入力する必要はありません。
+
+`Running` かつ Hub ID が正しい場合、別の PC の **Connection** に `Hub URL` を入力します。`Local URL` はこの PC 専用です。`Connections` は直近5分以内に報告した端末数と全端末数、見出しの版は実行した CLI の版です。
 
 ## タスク スケジューラで起動する
 
