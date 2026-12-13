@@ -57,6 +57,12 @@ func actAsTokscale(dir string) {
 	// The start is when the reader created the process, not when it began to run, which a busy
 	// machine can delay by hundreds of milliseconds.
 	record("start", processCreated())
+	for {
+		if _, err := os.Stat(filepath.Join(dir, os.Args[1]+".pause")); err != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if _, err := os.Stat(filepath.Join(dir, os.Args[1]+".hold")); err == nil {
 		child := exec.Command(os.Args[0])
 		child.Env = append(os.Environ(), holdOutput+"=1")
@@ -192,6 +198,47 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestDashboardStartsBeforeCursorAndSkipsPreviewOnRestart(t *testing.T) {
+	t.Parallel()
+	f := newFakeTokscale(t)
+	f.write("cursor.pause", "")
+	f.write("graph.pause", "")
+	today := time.Now().Format(time.DateOnly)
+	f.write("--offline.json", `{"contributions":[{"date":"`+today+`","tokenBreakdown":{"input":12}}]}`)
+	f.write("graph.json", `{"contributions":[{"date":"`+today+`","tokenBreakdown":{"input":34}}]}`)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := usage.NewState()
+	r := New(exe, filepath.Join(f.dir, "config"), f.scanFile(), testIntervals, state, quiet())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, 10*time.Second, "today preview", func() bool {
+		got, _, pending := state.DashboardSnapshot()
+		return pending == "today" && got.Periods.Today.TotalTokens == 12
+	})
+	if state.Latest() != nil {
+		t.Fatal("preview reached other consumers")
+	}
+	if err := os.Remove(filepath.Join(f.dir, "graph.pause")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, "history before cursor", func() bool {
+		got := state.Latest()
+		return got != nil && got.Periods.Today.TotalTokens == 34
+	})
+	cancel()
+	<-done
+	_, stop := f.start(quiet())
+	stop()
+	if len(f.runs("--offline graph --today --no-spinner")) != 1 {
+		t.Fatal("expected one preview across two starts")
+	}
+}
 
 func TestFailedGraphKeepsTheShownUsageAndCursorWithoutAccountIsNotSynced(t *testing.T) {
 	t.Parallel()

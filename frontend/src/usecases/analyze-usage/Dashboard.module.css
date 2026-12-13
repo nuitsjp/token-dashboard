@@ -15,6 +15,14 @@
   font-variant-numeric: tabular-nums;
   padding: 0 5px 6px 0;
 }
+.loading { display: flex; gap: 9px; align-items: center; color: var(--sub); font-size: 13px; }
+.loading::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); }
+.skeleton { display: block; width: 76%; height: 18px; border-radius: 4px; background: var(--edge); margin: 7px 0; }
+.skeleton:last-child { height: 9px; width: 52%; margin: 4px 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .loading::before, .skeleton { animation: pulse 1.4s ease-in-out infinite alternate; }
+}
+@keyframes pulse { from { opacity: .42; } to { opacity: 1; } }
 .dashboard :is(h2, h3, p) { margin: 0; }
 .dashboard h2 { font-size: 25px; letter-spacing: -.04em; font-weight: 650; }
 .dashboard h3 { font-size: 15px; letter-spacing: -.02em; font-weight: 630; }

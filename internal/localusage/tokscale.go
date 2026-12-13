@@ -90,7 +90,10 @@ const (
 // readPeriods reads Today, Month and All from the daily totals of one graph run,
 // along with daily details and the tools that have usage.
 func (r *Reader) readPeriods(ctx context.Context) (usage.Periods, map[string]hubstore.DailyUsage, []string, error) {
-	output, err := r.run(ctx, "graph", "--no-spinner")
+	return r.readGraph(ctx, "graph", "--no-spinner")
+}
+func (r *Reader) readGraph(ctx context.Context, args ...string) (usage.Periods, map[string]hubstore.DailyUsage, []string, error) {
+	output, err := r.run(ctx, args...)
 	if err != nil {
 		return usage.Periods{}, nil, nil, err
 	}
