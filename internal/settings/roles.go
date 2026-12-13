@@ -99,6 +99,7 @@ type NotificationConfig struct {
 	Enabled              bool    `json:"enabled"`
 	LimitWarnPercent     int     `json:"limitWarnPercent"`
 	LimitCriticalPercent int     `json:"limitCriticalPercent"`
+	SoundEnabled         bool    `json:"soundEnabled"`
 	NotifyReset          bool    `json:"notifyReset"`
 	DailyCostLimitUSD    float64 `json:"dailyCostLimitUsd"`
 	NodeOfflineMinutes   int     `json:"nodeOfflineMinutes"`

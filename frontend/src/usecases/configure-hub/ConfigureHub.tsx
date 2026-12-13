@@ -305,6 +305,10 @@ export function EditSettings() {
         <SwitchButton role="switch" label="Enable notifications" checked={draft.notifications.enabled ? 'true' : 'false'} disabled={draft.saving}
           onClick={() => draft.setNotifications({ enabled: !draft.notifications.enabled })} />
       </Row>
+      <Row title="Notification sound" hint="Play a sound with usage alerts">
+        <SwitchButton role="switch" label="Notification sound" checked={draft.notifications.soundEnabled ? 'true' : 'false'} disabled={draft.saving}
+          onClick={() => draft.setNotifications({ soundEnabled: !draft.notifications.soundEnabled })} />
+      </Row>
       <Row title="Warning threshold" hint="Notify when remaining quota falls to or below this percent">
         <NumberInput w={110} aria-label="Warning threshold" suffix=" %" min={1} max={99} step={1} allowDecimal={false} clampBehavior="none" hideControls disabled={draft.saving}
           styles={{ input: { textAlign: 'right' } }} value={warnText} onChange={setWarnText}

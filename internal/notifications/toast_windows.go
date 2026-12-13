@@ -20,8 +20,7 @@ func SendWindowsToast(appID string, ev Event) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		title := xmlEscape(ev.Title)
-		body := xmlEscape(ev.Body)
+		payload := toastXML(ev)
 		if appID == "" {
 			appID = "io.github.nuitsjp.token-dashboard"
 		}
@@ -29,10 +28,10 @@ func SendWindowsToast(appID string, ev Event) {
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>%s</text><text>%s</text></binding></visual></toast>')
+$xml.LoadXml('%s')
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('%s').Show($toast)
-`, title, body, strings.ReplaceAll(appID, "'", "''"))
+`, payload, strings.ReplaceAll(appID, "'", "''"))
 		encoded := encodeUTF16LEBase64(script)
 		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
@@ -48,6 +47,14 @@ func encodeUTF16LEBase64(s string) string {
 		b[i*2+1] = byte(v >> 8)
 	}
 	return base64.StdEncoding.EncodeToString(b)
+}
+
+func toastXML(ev Event) string {
+	audio := ""
+	if ev.Silent {
+		audio = "<audio silent=\"true\"/>"
+	}
+	return fmt.Sprintf("<toast><visual><binding template=\"ToastGeneric\"><text>%s</text><text>%s</text></binding></visual>%s</toast>", xmlEscape(ev.Title), xmlEscape(ev.Body), audio)
 }
 
 func xmlEscape(s string) string {

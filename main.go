@@ -170,7 +170,7 @@ func run() error {
 	}, updates.LaunchInstaller, controls.ApproveQuit)
 	usageState := usage.NewState()
 
-	alertEngine := notifications.New(func(ev notifications.Event) {
+	alertEngine := notifications.Open(filepath.Join(dir, "notification-state.json"), func(ev notifications.Event) {
 		if !serverMode && runtime.GOOS == "windows" {
 			notifications.SendWindowsToast(cfg.ID, ev)
 		}

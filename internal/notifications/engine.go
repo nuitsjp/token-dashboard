@@ -16,6 +16,7 @@ const maxHistory = 50
 
 // Event represents a triggered alert notification.
 type Event struct {
+	Silent    bool      `json:"-"`
 	ID        string    `json:"id"`
 	Kind      string    `json:"kind"` // limit_warn | limit_critical | limit_reset | daily_cost | node_offline
 	Title     string    `json:"title"`
@@ -26,16 +27,13 @@ type Event struct {
 
 // Engine tracks alert state transitions to prevent duplicate firing and records notification history.
 type Engine struct {
-	mu           sync.Mutex
-	deliver      func(Event)
-	logger       *slog.Logger
-	history      []Event
-	seq          uint64
-	lastRem      map[string]float64
-	warnFired    map[string]bool
-	critFired    map[string]bool
-	costFiredDay string
-	nodeOffline  map[string]bool
+	mu      sync.Mutex
+	deliver func(Event)
+	logger  *slog.Logger
+	history []Event
+	seq     uint64
+	path    string
+	state   alertState
 }
 
 func New(deliver func(Event), logger *slog.Logger) *Engine {
@@ -43,12 +41,9 @@ func New(deliver func(Event), logger *slog.Logger) *Engine {
 		logger = slog.Default()
 	}
 	return &Engine{
-		deliver:     deliver,
-		logger:      logger,
-		lastRem:     make(map[string]float64),
-		warnFired:   make(map[string]bool),
-		critFired:   make(map[string]bool),
-		nodeOffline: make(map[string]bool),
+		deliver: deliver,
+		logger:  logger,
+		state:   newState(),
 	}
 }
 
@@ -63,6 +58,7 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 	record := func(kind, severity, title, body string) {
 		e.seq++
 		ev := Event{
+			Silent:    !cfg.SoundEnabled,
 			ID:        fmt.Sprintf("ntf-%d", e.seq),
 			Kind:      kind,
 			Severity:  severity,
@@ -77,49 +73,39 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 		}
 	}
 
-	// 1. Usage limit threshold & 100% reset recovery rules.
-	for _, p := range stats.Limits.Providers {
-		for _, w := range p.Windows {
-			if !w.ShowMeter {
-				continue
+	dirty := false
+	for _, sample := range uniqueLimits(stats.Limits) {
+		key, rem, label := sample.key, sample.remaining, sample.label
+		prev := e.state.Limits[key]
+		next := prev
+		if cfg.NotifyReset && prev.BelowReset && rem >= 99.5 {
+			record("limit_reset", "info", "Usage limit reset", fmt.Sprintf("%s is back to 100%% remaining.", label))
+		}
+		next.BelowReset = rem < 95
+		switch {
+		case rem <= float64(cfg.LimitCriticalPercent):
+			if !prev.Critical {
+				record("limit_critical", "critical", "Usage limit critical", fmt.Sprintf("%s has %.0f%% remaining.", label, math.Round(rem)))
 			}
-			rem, ok := remainingOf(w)
-			if !ok {
-				continue
+			next.Critical, next.Warn = true, true
+		case rem <= float64(cfg.LimitWarnPercent):
+			if !prev.Warn {
+				record("limit_warn", "warn", "Usage limit low", fmt.Sprintf("%s has %.0f%% remaining.", label, math.Round(rem)))
 			}
-			key := p.Provider + "\x1f" + p.AccountLabel + "\x1f" + w.Kind + "\x1f" + w.Label
-			label := formatLimitLabel(p, w)
-
-			if prev, hadPrev := e.lastRem[key]; hadPrev {
-				if cfg.NotifyReset && prev < 95.0 && rem >= 99.5 {
-					record("limit_reset", "info", "Usage limit reset", fmt.Sprintf("%s is back to 100%% remaining.", label))
-					e.warnFired[key] = false
-					e.critFired[key] = false
-				}
-			}
-			e.lastRem[key] = rem
-
-			if rem <= float64(cfg.LimitCriticalPercent) {
-				if !e.critFired[key] {
-					record("limit_critical", "critical", "Usage limit critical", fmt.Sprintf("%s has %.0f%% remaining.", label, math.Round(rem)))
-					e.critFired[key] = true
-					e.warnFired[key] = true
-				}
-			} else if rem <= float64(cfg.LimitWarnPercent) {
-				if !e.warnFired[key] {
-					record("limit_warn", "warn", "Usage limit low", fmt.Sprintf("%s has %.0f%% remaining.", label, math.Round(rem)))
-					e.warnFired[key] = true
-				}
-				if rem > float64(cfg.LimitCriticalPercent)+5 {
-					e.critFired[key] = false
-				}
+			next.Warn = true
+		}
+		if rem > float64(cfg.LimitCriticalPercent)+5 || rem >= 99.5 {
+			next.Critical = false
+		}
+		if (rem > float64(cfg.LimitWarnPercent)+5 && rem > float64(cfg.LimitCriticalPercent)) || rem >= 99.5 {
+			next.Warn = false
+		}
+		if next != prev {
+			dirty = true
+			if next == (limitState{}) {
+				delete(e.state.Limits, key)
 			} else {
-				if rem > float64(cfg.LimitWarnPercent)+5 {
-					e.warnFired[key] = false
-				}
-				if rem > float64(cfg.LimitCriticalPercent)+5 {
-					e.critFired[key] = false
-				}
+				e.state.Limits[key] = next
 			}
 		}
 	}
@@ -127,10 +113,11 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 	// 2. Daily cost budget threshold.
 	today := now.Format("2006-01-02")
 	if cfg.DailyCostLimitUSD > 0 && stats.Periods.Today.CostUSD >= cfg.DailyCostLimitUSD {
-		if e.costFiredDay != today {
+		if e.state.CostDay != today {
 			record("daily_cost", "warn", "Daily cost budget exceeded",
 				fmt.Sprintf("Today's estimated cost reached $%.2f (limit $%.2f).", stats.Periods.Today.CostUSD, cfg.DailyCostLimitUSD))
-			e.costFiredDay = today
+			e.state.CostDay = today
+			dirty = true
 		}
 	}
 
@@ -141,21 +128,27 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 			if n.NodeID == "local" || n.LastSeenAt.IsZero() {
 				continue
 			}
+			key := stateKey(n.NodeID)
 			age := now.Sub(n.LastSeenAt)
 			if age >= threshold {
-				if !e.nodeOffline[n.NodeID] {
+				if !e.state.Offline[key] {
 					name := n.NodeName
 					if name == "" {
 						name = n.NodeID
 					}
 					record("node_offline", "warn", "Node offline",
 						fmt.Sprintf("%s has not reported for %d minutes.", name, int(age.Minutes())))
-					e.nodeOffline[n.NodeID] = true
+					e.state.Offline[key] = true
+					dirty = true
 				}
-			} else {
-				e.nodeOffline[n.NodeID] = false
+			} else if e.state.Offline[key] {
+				delete(e.state.Offline, key)
+				dirty = true
 			}
 		}
+	}
+	if dirty {
+		e.saveState()
 	}
 	e.mu.Unlock()
 
@@ -203,4 +196,32 @@ func formatLimitLabel(p usage.Provider, w usage.Window) string {
 		name += " " + w.Label
 	}
 	return name
+}
+
+type limitSample struct {
+	key, label string
+	remaining  float64
+}
+
+// One reading per quota per evaluation. A duplicate reporting 100% must not
+// rearm an alert for a depleted window in the same snapshot.
+func uniqueLimits(limits usage.Limits) []limitSample {
+	var samples []limitSample
+	index := make(map[string]int)
+	for _, p := range limits.Providers {
+		for _, w := range p.Windows {
+			rem, ok := remainingOf(w)
+			if !ok || !w.ShowMeter {
+				continue
+			}
+			key := stateKey(p.Provider, p.AccountLabel, p.PlanLabel, w.Kind, w.Label)
+			if i, found := index[key]; found {
+				samples[i].remaining = min(samples[i].remaining, rem)
+				continue
+			}
+			index[key] = len(samples)
+			samples = append(samples, limitSample{key, formatLimitLabel(p, w), rem})
+		}
+	}
+	return samples
 }
