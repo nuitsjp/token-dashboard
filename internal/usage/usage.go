@@ -216,17 +216,13 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 		if name == "" {
 			name = n.NodeID
 		}
-		lastSeen := n.LastSeenAt
-		if lastSeen.IsZero() {
-			lastSeen = n.UpdatedAt
-		}
 		ns := NodeSummary{
 			NodeID:     n.NodeID,
 			NodeName:   name,
 			Timezone:   n.Timezone,
 			Via:        append([]string(nil), n.Via...),
 			UpdatedAt:  n.UpdatedAt,
-			LastSeenAt: lastSeen,
+			LastSeenAt: n.SeenAt(),
 		}
 		if n.BurnRate != nil {
 			ns.BurnRate = &BurnRate{
@@ -468,7 +464,7 @@ func nodeStatus(lastSeen, now time.Time) string {
 	}
 	age := now.Sub(lastSeen)
 	switch {
-	case age <= 5*time.Minute:
+	case age <= hubstore.OnlineWindow:
 		return "online"
 	case age <= 30*time.Minute:
 		return "stale"

@@ -4,20 +4,20 @@
 
 ## 配置
 
-以下は v1.0.0 の amd64 版を Bash で初めて導入する例です。展開には `unzip`、起動確認には `curl` を使います。Ubuntu や WSL の Ubuntu に入っていない場合は、先に `sudo apt install unzip curl` で導入してください。
+以下は amd64 版を Bash で初めて導入する例です。Ubuntu や WSL の Ubuntu に `unzip` が入っていない場合は、先に `sudo apt install unzip` で導入してください。
 
-ダウンロードした ZIP のあるディレクトリから、版と CPU に合うファイル名で展開します。
+ダウンロードした ZIP のあるディレクトリで、以下の `<version>` を取得した版に置き換えて展開します。
 
 ```sh
 mkdir -p "$HOME/token-dashboard-agent"
-unzip token-dashboard-agent-1.0.0-linux-amd64.zip -d "$HOME/token-dashboard-agent"
+unzip "token-dashboard-agent-<version>-linux-amd64.zip" -d "$HOME/token-dashboard-agent"
 cd "$HOME/token-dashboard-agent"
 chmod +x token-dashboard-agent
 cp agent.example.json agent.json
 chmod 600 agent.json
 ```
 
-`agent.json` の `dataDir` は、上の例では展開先の `data` ディレクトリです。外部の端末から接続する場合は `hub.listen` をプライベートネットワーク上の待受アドレスに変更し、ファイアウォールでも必要なポートだけを許可してください。
+`agent.json` の `dataDir` は、上の例では展開先の `data` ディレクトリです。Tailscale Serve でこの Hub に HTTPS を転送する場合は、ループバックのまま使えます。LAN で直接接続する場合は `hub.listen` をプライベートネットワーク上の待受アドレスに変更し、ファイアウォールも接続元とポートを限定してください。
 
 ## 認証情報
 
@@ -36,11 +36,28 @@ export TOKEN_DASHBOARD_READ_TOKEN
 ./token-dashboard-agent --config ./agent.json
 ```
 
-別の端末から送信する場合は送信用トークン、ストリームを読む場合は参照用トークンをそれぞれ `Authorization: Bearer ...` に指定します。起動確認は次のとおりです。
+別の端末から送信する場合は送信用トークン、ストリームを読む場合は参照用トークンをそれぞれ `Authorization: Bearer ...` に指定します。
+## Hub の接続先を確認する
+
+Hub を起動したユーザーで実行します。systemd から起動した場合も、確認用シェルにトークンを設定する必要はありません。
 
 ```sh
-curl -fsS http://127.0.0.1:17321/healthz
+"$HOME/token-dashboard-agent/token-dashboard-agent" status
 ```
+
+実行ファイルと同じ場所の `agent.json` を使います。別の設定で起動した場合は、サービスの作業ディレクトリで `./token-dashboard-agent status --config /path/to/agent.json` を実行します。相対指定の `dataDir` はこの作業ディレクトリを基準に解決します。
+
+```text
+Status       Running
+Hub ID       home
+Hub URL      https://home-ubuntu.example.ts.net:17321
+Connections  2/3 devices online
+```
+
+- **Hub URL** を接続する PC の **Connection** に貼り付けます。上の URL は例です。[Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve) でこの Hub を HTTPS のルートに転送している場合、転送元の HTTPS URL を表示します。複数ある場合は接続する PC から利用できるものを選びます。
+- **Local URL** しかない場合は、別の PC 用の接続先を検出できていません。`127.0.0.1` や `[::1]` は別の PC には入力できません。`status` は Serve やファイアウォールの設定を変更しません。
+- **Running** は Hub 本体が応答し ID が一致したことを示します。別端末からの到達性は接続先の PC で確認します。**Connections** は直近5分以内に報告した端末数と保存済みの全端末数です。見出しの版は実行した CLI の版です。
+- **Unavailable** の場合はサービスの稼働状態、設定ファイルと待受ポートを確認してください。**Connections** が **Unknown** の場合は `dataDir` と読み取り権限を確認します。
 
 ## systemd --user で常駐させる
 

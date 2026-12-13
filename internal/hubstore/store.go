@@ -73,6 +73,31 @@ func Open(dataDir, hubID string) (*Store, error) {
 	}, nil
 }
 
+// DeviceCounts reads committed snapshots only. Opening a second Store would
+// remove temporary files that the running daemon may still be writing.
+func DeviceCounts(dataDir string, now time.Time) (online, total int, err error) {
+	dir := filepath.Join(dataDir, "hub", "nodes")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || strings.HasPrefix(name, tempPrefix) || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		node, err := readNodeFile(filepath.Join(dir, name), strings.TrimSuffix(name, ".json"))
+		if err != nil {
+			return 0, 0, err
+		}
+		total++
+		if now.Sub(node.SeenAt()) <= OnlineWindow {
+			online++
+		}
+	}
+	return online, total, nil
+}
+
 // HubID returns the Hub's identifier.
 func (s *Store) HubID() string { return s.hubID }
 

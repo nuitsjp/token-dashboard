@@ -58,9 +58,7 @@ func (c CollectorConfig) ShouldCollectLimits() bool {
 	return c.CollectLimits == nil || *c.CollectLimits
 }
 
-// Load reads, validates, and resolves environment overrides for the agent config file.
-// Error messages never contain token values.
-func Load(path string) (Config, error) {
+func readFile(path string) (Config, error) {
 	if strings.TrimSpace(path) == "" {
 		return Config{}, errors.New("config path is required")
 	}
@@ -84,6 +82,45 @@ func Load(path string) (Config, error) {
 		}
 	}
 
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return Config{}, errors.New("config: dataDir is required")
+	}
+	if cfg.Hub.Enabled {
+		if err := hubstore.ValidateID(cfg.HubID); err != nil {
+			return Config{}, errors.New("config: hubId must match ^[a-z0-9][a-z0-9._-]{0,63}$")
+		}
+		if strings.TrimSpace(cfg.Hub.Listen) == "" {
+			return Config{}, errors.New("config: hub.listen is required when hub.enabled is true")
+		}
+	}
+	return cfg, nil
+}
+
+// HubTarget is the non-secret configuration needed for a local status check.
+type HubTarget struct {
+	ID, Listen, DataDir string
+}
+
+// LoadHubTarget also works outside the service's environment. Starting the
+// daemon still requires both tokens; inspecting it never authenticates as it.
+func LoadHubTarget(path string) (HubTarget, error) {
+	cfg, err := readFile(path)
+	if err != nil {
+		return HubTarget{}, err
+	}
+	if !cfg.Hub.Enabled {
+		return HubTarget{}, errors.New("Hub is disabled in this configuration")
+	}
+	return HubTarget{ID: cfg.HubID, Listen: cfg.Hub.Listen, DataDir: cfg.DataDir}, nil
+}
+
+// Load reads, validates, and resolves environment overrides for the agent config file.
+// Error messages never contain token values.
+func Load(path string) (Config, error) {
+	cfg, err := readFile(path)
+	if err != nil {
+		return Config{}, err
+	}
 	if v := os.Getenv(EnvIngestToken); v != "" {
 		cfg.Hub.IngestToken = v
 	}
@@ -101,19 +138,10 @@ func Load(path string) (Config, error) {
 }
 
 func validate(cfg *Config) error {
-	if strings.TrimSpace(cfg.DataDir) == "" {
-		return errors.New("config: dataDir is required")
-	}
 	if !cfg.Hub.Enabled && !cfg.Collector.Enabled {
 		return errors.New("config: at least one role (hub or collector) must be enabled")
 	}
 	if cfg.Hub.Enabled {
-		if err := hubstore.ValidateID(cfg.HubID); err != nil {
-			return errors.New("config: hubId must match ^[a-z0-9][a-z0-9._-]{0,63}$")
-		}
-		if strings.TrimSpace(cfg.Hub.Listen) == "" {
-			return errors.New("config: hub.listen is required when hub.enabled is true")
-		}
 		if cfg.Hub.IngestToken == "" || cfg.Hub.ReadToken == "" {
 			return errors.New("config: hub.ingestToken and hub.readToken are required when hub.enabled is true")
 		}

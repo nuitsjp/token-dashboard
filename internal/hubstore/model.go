@@ -233,6 +233,17 @@ type NodeSnapshot struct {
 	BurnRate        *BurnRate             `json:"burnRate,omitempty"`
 }
 
+// OnlineWindow is shared by the desktop and the local Hub status command.
+const OnlineWindow = 5 * time.Minute
+
+// SeenAt uses the last update for snapshots without a Hub receipt time.
+func (n NodeSnapshot) SeenAt() time.Time {
+	if n.LastSeenAt.IsZero() {
+		return n.UpdatedAt
+	}
+	return n.LastSeenAt
+}
+
 func (n NodeSnapshot) clone() NodeSnapshot {
 	out := NodeSnapshot{
 		SchemaVersion: n.SchemaVersion,

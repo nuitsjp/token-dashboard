@@ -57,6 +57,8 @@ TURZX スマートディスプレイは、一般的な HDMI/DisplayPort 接続�
 - [Windows の導入とタスク スケジューラ](build/agent/README-windows-ja.md) では、サインイン時に起動できます。
 - Hub だけを動かす場合は Agent 単体で使えます。利用量も集める場合は別途 `tokscale` 4.25.0 を配置します。[ロールの設定例](docs/project.md#agent) を参照してください。
 
+Hub の接続先を確認するときは、Hub を起動した端末で Linux なら `./token-dashboard-agent status`、Windows なら `.\token-dashboard-agent.exe status` を実行します。別の PC の **Connection** に入力するのは `Hub URL` です。`Local URL` は Hub 自身からの確認にのみ使えます。
+
 ## クイックスタート
 
 ### Dashboard と Mini mode を使う

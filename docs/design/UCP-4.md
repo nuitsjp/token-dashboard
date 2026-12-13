@@ -5,6 +5,7 @@
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
 | デーモン構成読込 | 設定ファイルと環境変数から自身のロール（Collector・Hub・Upstream Link）、`hubId`・`nodeId`、データ保存先、認証トークンを読み込み、必須項目とファイル権限（Linux `0600`）を検証して対象ロールを起動する | `internal/agentconfig/config.go`、`internal/agentconfig/perm_unix.go`、`internal/agentconfig/perm_other.go`、`cmd/token-dashboard-agent/main.go` |
+| Hub の稼働確認 | `status` は自身の設定と `GET /healthz` の Hub ID を照合し、待受アドレスと Tailscale Serve の転送設定から接続先を表示する。保存済みのノードファイルを読み取り、Dashboard と同じオンライン判定を使う。デーモンの起動、ストアの初期化、トークンの送信は行わない | `cmd/token-dashboard-agent/status.go`、`cmd/token-dashboard-agent/serve.go`、`internal/hubstore/store.go` |
 | Collector 収集 | 自端末の `tokscale` から日別のトークン5種内訳、ツール別・モデル別内訳、推定コスト、利用枠（有効時）、直近消費速度を収集し、自ノードのスナップショットを生成する | `internal/collector/collector.go`、`internal/collector/tokscale.go`、`internal/collector/platform_windows.go`、`internal/collector/platform_other.go`、`cmd/token-dashboard-agent/main.go` |
 | Antigravity 同期 | 収集開始時と収集周期ごとに IDE の接続を確認し、同期されたキャッシュを次の集計で取り込む。利用枠の取得が無効でも動作する。デスクトップで Local 取得を併用するときは [Local 側](UCP-1.md) だけが同じキャッシュを同期する | `internal/antigravity/sync.go`、`internal/collector/collector.go`、`main.go` |
 | Hub 受信 API | `GET /healthz` と `POST /api/v1/ingest` を提供する。Ingest Bearer トークン、入力形式、`via` による循環有無を検査し、受理したノードスナップショット群を Hub ストアへ渡す | `internal/hubserver/server.go`、`internal/hubstore/model.go` |
