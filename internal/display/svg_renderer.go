@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -406,54 +407,129 @@ func executeTheme(ct *CompiledTheme, rc RenderContext) ([]byte, error) {
 
 // applyShift translates src by (shiftX, shiftY), filling exposed edges with the top-left pixel color.
 func (r *SVGRenderer) applyShift(src *image.RGBA, shiftX, shiftY int) *image.RGBA {
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
 	if r.shiftBuf == nil || r.shiftBuf.Bounds().Dx() != w || r.shiftBuf.Bounds().Dy() != h {
 		r.shiftBuf = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
 	dst := r.shiftBuf
-	// Corner pixel color (0,0)
-	cr, cg, cb, ca := src.Pix[0], src.Pix[1], src.Pix[2], src.Pix[3]
-	for i := 0; i < len(dst.Pix); i += 4 {
-		dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = cr, cg, cb, ca
-	}
-	srcX0 := max(0, -shiftX)
-	srcY0 := max(0, -shiftY)
-	dstX0 := max(0, shiftX)
-	dstY0 := max(0, shiftY)
-	copyW := w - max(srcX0, dstX0)
-	copyH := h - max(srcY0, dstY0)
-	if copyW > 0 && copyH > 0 {
-		rowBytes := copyW * 4
-		for y := 0; y < copyH; y++ {
-			so := (srcY0+y)*src.Stride + srcX0*4
-			do := (dstY0+y)*dst.Stride + dstX0*4
-			copy(dst.Pix[do:do+rowBytes], src.Pix[so:so+rowBytes])
+	// Only paint the exposed strips. Interior pixels are overwritten by copy.
+	shiftX, shiftY = max(-w, min(w, shiftX)), max(-h, min(h, shiftY))
+	left, right := max(0, shiftX)*4, (w+min(0, shiftX))*4
+	fill := func(row []byte) {
+		if len(row) == 0 {
+			return
 		}
+		copy(row, src.Pix[:4])
+		for n := 4; n < len(row); n *= 2 {
+			copy(row[n:], row[:n])
+		}
+	}
+	for y := 0; y < h; y++ {
+		row := dst.Pix[y*dst.Stride : y*dst.Stride+w*4]
+		sy := y - shiftY
+		if sy < 0 || sy >= h {
+			fill(row)
+			continue
+		}
+		fill(row[:left])
+		fill(row[right:])
+		start := sy*src.Stride + max(0, -shiftX)*4
+		copy(row[left:right], src.Pix[start:start+right-left])
 	}
 	return dst
 }
 
 // rotate90CW rotates an upright WxH image 90 degrees clockwise into an HxW image for TURZX 9.2-inch.
 func (r *SVGRenderer) rotate90CW(src *image.RGBA) *image.RGBA {
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
 	if r.rotatedBuf == nil || r.rotatedBuf.Bounds().Dx() != h || r.rotatedBuf.Bounds().Dy() != w {
 		r.rotatedBuf = image.NewRGBA(image.Rect(0, 0, h, w))
 	}
 	dst := r.rotatedBuf
+	if w <= 0 || h <= 0 {
+		return dst
+	}
+
 	sPix, dPix := src.Pix, dst.Pix
 	sStride, dStride := src.Stride, dst.Stride
-	for y := 0; y < h; y++ {
-		dx := h - 1 - y
-		sRow := y * sStride
-		for x := 0; x < w; x++ {
-			si := sRow + x*4
-			di := x*dStride + dx*4
-			dPix[di] = sPix[si]
-			dPix[di+1] = sPix[si+1]
-			dPix[di+2] = sPix[si+2]
-			dPix[di+3] = 0xff
+
+	const (
+		tileX     = 32
+		tileY     = 32
+		alphaMask = uint64(0xff000000ff000000)
+		hiMask    = uint64(0xffffffff00000000)
+	)
+
+	w2 := w &^ 1
+	h4 := h &^ 3
+
+	// Cache- and TLB-blocked 2x4 micro-kernel processing 8 pixels per iteration.
+	for x0 := 0; x0 < w2; x0 += tileX {
+		xMax := min(x0+tileX, w2)
+		sxStart := x0 * 4
+		span := (xMax - x0) * 4
+		for y0 := 0; y0 < h4; y0 += tileY {
+			yMax := min(y0+tileY, h4)
+			for y := y0; y < yMax; y += 4 {
+				off0 := (y+0)*sStride + sxStart
+				off1 := (y+1)*sStride + sxStart
+				off2 := (y+2)*sStride + sxStart
+				off3 := (y+3)*sStride + sxStart
+				sRow0 := sPix[off0 : off0+span]
+				sRow1 := sPix[off1 : off1+span]
+				sRow2 := sPix[off2 : off2+span]
+				sRow3 := sPix[off3 : off3+span]
+
+				dx4 := (h - 4 - y) * 4
+				di := x0*dStride + dx4
+				for sx := 0; sx <= span-8; sx += 8 {
+					dRow0 := dPix[di : di+16]
+					dRow1 := dPix[di+dStride : di+dStride+16]
+
+					s2 := binary.LittleEndian.Uint64(sRow2[sx:sx+8]) | alphaMask
+					s3 := binary.LittleEndian.Uint64(sRow3[sx:sx+8]) | alphaMask
+					binary.LittleEndian.PutUint64(dRow0[0:8], uint64(uint32(s3))|(s2<<32))
+					binary.LittleEndian.PutUint64(dRow1[0:8], (s3>>32)|(s2&hiMask))
+
+					s0 := binary.LittleEndian.Uint64(sRow0[sx:sx+8]) | alphaMask
+					s1 := binary.LittleEndian.Uint64(sRow1[sx:sx+8]) | alphaMask
+					binary.LittleEndian.PutUint64(dRow0[8:16], uint64(uint32(s1))|(s0<<32))
+					binary.LittleEndian.PutUint64(dRow1[8:16], (s1>>32)|(s0&hiMask))
+
+					di += dStride * 2
+				}
+			}
 		}
 	}
+
+	// Trailing odd source column (maps to the last destination row).
+	if w2 < w {
+		dRow := dPix[w2*dStride : w2*dStride+h*4]
+		sx := w2 * 4
+		for y := 0; y < h4; y++ {
+			si := y*sStride + sx
+			di := (h - 1 - y) * 4
+			v := binary.LittleEndian.Uint32(sPix[si:si+4]) | 0xff000000
+			binary.LittleEndian.PutUint32(dRow[di:di+4], v)
+		}
+	}
+
+	// Trailing 1..3 source rows across full width.
+	if h4 < h {
+		for x := 0; x < w; x++ {
+			dRow := dPix[x*dStride : x*dStride+h*4]
+			sx := x * 4
+			for y := h4; y < h; y++ {
+				si := y*sStride + sx
+				di := (h - 1 - y) * 4
+				v := binary.LittleEndian.Uint32(sPix[si:si+4]) | 0xff000000
+				binary.LittleEndian.PutUint32(dRow[di:di+4], v)
+			}
+		}
+	}
+
 	return dst
 }
 

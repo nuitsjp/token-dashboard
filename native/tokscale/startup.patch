@@ -1,0 +1,291 @@
+--- a/crates/tokscale-cli/src/main.rs
++++ b/crates/tokscale-cli/src/main.rs
+@@ -855,5 +855,7 @@
+         })
+     );
+-    if !config_mutates_timezone {
++    // Usage reads quota windows, never the scanner's day buckets. On a
++    // fresh install the scanner pins the timezone independently.
++    if !config_mutates_timezone && !matches!(&cli.command, Some(Commands::Usage { .. })) {
+         tui::settings::pin_bucket_timezone_if_unset(&cli.home);
+     }
+@@ -4970,19 +4972,28 @@
+     let home_dir_str = home_dir.to_string_lossy().to_string();
+
+-    let parsed = parse_local_clients(LocalParseOptions {
+-        home_dir: Some(home_dir_str.clone()),
+-        use_env_roots,
+-        clients: Some(
+-            ClientId::iter()
+-                .filter(|client| client.parse_local())
+-                .map(|client| client.as_str().to_string())
+-                .collect(),
+-        ),
+-        since: None,
+-        until: None,
+-        year: None,
+-        scanner_settings: scanner_settings.clone(),
+-    })
+-    .map_err(|e| anyhow::anyhow!(e))?;
++    // Token Dashboard reads only the watch paths. The following graph command
++    // parses the actual sessions once, after Cursor has synced.
++    let paths_only = json && std::env::var_os("TOKEN_DASHBOARD_PATHS_ONLY").is_some();
++    let parsed = if paths_only {
++        None
++    } else {
++        Some(
++            parse_local_clients(LocalParseOptions {
++                home_dir: Some(home_dir_str.clone()),
++                use_env_roots,
++                clients: Some(
++                    ClientId::iter()
++                        .filter(|client| client.parse_local())
++                        .map(|client| client.as_str().to_string())
++                        .collect(),
++                ),
++                since: None,
++                until: None,
++                year: None,
++                scanner_settings: scanner_settings.clone(),
++            })
++            .map_err(|e| anyhow::anyhow!(e))?,
++        )
++    };
+
+     let headless_roots =
+@@ -5224,6 +5235,6 @@
+                             .collect(),
+                         parsed
+-                            .messages
+                             .iter()
++                            .flat_map(|p| &p.messages)
+                             .filter(|message| {
+                                 matches!(
+@@ -5271,6 +5282,9 @@
+             );
+
+-            let diagnostics =
+-                client_diagnostics::diagnostics_for_clients_row(client, &home_dir, use_env_roots);
++            let diagnostics = if paths_only {
++                Vec::new()
++            } else {
++                client_diagnostics::diagnostics_for_clients_row(client, &home_dir, use_env_roots)
++            };
+
+             ClientRow {
+@@ -5281,5 +5295,5 @@
+                 additional_paths,
+                 legacy_paths,
+-                message_count: parsed.counts.get(client),
++                message_count: parsed.as_ref().map_or(0, |p| p.counts.get(client)),
+                 headless_supported,
+                 headless_paths,
+--- a/crates/tokscale-cli/src/commands/usage/mod.rs
++++ b/crates/tokscale-cli/src/commands/usage/mod.rs
+@@ -632,42 +632,30 @@
+     codex_fetch: fn() -> UsageFetchReport,
+ ) -> UsageFetchReport {
+-    let mut active: Vec<UsageProvider> = Vec::new();
+-    // Observability (#947): when a provider is filtered out for lack of
+-    // credentials, log what was probed so a missing quota card can be traced
+-    // to credential detection rather than the fetch path.
+-    for (id, provider, has, fetch) in providers {
+-        // This check is deliberately before `has()`: probing some providers
+-        // imports auth state, which users explicitly opted out of touching.
+-        if disabled.contains(id) {
+-            continue;
+-        }
+-        if has() {
+-            active.push((id, provider, has, fetch));
+-        } else {
+-            tracing::debug!(
+-                provider,
+-                probes = ?if provider == "Copilot" {
+-                    copilot::credential_probe()
+-                } else {
+-                    Vec::<String>::new()
+-                },
+-                "usage provider filtered out: no credentials detected"
+-            );
+-        }
+-    }
+-
+-    if active.is_empty() {
+-        return UsageFetchReport::default();
+-    }
+-
+     std::thread::scope(|scope| {
+-        let handles = active
++        let handles = providers
+             .into_iter()
+-            .map(|(_, provider, _, fetch)| {
+-                let handle = if provider == "Codex" {
+-                    scope.spawn(codex_fetch)
+-                } else {
+-                    scope.spawn(move || fetch.call_report(provider))
+-                };
++            // Never probe a disabled provider: probing may import auth state.
++            .filter(|(id, ..)| !disabled.contains(*id))
++            .map(|(_, provider, has, fetch)| {
++                // Slow IDE discovery must not delay unrelated network requests.
++                let handle = scope.spawn(move || {
++                    if !has() {
++                        tracing::debug!(
++                            provider,
++                            probes = ?if provider == "Copilot" {
++                                copilot::credential_probe()
++                            } else {
++                                Vec::<String>::new()
++                            },
++                            "usage provider filtered out: no credentials detected"
++                        );
++                        return UsageFetchReport::default();
++                    }
++                    if provider == "Codex" {
++                        codex_fetch()
++                    } else {
++                        fetch.call_report(provider)
++                    }
++                });
+                 (provider, handle)
+             })
+--- a/crates/tokscale-core/src/bucket_tz.rs
++++ b/crates/tokscale-core/src/bucket_tz.rs
+@@ -366,6 +366,6 @@
+ fn zones_agree<A, B>(candidate: &A, reference: &B) -> bool
+ where
+-    A: TimeZone,
+-    B: TimeZone,
++    A: TimeZone + Sync,
++    B: TimeZone + Sync,
+ {
+     zones_agree_between(
+@@ -380,18 +380,17 @@
+ fn zones_agree_between<A, B>(candidate: &A, reference: &B, start_ms: i64, end_ms: i64) -> bool
+ where
+-    A: TimeZone,
+-    B: TimeZone,
++    A: TimeZone + Sync,
++    B: TimeZone + Sync,
+ {
+     const STEP_MS: i64 = 30 * 60 * 1000;
+
+-    let mut at = start_ms;
+-    while at <= end_ms {
+-        if offset_seconds(candidate, at) != offset_seconds(reference, at) {
+-            return false;
+-        }
+-        at += STEP_MS;
+-    }
+-
+-    true
++    use rayon::prelude::*;
++    // Keep every half-hour probe, including the last aligned instant.
++    // Windows resolves each local offset through the OS on first launch.
++    let samples = (end_ms - start_ms).div_euclid(STEP_MS) + 1;
++    (0..samples).into_par_iter().all(|index| {
++        let at = start_ms + index * STEP_MS;
++        offset_seconds(candidate, at) == offset_seconds(reference, at)
++    })
+ }
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 39bb83e..35f4f18 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -183,4 +183,16 @@ dependencies = [
+ ]
+
++[[package]]
++name = "async-compression"
++version = "0.4.43"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3976abdc8fe7d1133d43d304afd42abdf5bc3e1319d263d223bde07b5efc4be8"
++dependencies = [
++ "compression-codecs",
++ "compression-core",
++ "pin-project-lite",
++ "tokio",
++]
++
+ [[package]]
+ name = "atomic-waker"
+@@ -485,4 +497,21 @@ dependencies = [
+ ]
+
++[[package]]
++name = "compression-codecs"
++version = "0.4.38"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ce2548391e9c1929c21bf6aa2680af86fe4c1b33e6cea9ac1cfeec0bd11218cf"
++dependencies = [
++ "compression-core",
++ "flate2",
++ "memchr",
++]
++
++[[package]]
++name = "compression-core"
++version = "0.4.32"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cc14f565cf027a105f7a44ccf9e5b424348421a1d8952a8fc9d499d313107789"
++
+ [[package]]
+ name = "console"
+@@ -980,4 +1009,10 @@ dependencies = [
+ ]
+
++[[package]]
++name = "futures-sink"
++version = "0.3.34"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
++
+ [[package]]
+ name = "futures-task"
+@@ -3354,4 +3389,17 @@ dependencies = [
+ ]
+
++[[package]]
++name = "tokio-util"
++version = "0.7.19"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "494815d09bf52b5548659851081238f0ca39ff638363907596da739561c62c52"
++dependencies = [
++ "bytes",
++ "futures-core",
++ "futures-sink",
++ "pin-project-lite",
++ "tokio",
++]
++
+ [[package]]
+ name = "tokscale-cli"
+@@ -3501,11 +3549,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d4e6559d53cc268e5031cd8429d05415bc4cb4aefc4aa5d6cc35fbf5b924a1f8"
+ dependencies = [
++ "async-compression",
+  "bitflags 2.10.0",
+  "bytes",
++ "futures-core",
+  "futures-util",
+  "http",
+  "http-body",
++ "http-body-util",
+  "iri-string",
+  "pin-project-lite",
++ "tokio",
++ "tokio-util",
+  "tower",
+  "tower-layer",
+diff --git a/crates/tokscale-core/Cargo.toml b/crates/tokscale-core/Cargo.toml
+index 4839602..07efe53 100644
+--- a/crates/tokscale-core/Cargo.toml
++++ b/crates/tokscale-core/Cargo.toml
+@@ -22,5 +22,5 @@ chrono-tz = { workspace = true }
+ iana-time-zone = { workspace = true }
+ thiserror = { workspace = true }
+-reqwest = { workspace = true }
++reqwest = { workspace = true, features = ["gzip"] }
+ tokio = { workspace = true }
+ dirs = { workspace = true }

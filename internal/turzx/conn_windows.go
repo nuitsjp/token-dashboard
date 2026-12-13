@@ -200,7 +200,9 @@ func (c *Conn) read() ([]byte, error) {
 
 // drain discards stale responses left in the IN pipe, e.g. by a previous process.
 func (c *Conn) drain() error {
-	if err := c.setTimeout(c.in, 100*time.Millisecond); err != nil {
+	// An empty IN pipe is the normal case. Only the drain uses this short
+	// idle timeout. Sync and image acknowledgements retain the full timeout.
+	if err := c.setTimeout(c.in, 20*time.Millisecond); err != nil {
 		return err
 	}
 	for range 16 {

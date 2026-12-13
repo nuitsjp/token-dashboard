@@ -119,7 +119,11 @@ export function UsageDashboard() {
   const [hub, setHub] = useState('');
   const [device, setDevice] = useState('');
   const { data, error, isPlaceholderData, isPending } = useQuery({ ...getDashboard(hub, device), placeholderData: keepPreviousData });
-  useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey })), [queryClient]);
+  useEffect(() => subscribeAnalytics(() => {
+    // An update can arrive while the first (empty) snapshot is still in flight.
+    void queryClient.cancelQueries({ queryKey: getDashboard(hub, device).queryKey });
+    void queryClient.invalidateQueries({ queryKey: analyticsKey });
+  }), [queryClient, hub, device]);
   const stats = data?.stats;
   const details = stats?.details;
   const devices = data?.devices ?? [];
@@ -158,10 +162,12 @@ export function UsageDashboard() {
         {scoped ? 'No data for this selection. Clear filters to see all devices.' :
           'Waiting for usage data from ' + (data?.source || 'Local') + '…'}
       </p> : <>
-        <Summary stats={stats} />
+        {data.pending === 'periods' ? <p role="status" className={styles.empty}>Loading usage history…</p> :
+          <Summary stats={stats} />}
         <div className={details ? styles.primary : undefined}>
           {details && <Activity key={root + '/' + hub + '/' + device} details={details} />}
-          <UsageLimits stats={stats} />
+          {data.pending === 'limits' ? <p role="status" className={styles.empty}>Loading usage limits…</p> :
+            <UsageLimits stats={stats} />}
         </div>
         {details && <>
           <Comparison devices={devices} visible={details.nodes ?? []} root={root} selectHub={changeHub} selectDevice={setDevice} />

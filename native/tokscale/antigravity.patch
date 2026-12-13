@@ -35,13 +35,16 @@ index bc460fe..518465a 100644
 -
  #[cfg(not(target_os = "windows"))]
  fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
-@@ -1395,6 +1389,9 @@ fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
+@@ -1395,6 +1389,12 @@ fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
 
  #[cfg(target_os = "windows")]
 -fn detect_windows_process_candidates() -> Result<Vec<ProcessCandidate>> {
 -    let script = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
 +fn detect_windows_process_candidates() -> Result<(Vec<ProcessCandidate>, Vec<AntigravityConnection>)>
 +{
++    if !windows_hub::has_candidate_process()? {
++        return Ok((Vec::new(), Vec::new()));
++    }
 +    let script = r#"$ErrorActionPreference = 'Stop'
 +$items = @(Get-CimInstance Win32_Process -Filter "Name = 'agy.exe' OR Name LIKE 'language_server%.exe' OR Name LIKE 'Antigravity%.exe'" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine)
 +ConvertTo-Json -InputObject $items -Compress"#;
@@ -126,3 +129,12 @@ index bc460fe..518465a 100644
 +        let candidates = parse_windows_process_candidates(&windows_processes(output).unwrap());
          assert_eq!(candidates.len(), 1);
          assert_eq!(candidates[0].pid, 4243);
+--- a/crates/tokscale-cli/Cargo.toml
++++ b/crates/tokscale-cli/Cargo.toml
+@@ -128,5 +128,5 @@
+ # crate it needs no `Win32_Foundation` feature — the foundation types live in
+ # `windows_sys::core`.
+-windows-sys = { version = "0.61", features = ["Win32_Security_Credentials"] }
++windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_System_Diagnostics_ToolHelp"] }
+
+ [target.'cfg(unix)'.dependencies]

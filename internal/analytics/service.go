@@ -40,6 +40,7 @@ func (s *Service) GetConnection() usage.Connection {
 // Dashboard combines the device picker and its filtered results from a single
 // generation. Per-device histories stay in Go, outside the widget and tray payloads.
 type Dashboard struct {
+	Pending string              `json:"pending,omitempty"`
 	Source  string              `json:"source"`
 	HubID   string              `json:"hubId"`
 	Devices []usage.NodeSummary `json:"devices"`
@@ -47,9 +48,9 @@ type Dashboard struct {
 }
 
 func (s *Service) GetDashboard(hub, device string) Dashboard {
-	stats, source := s.state.Snapshot()
+	stats, source, pending := s.state.DashboardSnapshot()
 	now := time.Now()
-	result := Dashboard{Source: source}
+	result := Dashboard{Source: source, Pending: pending}
 	if scoped := stats.Scope(hub, device, now); scoped != nil {
 		// Scope can return the shared snapshot. Annotate only the dashboard's copy.
 		view := *scoped

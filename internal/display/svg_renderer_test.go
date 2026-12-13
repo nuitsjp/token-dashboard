@@ -13,7 +13,34 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"token-monitor-turzx/internal/usage"
 )
+
+func TestDisconnectedBuiltinDefersRenderingUntilPreview(t *testing.T) {
+	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	s := canvasService()
+	s.Renderer = r
+	s.State = usage.NewState()
+	s.Hidden = func() ([]string, error) { return nil, nil }
+	s.Configuration = func() (Configuration, error) {
+		return Configuration{Theme: r.builtins["gauges"].Meta, Source: "Local"}, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	RunPresentation(ctx, s, r, time.Hour, func(Frame) { t.Error("unexpected device frame") }, func(string, any) { cancel() })
+	if s.lastRequest == nil || r.cacheRGBA != nil || s.preview != "" {
+		t.Fatal("expected only the current page request before opening the preview")
+	}
+	if got := s.Preview(); got == "" || s.Preview() != got {
+		t.Fatal("expected a cached on-demand preview")
+	}
+}
 
 func TestSVGRendererClassifiesEmptyRuntimeSVGAsStyleFailure(t *testing.T) {
 	files := map[string][]byte{

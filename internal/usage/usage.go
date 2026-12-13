@@ -481,6 +481,8 @@ func nodeStatus(lastSeen, now time.Time) string {
 type State struct {
 	mu                sync.Mutex
 	latest            *Stats
+	initial           *Stats
+	pending           string
 	source            string
 	links             Connection
 	connectionChanged chan struct{}
@@ -502,12 +504,34 @@ func (s *State) notifyLocked() {
 	case s.changed <- struct{}{}:
 	default:
 	}
+	s.notifySubscribersLocked()
+}
+
+func (s *State) notifySubscribersLocked() {
 	for ch := range s.subs {
 		select {
 		case ch <- struct{}{}:
 		default:
 		}
 	}
+}
+
+// SetInitial exposes one completed local read to the dashboard only. The USB
+// scheduler and consumers of Latest/Snapshot still wait for a complete pair.
+func (s *State) SetInitial(stats *Stats, pending string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.initial, s.pending = stats, pending
+	s.notifySubscribersLocked()
+}
+
+func (s *State) DashboardSnapshot() (*Stats, string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.latest == nil {
+		return s.initial, s.source, s.pending
+	}
+	return s.latest, s.source, ""
 }
 
 // Subscribe registers an independent non-blocking notification channel for state changes.
@@ -530,6 +554,7 @@ func (s *State) Subscribe() (<-chan struct{}, func()) {
 func (s *State) Set(stats *Stats) {
 	s.mu.Lock()
 	s.latest = stats
+	s.initial, s.pending = nil, ""
 	s.notifyLocked()
 	s.mu.Unlock()
 }
@@ -545,6 +570,7 @@ func (s *State) SetSource(source string) {
 	s.mu.Lock()
 	s.source = source
 	s.latest = nil
+	s.initial, s.pending = nil, ""
 	s.links = Connection{Source: source}
 	s.notifyLocked()
 	s.mu.Unlock()

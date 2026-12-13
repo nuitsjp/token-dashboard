@@ -57,6 +57,8 @@ tasks:
   # 画面の検査と検証用サーバーのビルドは frontend/ を書き換えるため、この順に1本で実行する。
   # 型検査は検証用サーバーの画面ビルドに含まれる。
   check:frontend:
+    # go vet は main.go から frontend/dist を参照する。Vite が出力先を空にする前に両方終える。
+    deps: [check:vet, check:vet-server]
     cmds:
       - npm --prefix frontend run lint
       - npm --prefix frontend run test
@@ -73,7 +75,7 @@ tasks:
       - python {{.DOC_CHECK}} .
   # 生成のあと、互いに関係のない検査を並列に実行し、すべて合格したら E2E を実行する。
   checks:
-    deps: [check:frontend, check:go, check:vet, check:vet-server, check:docs, build:agent]
+    deps: [check:frontend, check:go, check:docs, build:agent]
   verify:
     cmds:
       - task: generate
