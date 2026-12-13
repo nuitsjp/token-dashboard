@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,57 @@ import (
 	"token-monitor-turzx/internal/turzx"
 	"token-monitor-turzx/internal/usage"
 )
+
+type retryConnection struct {
+	*recordingOutputConnection
+	images *[]byte
+}
+
+func (c *retryConnection) SendJPEG(data []byte) error {
+	*c.images = append(*c.images, data[0])
+	if len(*c.images) == 1 {
+		return errors.New("lost acknowledgement")
+	}
+	return nil
+}
+
+func TestOutputRetriesNewestFrameAndBoundsBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = `USB\VID_1CBE&PID_0092\TEST`
+		config := Configuration{TargetID: id, TargetConnected: true, Generation: 1, Theme: Theme{ID: "large", Width: Width, Height: Height}}
+		o := NewOutput(func() (Configuration, error) { return config, nil }, canvasService().Logger)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var images []byte
+		var opens atomic.Int32
+		go o.run(ctx, nil, func(string) (outputConnection, error) {
+			if opens.Add(1) <= 6 {
+				return nil, errors.New("device not ready")
+			}
+			return &retryConnection{&recordingOutputConnection{id: id, events: make(chan string, 4)}, &images}, nil
+		})
+		frame := Frame{Request: presentationRequest(config, 0), OutputFormat: "jpeg", DeviceImage: []byte{1}}
+		o.Submit(frame)
+		synctest.Wait()
+		frame.DeviceImage = []byte{2}
+		o.Submit(frame)
+		for i, ms := range []int{100, 200, 400, 800, 1600, 2000, 2000} {
+			time.Sleep(time.Duration(ms-1) * time.Millisecond)
+			synctest.Wait()
+			if got := int(opens.Load()); got != i+1 {
+				t.Fatalf("early retry: opens = %d, want %d", got, i+1)
+			}
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			if got := int(opens.Load()); got != i+2 {
+				t.Fatalf("missing retry: opens = %d, want %d", got, i+2)
+			}
+		}
+		if !slices.Equal(images, []byte{2, 2}) {
+			t.Fatalf("images = %v, want newest frame and its retry", images)
+		}
+	})
+}
 
 func TestPresentationResendsUnchangedLargeFrameAfterReconnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -85,7 +137,7 @@ func TestPresentationResendsUnchangedLargeFrameAfterReconnect(t *testing.T) {
 		nextOpenErr = errors.New("device not ready")
 		setConnected(true)
 		expect(id + ":open")
-		time.Sleep(1999 * time.Millisecond)
+		time.Sleep(99 * time.Millisecond)
 		expect()
 		time.Sleep(time.Millisecond)
 		expect(id+":open", id+":send")

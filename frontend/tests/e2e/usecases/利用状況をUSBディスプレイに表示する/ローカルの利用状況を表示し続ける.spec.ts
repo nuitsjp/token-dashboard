@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { watchTokscale } from '../../support/processes';
+import { fetchRecordedFrames } from '../../support/shift';
 import { localHome, shortPoll as poll } from '../../support/local';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening
@@ -22,7 +23,7 @@ async function preview(page: Page) {
 }
 
 // Returns the divider colour and the width of the drawn pixels in each token row.
-async function inspect(page: Page) {
+async function inspect(page: Page, recordedPNG?: string) {
   return page.evaluate(async ({ src, rows }) => {
     const img = new Image();
     img.src = src;
@@ -46,7 +47,7 @@ async function inspect(page: Page) {
       widths[name] = max - min;
     }
     return { divider: [...context.getImageData(356, 231, 1, 1).data.slice(0, 3)], ...widths } as { divider: number[]; today: number; month: number; all: number };
-  }, { src: await preview(page), rows: tokenRows });
+  }, { src: recordedPNG ? `data:image/png;base64,${recordedPNG}` : await preview(page), rows: tokenRows });
 }
 
 // One assistant message of a Claude Code log with the given input tokens.
@@ -93,8 +94,12 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       await page.getByRole('link', { name: 'Connection' }).click();
       await expect(page.getByRole('button', { name: 'This PC only', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await page.getByRole('link', { name: 'Display' }).click();
-      // Until both the tokens and the limits arrive, the image has no values and no divider.
-      expect((await inspect(page)).divider).toEqual(background);
+      // Local data can arrive before navigation finishes. Inspect the actual
+      // startup frame for the waiting state, then check the live preview below.
+      const [initial] = await fetchRecordedFrames(server.url);
+      expect(initial.request.data.available).toBe(false);
+      expect(initial.png).toBeTruthy();
+      expect((await inspect(page, initial.png)).divider).toEqual(background);
     });
 
     await test.step('手順2', async () => {

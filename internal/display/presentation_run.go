@@ -250,7 +250,14 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 				initialized = true
 				hadStats = stats != nil
 			} else {
-				frame, err := renderer.RenderPrepared(ctx, request, count, awayChanged)
+				// With no hardware, Preview can render the latest built-in page
+				// on demand. External styles still need runtime validation.
+				var frame Frame
+				var err error
+				lazy := !config.TargetConnected && !s.RecordFrames && s.Renderer != nil && s.Renderer.builtins[request.Theme] != nil
+				if !lazy {
+					frame, err = renderer.RenderPrepared(ctx, request, count, awayChanged)
+				}
 				if ctx.Err() != nil {
 					return
 				}
@@ -289,7 +296,10 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 						continue
 					}
 					s.recordFrame(frame)
-					output(frame)
+					if !lazy || previous.TargetConnected {
+						// An empty frame wakes Output to release a disconnected target.
+						output(frame)
+					}
 					emit(Updated, nil)
 					lastRendered = &reqCopy
 					if wasAway {

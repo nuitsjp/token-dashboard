@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"sync"
 	"time"
 
@@ -93,7 +94,7 @@ type loop struct {
 	results chan result
 
 	periods   *usage.Periods
-	days      map[string]hubstore.DailyUsage
+	details   *usage.Details
 	limits    *usage.Limits
 	published *usage.Stats
 
@@ -122,6 +123,8 @@ type loop struct {
 // Run watches local logs, syncs Cursor and Antigravity and reads usage until ctx is canceled.
 // It returns after every watcher and tokscale process has stopped.
 func (r *Reader) Run(ctx context.Context) {
+	started := time.Now()
+	startup := [...]string{graphJob: "graph", usageJob: "usage", syncJob: "cursor", scanJob: "clients"}
 	ctx, cancel := context.WithCancel(ctx)
 	l := &loop{r: r, ctx: ctx, results: make(chan result), syncDelay: r.intervals.Poll, changed: make(chan struct{}, 1)}
 	defer l.wg.Wait()
@@ -178,6 +181,10 @@ func (r *Reader) Run(ctx context.Context) {
 			l.syncTick = nil
 			l.syncWanted = true
 		case res := <-l.results:
+			if l.published == nil && startup[res.job] != "" {
+				r.logger.Info("local_startup_step", "command", startup[res.job], "elapsed_ms", time.Since(started).Milliseconds())
+				startup[res.job] = ""
+			}
 			switch res.job {
 			case graphJob:
 				l.busy = false
@@ -187,7 +194,7 @@ func (r *Reader) Run(ctx context.Context) {
 					graphRetry = time.After(r.intervals.Poll)
 				} else {
 					l.periods = &res.periods
-					l.days = res.days
+					l.details = localDetails(res.days)
 					if l.limits != nil {
 						r.state.ReadResult(true)
 					}
@@ -380,30 +387,36 @@ func (l *loop) handleSync(res result) {
 	}
 }
 
-// publish replaces the state once both the periods and the limits have arrived,
-// unless nothing has changed.
-func (l *loop) publish() {
-	if l.periods == nil || l.limits == nil {
-		return
+func localDetails(days map[string]hubstore.DailyUsage) *usage.Details {
+	if days == nil {
+		return nil
 	}
 	now := time.Now()
-	var details *usage.Details
-	if l.days != nil {
-		host, _ := os.Hostname()
-		if host == "" {
-			host = "local"
-		}
-		built := usage.BuildStatsFromHub("", []hubstore.NodeSnapshot{{
-			SchemaVersion: hubstore.SchemaVersion,
-			NodeID:        "local",
-			NodeName:      host,
-			UpdatedAt:     now.UTC(),
-			LastSeenAt:    now.UTC(),
-			Days:          l.days,
-		}}, hubstore.Limits{}, now)
-		details = built.Details
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "local"
 	}
-	stats := &usage.Stats{Periods: *l.periods, Limits: *l.limits, Details: details}
+	built := usage.BuildStatsFromHub("", []hubstore.NodeSnapshot{{
+		SchemaVersion: hubstore.SchemaVersion,
+		NodeID:        "local",
+		NodeName:      host,
+		UpdatedAt:     now.UTC(),
+		LastSeenAt:    now.UTC(),
+		Days:          days,
+	}}, hubstore.Limits{}, now)
+	return built.Details
+}
+
+func (l *loop) publish() {
+	if l.periods == nil {
+		l.r.state.SetInitial(&usage.Stats{Limits: *l.limits}, "periods")
+		return
+	}
+	if l.limits == nil {
+		l.r.state.SetInitial(&usage.Stats{Periods: *l.periods, Details: l.details}, "limits")
+		return
+	}
+	stats := &usage.Stats{Periods: *l.periods, Limits: *l.limits, Details: l.details}
 	if samePublished(stats, l.published) {
 		return
 	}
@@ -456,6 +469,14 @@ func untilMidnight(now time.Time) time.Duration {
 func (r *Reader) run(ctx context.Context, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, r.executable, args...)
 	command.Env = append(os.Environ(), "TOKSCALE_CONFIG_DIR="+r.configDir)
+	if args[0] == "clients" {
+		// The bundled CLI can enumerate paths without parsing all sessions twice.
+		command.Env = append(command.Env, "TOKEN_DASHBOARD_PATHS_ONLY=1")
+		// Leave CPU time for WebView2 while the first scan checks the time zone.
+		if os.Getenv("RAYON_NUM_THREADS") == "" && runtime.GOMAXPROCS(0) > 4 {
+			command.Env = append(command.Env, "RAYON_NUM_THREADS=4")
+		}
+	}
 	command.Stderr = io.Discard
 	// A process that tokscale starts can keep the output open after tokscale is killed.
 	// Without this, stopping the reader would wait for that process to end.

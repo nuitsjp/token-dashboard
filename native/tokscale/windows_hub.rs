@@ -8,6 +8,48 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{fs, path::Path};
 
+// Match a superset of the WMI name filter. Process names only tell us when
+// discovery can be skipped, never which server to trust.
+fn candidate_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "agy.exe" || name.starts_with("language") || name.starts_with("antigravity")
+}
+
+pub(super) fn has_candidate_process() -> std::io::Result<bool> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    // SAFETY: Take ownership of the valid snapshot exactly once. The entry
+    // stays writable and its size is set for both enumeration calls.
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of_val(&entry) as u32;
+        let mut found = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while found != 0 {
+            let name = entry.szExeFile.split(|&c| c == 0).next().unwrap();
+            if candidate_name(&String::from_utf16_lossy(name)) {
+                return Ok(true);
+            }
+            found = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+            Ok(false)
+        } else {
+            Err(err)
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Hub {
@@ -122,6 +164,15 @@ mod tests {
     use super::super::{run_windows_powershell, windows_processes};
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn process_snapshot_covers_all_wmi_candidate_families() {
+        assert!(candidate_name("AGY.exe"));
+        assert!(candidate_name("Antigravity IDE.exe"));
+        assert!(candidate_name("language_server_windows_x64.exe"));
+        assert!(!candidate_name("tokscale.exe"));
+        has_candidate_process().unwrap();
+    }
 
     fn process(exe: &str, args: &str) -> Value {
         json!({

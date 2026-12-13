@@ -45,7 +45,11 @@ func (s *Service) ChooseStyleFolder() (string, error) {
 	}
 	return chooseStyleFolder()
 }
-func (s *Service) Ready() { s.controls.Ready.Store(true) }
+func (s *Service) Ready() {
+	if !s.controls.Ready.Swap(true) {
+		s.logger.Info("desktop_ui_ready")
+	}
+}
 func (s *Service) ConfirmQuit() error {
 	if s.info.Server {
 		return fault.New("DESKTOP_ONLY", "終了操作はデスクトップ版で行ってください。")

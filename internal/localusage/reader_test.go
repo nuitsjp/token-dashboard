@@ -9,6 +9,40 @@ import (
 	"token-monitor-turzx/internal/usage"
 )
 
+func TestInitialDashboardDoesNotPublishPartialUsage(t *testing.T) {
+	for _, first := range []string{"periods", "limits"} {
+		t.Run(first, func(t *testing.T) {
+			state := usage.NewState()
+			events, cancel := state.Subscribe()
+			defer cancel()
+			l := loop{r: &Reader{state: state}}
+			periods := &usage.Periods{Today: usage.Period{TotalTokens: 42}}
+			limits := &usage.Limits{Providers: []usage.Provider{{Provider: "Codex"}}}
+			if first == "periods" {
+				l.periods = periods
+			} else {
+				l.limits = limits
+			}
+			l.publish()
+			got, source, pending := state.DashboardSnapshot()
+			if got == nil || source != "Local" || state.Latest() != nil || len(events) != 1 || len(state.Changed()) != 0 {
+				t.Fatal("initial data must refresh only the dashboard")
+			}
+			if first == "periods" && (pending != "limits" || got.Periods.Today.TotalTokens != 42) ||
+				first == "limits" && (pending != "periods" || len(got.Limits.Providers) != 1) {
+				t.Fatalf("incorrect first result: %+v, pending %q", got, pending)
+			}
+			<-events
+			l.periods, l.limits = periods, limits
+			l.publish()
+			got, _, pending = state.DashboardSnapshot()
+			if pending != "" || got != state.Latest() || got.Periods.Today.TotalTokens != 42 || len(got.Limits.Providers) != 1 || len(events) != 1 {
+				t.Fatal("full data did not replace the initial result")
+			}
+		})
+	}
+}
+
 func TestConvertTokscalePeriods(t *testing.T) {
 	const input = `{"contributions": [
   {"date": "2026-08-31", "totals": {"cost": 113.25}, "tokenBreakdown": {"input": 9000, "output": 18000, "cacheRead": 27000, "cacheWrite": 36000, "reasoning": 5}},

@@ -8,6 +8,19 @@ import (
 	"token-monitor-turzx/internal/usage"
 )
 
+func TestDashboardDropsInitialLocalDataOnSourceChange(t *testing.T) {
+	state := usage.NewState()
+	api := New(state, nil)
+	state.SetInitial(&usage.Stats{}, "limits")
+	if got := api.GetDashboard("", ""); got.Stats == nil || got.Pending != "limits" || api.Get().Ready {
+		t.Fatal("only Dashboard should see the initial periods")
+	}
+	state.SetSource("Hub")
+	if got := api.GetDashboard("", ""); got.Stats != nil || got.Pending != "" || got.Source != "Hub" {
+		t.Fatal("local data persisted after switching to Hub")
+	}
+}
+
 func TestDashboardScopesAreIndependentAndKeepHistory(t *testing.T) {
 	now := time.Now()
 	date := now.Format(time.DateOnly)

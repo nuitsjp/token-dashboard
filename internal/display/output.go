@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image/png"
 	"log/slog"
@@ -63,7 +62,18 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 	var conn outputConnection
 	var connID, lastFailure string
 	var latest *Frame
-	var retryAt time.Time
+	var retry <-chan time.Time
+	var retryID string
+	var delay time.Duration
+	retryLater := func(id, transport string) {
+		retryID = id
+		if transport != "winusb" {
+			delay = 2 * time.Second
+		} else {
+			delay = min(2*time.Second, max(100*time.Millisecond, delay*2))
+		}
+		retry = time.After(delay)
+	}
 	var sentGeneration uint64
 	var sentPresence <-chan struct{}
 	var sentShift [2]int
@@ -79,50 +89,22 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 	}
 
 	for {
-		var retryCh <-chan time.Time
-		if !retryAt.IsZero() {
-			wait := time.Until(retryAt)
-			if wait <= 0 {
-				wait = time.Millisecond
-			}
-			timer := time.NewTimer(wait)
-			retryCh = timer.C
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				if conn != nil {
-					if err := conn.Restart(); err != nil {
-						o.logger.Warn("turzx_restart_failed", "cause", err)
-					}
-					conn.Close()
+		select {
+		case <-ctx.Done():
+			if conn != nil {
+				if err := conn.Restart(); err != nil {
+					o.logger.Warn("turzx_restart_failed", "cause", err)
 				}
-				return
-			case frame := <-o.pending:
-				timer.Stop()
-				latest = &frame
-			case <-o.DeviceChanged:
-				timer.Stop()
-				retryAt = time.Time{}
-			case <-tick:
-				timer.Stop()
-			case <-retryCh:
-				retryAt = time.Time{}
+				conn.Close()
 			}
-		} else {
-			select {
-			case <-ctx.Done():
-				if conn != nil {
-					if err := conn.Restart(); err != nil {
-						o.logger.Warn("turzx_restart_failed", "cause", err)
-					}
-					conn.Close()
-				}
-				return
-			case frame := <-o.pending:
-				latest = &frame
-			case <-o.DeviceChanged:
-			case <-tick:
-			}
+			return
+		case frame := <-o.pending:
+			latest = &frame
+		case <-o.DeviceChanged:
+			retry, delay = nil, 0
+		case <-tick:
+		case <-retry:
+			retry = nil
 		}
 
 		config, err := o.configuration()
@@ -146,17 +128,20 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 				hasSentJPEG = false
 			}
 			latest = nil
-			retryAt = time.Time{}
+			retry, delay = nil, 0
+			continue
+		}
+		if retryID != config.TargetID {
+			retry, delay = nil, 0
+		}
+		if retry != nil {
 			continue
 		}
 		if latest == nil {
 			profile, known := turzx.ProfileForID(config.TargetID)
-			if known && profile.Supports(config.Theme.Width, config.Theme.Height) && (conn == nil || sentGeneration != config.Generation) && o.Redraw != nil && !time.Now().Before(retryAt) {
+			if known && profile.Supports(config.Theme.Width, config.Theme.Height) && (conn == nil || sentGeneration != config.Generation) && o.Redraw != nil {
 				o.Redraw()
 			}
-			continue
-		}
-		if time.Now().Before(retryAt) {
 			continue
 		}
 		id := config.TargetID
@@ -180,11 +165,7 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 				fail("turzx_open_failed", err)
 				// USB arrival can precede driver readiness. Keep the newest unsent
 				// frame for the retry, even if the presentation data never changes.
-				delay := 2 * time.Second
-				if errors.Is(err, turzx.ErrSyncEcho) {
-					delay = 100 * time.Millisecond
-				}
-				retryAt = time.Now().Add(delay)
+				retryLater(id, profile.Transport)
 				continue
 			}
 			connID = id
@@ -197,7 +178,6 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 			latest = nil
 			continue
 		}
-		// A failed image is dropped; the next image reopens the device.
 		skipped := false
 		if profile.Transport == "winusb" && latest.OutputFormat == "jpeg" {
 			hash := sha256.Sum256(latest.DeviceImage)
@@ -230,10 +210,12 @@ func (o *Output) run(ctx context.Context, tick <-chan time.Time, open func(strin
 			conn = nil
 			hasSentJPEG = false
 			fail("turzx_send_failed", err)
-			latest = nil
-			retryAt = time.Now().Add(2 * time.Second)
+			// A new frame replaces this one during backoff. Recheck the target,
+			// generation and presence before resending even if nothing changes.
+			retryLater(id, profile.Transport)
 			continue
 		}
+		delay = 0
 		lastFailure = ""
 		shift := [2]int{request.ShiftX, request.ShiftY}
 		if !skipped && (sentGeneration != request.Generation || sentPresence != latest.presence || sentShift != shift) {
