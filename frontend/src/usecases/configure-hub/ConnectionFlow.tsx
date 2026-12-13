@@ -4,6 +4,8 @@ import { useConnection } from '../../features/analytics/queries';
 import { formatTokens } from '../../features/analytics/metrics';
 import { SwitchButton } from '../../shared/SwitchButton';
 import type { Draft } from './SettingsDraft';
+import { connectionGraph, type EditTarget } from './connectionGraph';
+import { NetworkMap } from './NetworkMap';
 import styles from './ConnectionFlow.module.css';
 
 const paths = {
@@ -25,11 +27,11 @@ function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) 
 }
 
 type Point = [number, number];
-type Edit = (target: 'pc' | 'read' | 'send' | 'server') => void;
+type Edit = (target: EditTarget) => void;
 type Result = boolean | null | undefined;
 
-function Wire({ from, to, result, delay = false }: {
-  from: Point; to: Point; result: Result; delay?: boolean;
+function Wire({ from, to, result }: {
+  from: Point; to: Point; result: Result;
 }) {
   // All endpoints are percentages of the same canvas, so resizing needs no layout reads.
   const [x, y] = from;
@@ -41,16 +43,16 @@ function Wire({ from, to, result, delay = false }: {
     <svg viewBox="0 0 100 100" preserveAspectRatio="none">
       <path d={curve} vectorEffect="non-scaling-stroke" />
       {result !== false && <path className={styles.pulse} d={curve} pathLength="1" vectorEffect="non-scaling-stroke"
-        style={{ animationDelay: delay ? '760ms' : '40ms' }} />}
+        style={{ animationDelay: '40ms' }} />}
     </svg>
     <i style={{ top: target + '%' }} />
     {result === false && <span className={styles.fault} style={{ top: (y + target) / 2 + '%' }}>!</span>}
   </div>;
 }
 
-function Tile({ at, type, title, subtitle, value, onClick, action, muted, fraction }: {
+function Tile({ at, type, title, subtitle, value, onClick, action, fraction }: {
   at: Point; type: 'pc' | 'devices' | 'hub' | 'screen'; title: string; subtitle?: string;
-  value?: number | null; onClick?: () => void; action?: string; muted?: boolean; fraction?: number;
+  value?: number | null; onClick?: () => void; action?: string; fraction?: number;
 }) {
   const content = <>
     <Icon name={type} size={30} />
@@ -64,7 +66,7 @@ function Tile({ at, type, title, subtitle, value, onClick, action, muted, fracti
     {onClick && <span className={styles.edit}><Icon name="edit" size={13} /></span>}
   </>;
   const props = {
-    className: styles.tile, 'data-kind': type, 'data-muted': muted, 'data-compact': at[1] !== 50,
+    className: styles.tile, 'data-kind': type, 'data-compact': at[1] !== 50,
     style: { left: at[0] + '%', top: at[1] + '%' },
   };
   return onClick ? <button type="button" {...props} title={action} aria-label={action}
@@ -80,73 +82,25 @@ function Status({ ok, success, failure, pending }: { ok: Result; success: string
   </span>;
 }
 
-function Diagram({ draft, data, example, onEdit }: { draft: Draft; data?: Connection; example: boolean; onEdit: Edit }) {
-  const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, sameHub } = draft;
-  const remote = draft.source === 'Hub';
-  const builtIn = host && !remote;
-  const split = remote && send && !sameHub;
-  const direct = !host && !remote;
-  const storedOnly = send && !collect && !host;
-  // A stopped collector can still have today's usage in the built-in store.
-  const includePC = builtIn || (sameHub && send && collect && !host);
-  const relay = host && sameHub && send;
-  const devices = data?.devices ?? [];
-  const mine = devices.find(n => n.nodeId === (direct ? 'local' : draft.nodeId));
-  const viaThisHub = relay ? devices.filter(n => n.via?.includes(draft.hubId)) : [];
-  const others = devices.filter(n => (!includePC || n !== mine) && !(relay && n.via?.includes(draft.hubId)));
-  // The sample amounts illustrate a draft, never a failed or empty read.
-  const total = example ? direct ? 120 : includePC ? 200 : 80 : data?.todayTokens;
-  const local = direct ? total : viaThisHub.length ? viaThisHub.reduce((sum, node) => sum + node.todayTokens, 0)
-    : includePC ? example ? 120 : mine?.todayTokens : undefined;
-  const rest = total == null ? undefined : total - (local ?? 0);
-  const pcName = draft.nodeName || (direct && mine?.nodeName) || draft.nodeId;
-  const otherName = others.map(n => n.nodeName || n.nodeId).join(' · ') || (data?.readOK ? 'No devices' : undefined);
-  const groupName = includePC || relay ? 'Other devices' : 'Hub devices';
-  const read = data?.readOK;
-  const forward = data?.sendOK;
-  const collecting = data?.collectOK;
-  // A broken display stream tells us nothing about other devices' uploads.
-  const otherResult = builtIn && data?.listenOK === false ? false :
-    read && others.some(node => node.status === 'online') ? true : null;
-  const pc: Point = direct ? [18, storedOnly ? 25 : 50] : [12, 25];
+function LocalDiagram({ draft, data, example, onEdit }: { draft: Draft; data?: Connection; example: boolean; onEdit: Edit }) {
+  const { collectorEnabled: collect, upstreamEnabled: send } = draft;
+  const storedOnly = send && !collect;
+  const total = example ? 120 : data?.todayTokens;
+  const pcName = draft.nodeName || data?.devices?.find(n => n.nodeId === 'local')?.nodeName || draft.nodeId;
+  const pc: Point = [18, storedOnly ? 25 : 50];
   const stored: Point = [18, 75];
-  const other: Point = [12, 75];
-  const hub: Point = [50, split ? 75 : 50];
-  const target: Point = direct ? [82, 75] : split ? [50, 25] : [88, 75];
-  const screen: Point = [direct ? 82 : 88, send && !remote ? 25 : 50];
-  const ownServer = host && remote;
-  const sendTitle = forward == null ? 'Send only' : forward ? 'Sent' : 'Send failed';
-  const hostName = draft.hubId || 'Built-in Hub';
-  const pcTitle = ownServer ? 'Built-in Hub' : storedOnly && remote ? 'Stored usage' : 'This PC';
-  const topActive = direct || ownServer || (remote && send) || (builtIn && collect);
-  const outputShare = total && local != null ? local / total : 0;
+  const target: Point = [82, 75];
+  const screen: Point = [82, send ? 25 : 50];
+  const sendTitle = data?.sendOK == null ? 'Send only' : data.sendOK ? 'Sent' : 'Send failed';
   return <div className={styles.canvas} data-preview={draft.connectionDirty}>
-    {direct ? <>
-      <Wire from={pc} to={screen} result={read} />
-      {storedOnly && <Tile at={stored} type="devices" title="Stored usage" />}
-      {send && <Wire from={storedOnly ? stored : pc} to={target} result={collecting === false ? false : forward} />}
-    </> : <>
-      {remote && send && <Wire from={pc} to={split ? target : hub} result={collect && collecting === false ? false : forward} />}
-      {builtIn && collect && <Wire from={pc} to={hub} result={collecting} />}
-      <Wire from={other} to={hub} result={otherResult} />
-      <Wire from={hub} to={screen} result={read} delay />
-      {builtIn && send && <Wire from={hub} to={target} result={forward} delay />}
-    </>}
-    <Tile at={pc} type={ownServer ? 'hub' : 'pc'} title={pcTitle} muted={!topActive}
-      subtitle={topActive ? ownServer ? hostName : pcName : builtIn ? 'Not collecting' : 'Not sending'} value={local}
-      action={ownServer ? 'Edit built-in Hub' : 'Edit this PC'} onClick={() => onEdit(ownServer ? 'server' : 'pc')} />
-    {!direct && <>
-      <Tile at={other} type="devices" title={others.length > 1 ? groupName + ' (' + others.length + ')' : groupName}
-        subtitle={otherName} value={rest} />
-      <Tile at={hub} type="hub" title={builtIn ? 'Built-in Hub' : split ? 'Display Hub' : 'Hub'}
-        subtitle={builtIn ? hostName : data?.hubId} value={total}
-        action={builtIn ? 'Edit built-in Hub' : 'Edit Hub connection'} onClick={() => onEdit(builtIn ? 'server' : 'read')} />
-    </>}
-    {send && (!remote || split) && <Tile at={target} type="hub" title="Upstream Hub" subtitle={sendTitle}
+    <Wire from={pc} to={screen} result={data?.readOK} />
+    {storedOnly && <Tile at={stored} type="devices" title="Stored usage" />}
+    {send && <Wire from={storedOnly ? stored : pc} to={target} result={data?.collectOK === false ? false : data?.sendOK} />}
+    <Tile at={pc} type="pc" title="This PC" subtitle={pcName} value={total} action="Edit this PC" onClick={() => onEdit('pc')} />
+    {send && <Tile at={target} type="hub" title="Upstream Hub" subtitle={sendTitle}
       action="Edit send destination" onClick={() => onEdit('send')} />}
     <Tile at={screen} type="screen" title="On screen" value={total}
-      subtitle={total == null ? remote ? 'Hub total' : builtIn ? 'Built-in Hub' : 'This PC' : undefined}
-      fraction={outputShare} />
+      subtitle={total == null ? 'This PC' : undefined} fraction={total ? 1 : 0} />
   </div>;
 }
 
@@ -179,6 +133,12 @@ export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }
   const sending = host ? 'Forward to an upstream Hub' : !collect ? 'Forward stored usage' : 'Send this PC’s usage to a Hub';
   const example = preview && !host && !(remote && send && !draft.sameHub) && (!send || collect);
   const diagramKey = [remote, host, send, collect, draft.sameHub, preview].join('-');
+  const header = <>
+    <span>{example ? 'Preview · Example tokens' : preview ? 'Preview · Not saved' :
+      data?.readOK === false && data.todayTokens != null ? 'Today · Last known usage' : 'Today · Tokens'}</span>
+    {(remote || host) && <span className={styles.hint}>Scroll to zoom · Drag to pan</span>}
+    <button type="button" className={styles.replay} onClick={replay}><Icon name="replay" size={16} />Replay flow</button>
+  </>;
   return <section className={styles.flow} aria-label="Usage flow">
     <div className={styles.controls}>
       <div>
@@ -200,12 +160,11 @@ export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }
       </label>
     </div>
     <div ref={map} className={styles.map}>
-      <div className={styles.mapHeader}>
-        <span>{example ? 'Preview · Example tokens' : preview ? 'Preview · Not saved' :
-          data?.readOK === false && data.todayTokens != null ? 'Today · Last known usage' : 'Today · Tokens'}</span>
-        <button type="button" className={styles.replay} onClick={replay}><Icon name="replay" size={16} />Replay flow</button>
-      </div>
-      <Diagram key={diagramKey} data={data} draft={draft} example={example} onEdit={onEdit} />
+      {remote || host ? <NetworkMap key={diagramKey} graph={connectionGraph(draft, data, example)}
+        preview={preview} header={header} onEdit={onEdit} /> : <>
+        <div className={styles.mapHeader}>{header}</div>
+        <LocalDiagram key={diagramKey} data={data} draft={draft} example={example} onEdit={onEdit} />
+      </>}
       <div className={styles.caption} aria-live="polite">{flowDescription(draft)}</div>
     </div>
     <div className={styles.results} role="status">
