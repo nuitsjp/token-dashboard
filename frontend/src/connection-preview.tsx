@@ -13,7 +13,7 @@ import type { NetworkConnection } from './usecases/configure-hub/connectionGraph
 const builtin = new URLSearchParams(location.search).has('builtin');
 const source = builtin ? 'Local' : 'Hub';
 const hubId = builtin ? 'studio-hub' : 'ubuntu-01';
-const url = 'https://example.invalid';
+const url = 'https://ubuntu-01.example.invalid';
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
 client.setQueryData(settingsKey, {
   generation: 1, source, url, tokenSet: true,

@@ -29,7 +29,7 @@
   font-size: 11px;
   font-weight: 600;
 }
-.metric { padding-left: 10px; border-left: 1px solid var(--line); }
+
 .map button[data-kind] > span:first-child { gap: 5px; }
 .map [data-kind] button[aria-label="Edit this PC"] svg:last-child,
 .map button[data-kind] > span:first-child svg:last-child {
@@ -71,16 +71,12 @@
 }
 .tokens h4 { margin: 0; font-size: 15px; }
 .tokens small { color: #c5cfe2; font-size: 12px; }
-.copy { display: flex; gap: 8px; }
-.copy input {
-  min-width: 0;
-  flex: 1;
-  border: 1px solid #424b5c;
-  border-radius: 8px;
-  background: #151a22;
-  color: #dce8ff;
-  padding: 0 8px;
-}
+.tokens { min-width: 0; overflow-wrap: anywhere; }
+.review { display: grid; gap: 4px; background: #161e28; padding: 12px; border-radius: 10px; }
+.review span { color: var(--mint); }
+.advanced { grid-column: 1 / -1; }
+.advanced summary { cursor: pointer; font-weight: 600; }
+.advanced > * + * { margin-top: 12px; }
 .fields {
   display: flex;
   flex-direction: column;
@@ -96,9 +92,7 @@
 .fields :global(.mantine-Input-input):focus-within { border-color: #bba2ff; }
 .toggle { font-weight: 600; cursor: pointer; }
 .toggle:not(:first-child) { padding-top: 16px; border-top: 1px solid var(--line); }
-@container (max-width: 940px) {
-  .metric { display: none; }
-}
+
 @container (max-width: 820px) {
   .layout { flex-direction: column; min-height: 660px; }
   .map { min-height: 0; }

@@ -3,6 +3,7 @@ import type { Draft } from './SettingsDraft';
 
 export type EditTarget = 'pc' | 'server' | 'read' | 'send';
 export type Role = 'Hub' | 'Collector' | 'Display';
+export type Participant = { hub: string; name: string; upload: boolean; display: boolean };
 // Only draw other PCs' subscriptions and co-located roles when explicitly supplied.
 // The existing Hub snapshot reports upload paths, not subscriptions.
 export type NetworkConnection = Omit<Connection, 'devices'> & {
@@ -40,7 +41,8 @@ function node(id: string, title: string, edit?: EditTarget): GraphNode {
   return { id, title, edit, roles: {}, children: [], x: 0, y: 0 };
 }
 
-export function connectionGraph(draft: Draft, data: NetworkConnection | undefined, example: boolean, uploadControl?: GraphNode['uploadControl']) {
+export function connectionGraph(draft: Draft, data: NetworkConnection | undefined, example: boolean,
+  uploadControl?: GraphNode['uploadControl'], participants: Participant[] = []) {
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, sameHub } = draft;
   const remote = draft.source === 'Hub';
   const localOnly = !remote && !host;
@@ -60,7 +62,7 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
   }
 
   const routes = new Map<GraphNode, Edge>();
-  function attach(child: GraphNode, parent: GraphNode, upload: Result) {
+  function attach(child: GraphNode, parent: GraphNode, upload: Result | undefined) {
     parent.children.push(child);
     routes.set(child, { child, parent, upload, offset: 0 });
   }
@@ -114,6 +116,18 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
     sample.roles.Collector = 80;
     attach(sample, root, null);
   }
+  const upstream = send && !shared ? node('send', 'Upstream Hub', 'send') : undefined;
+  if (upstream) upstream.roles.Hub = null;
+  const parents = [root, ...hubs.values(), pc, upstream];
+  for (const device of participants) {
+    const parent = parents.find(item => item?.id === device.hub);
+    if (!parent || parent.roles.Hub === undefined) continue;
+    const child = node('joined:' + device.name, device.name);
+    child.status = 'online';
+    if (device.upload) child.roles.Collector = 0;
+    attach(child, parent, device.upload || undefined);
+    if (device.display) routes.get(child)!.stream = true;
+  }
   const edges = [...routes.values()];
   for (const edge of edges) {
     if (edge.child !== pc && edge.child.roles.Hub !== undefined && edge.child.status === 'online' && data?.readOK) {
@@ -155,9 +169,7 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
       edges.push({ child: pc, parent: root, upload: shared ? localSend : undefined, stream: data?.readOK ?? null, offset: 0 });
     }
   }
-  if (send && !shared) {
-    const upstream = node('send', 'Upstream Hub', 'send');
-    upstream.roles.Hub = null;
+  if (upstream) {
     upstream.x = ++right * column;
     nodes.push(upstream);
     edges.push({ child: pc, parent: upstream, upload: localSend, offset: 0 });
@@ -167,6 +179,19 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
   for (const item of nodes) {
     item.y = item.x > 0 ? (height - cardHeight(item)) / 2 : item.y + (height - treeHeight) / 2;
     item.x += depth * column;
+  }
+  // The display PC and a separate upload Hub sit to the right of the main tree.
+  const extra = nodes.filter(item => item.x > depth * column).flatMap(item => item.children);
+  if (extra.length) {
+    const x = (depth + ++right) * column;
+    let y = 0;
+    for (const child of extra) {
+      child.x = x;
+      child.y = y;
+      y += cardHeight(child) + gap;
+      nodes.push(child);
+    }
+    height = Math.max(height, y - gap);
   }
   return { nodes, edges, width: (depth + right) * column + cardWidth, height };
 }

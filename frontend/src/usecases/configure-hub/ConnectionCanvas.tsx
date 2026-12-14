@@ -7,6 +7,8 @@ import { ReplayFlow } from './ConnectionFlow';
 import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type EditTarget } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
+import { Invite, Join, type Hub } from './ConnectionString';
+import type { Participant } from './connectionGraph';
 import flow from './ConnectionFlow.module.css';
 import styles from './ConnectionCanvas.module.css';
 
@@ -33,53 +35,21 @@ function LocalSettings({ draft, edit }: { draft: Draft; edit: (target: EditTarge
   </>;
 }
 
-function DeviceTokens() {
-  const [kind, setKind] = useState('Send');
-  const [token, setToken] = useState('');
-  const [status, setStatus] = useState('');
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(token);
-      setStatus('Copied');
-    } catch {
-      setStatus('Clipboard unavailable. Select the token and copy it manually.');
-    }
-  }
-  return <div className={styles.tokens}>
-    <h4>New device token</h4>
-    <SegmentedControl fullWidth data={['Send', 'Read']} value={kind} onChange={value => {
-      setKind(value);
-      setToken('');
-      setStatus('');
-    }} />
-    <small>{kind === 'Send' ? 'Upload usage to this Hub.' : 'View totals from this Hub.'} Sample only.</small>
-    <Button size="sm" onClick={() => {
-      setToken('demo-' + kind.toLowerCase() + '-' + crypto.randomUUID());
-      setStatus('');
-    }}>Issue token</Button>
-    {token && <div className={styles.copy}>
-      <input aria-label="Issued sample token" readOnly value={token} onFocus={event => event.currentTarget.select()} />
-      <Button size="xs" variant="light" onClick={copy}>Copy</Button>
-    </div>}
-    {status && <small role="status">{status}</small>}
-  </div>;
-}
-
 const sections = { pc: 'This PC', server: 'Built-in Hub', read: 'Hub connection', send: 'Upload destination', relay: 'Hub' };
 
-function Inspector({ draft, target, title, edit }: {
-  draft: Draft; target: keyof typeof sections; title: string; edit: (target: EditTarget) => void;
+function Inspector({ draft, target, title, edit, hub, join }: {
+  hub?: Hub; join: () => void; draft: Draft; target: keyof typeof sections; title: string; edit: (target: EditTarget) => void;
 }) {
   return <aside className={styles.inspector} aria-label={sections[target]}>
     <div className={styles.panelHeader}>
       <small>{sections[target]}</small><h3>{title}</h3>
     </div>
     <div className={styles.fields}>
-      {target !== 'pc' && <DeviceTokens />}
+      {hub && <Invite key={hub.address} hub={hub} join={join} />}
       {target === 'pc' ? <LocalSettings draft={draft} edit={edit} />
-        : target === 'server' ? <ServerFields draft={draft} />
-        : target === 'relay' ? null
-        : <>
+        : target !== 'relay' && <details className={styles.advanced}>
+          <summary>Advanced settings</summary>
+          {target === 'server' ? <ServerFields draft={draft} /> : <>
           <HubCredentials draft={draft} target={target} />
           {draft.source === 'Hub' && draft.upstreamEnabled && <Checkbox
             label="Use the same Hub for display and upload" checked={draft.shared}
@@ -87,7 +57,8 @@ function Inspector({ draft, target, title, edit }: {
               draft.setUseDisplayHub(event.currentTarget.checked);
               edit(event.currentTarget.checked ? 'read' : 'send');
             }} />}
-        </>}
+          </>}
+        </details>}
     </div>
   </aside>;
 }
@@ -98,6 +69,12 @@ export function ConnectionCanvas() {
   const { data } = useConnection(draft.saved.generation, false);
   const map = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<EditTarget | { relay: string }>('pc');
+  const [joining, setJoining] = useState(false);
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  function edit(target: EditTarget | { relay: string }) {
+    setJoining(false);
+    select(target);
+  }
   const { upstreamEnabled: send, shared, source } = draft;
   const remote = source === 'Hub';
   const devices = data?.devices ?? [];
@@ -114,26 +91,36 @@ export function ConnectionCanvas() {
       if (selected === 'send') select('pc');
       draft.setUpstreamEnabled(!send);
     },
-  });
+  }, participants);
   const pc = graph.nodes.find(node => node.local)!;
   pc.status = local?.status;
   if (draft.collectorEnabled) pc.roles.Collector = local?.todayTokens ?? null;
   const target = typeof selected === 'string' ? selected : 'relay';
   const active = typeof selected === 'object' ? graph.nodes.find(node => node.id === selected.relay)!
     : selected === 'pc' ? pc : graph.nodes.find(node => node.edit === selected)!;
+  const hubs = graph.nodes.filter(node => node.roles.Hub !== undefined).map(node => ({
+    id: node.id, name: node.title,
+    address: node.edit === 'read' ? draft.url : node.edit === 'send' ? draft.upstreamUrl
+      : node.local ? 'https://studio-hub.example.invalid' : 'https://' + node.title + '.example.invalid',
+  }));
   const header = <>
     <h2>Connections</h2>
     <span className={styles.sample}>Sample data</span>
-    <span className={styles.metric}>Today · Tokens</span>
+    <Button size="compact-sm" variant="light" onClick={() => setJoining(true)}>+ New device</Button>
     <ReplayFlow map={map} />
   </>;
   return <section className={flow.flow + ' ' + styles.canvas} aria-label="Connection settings">
     <div className={styles.layout}>
       <div ref={map} className={flow.map + ' ' + styles.map}>
-        <NetworkMap graph={graph} onEdit={select} selected={active.id}
-          onHub={relay => select({ relay })} header={header} preview={false} />
+        <NetworkMap key={participants.length} graph={graph} onEdit={edit} selected={joining ? undefined : active.id}
+          onHub={relay => edit({ relay })} header={header} preview={false} />
       </div>
-      <Inspector key={active.id + target} draft={draft} target={target} edit={select} title={active.title} />
+      {joining ? <Join hubs={hubs} name={'Device ' + (participants.length + 1)} connect={device => {
+        setParticipants([...participants, device]);
+        const hub = graph.nodes.find(node => node.id === device.hub)!;
+        edit(hub.edit ?? { relay: hub.id });
+      }} /> : <Inspector key={active.id + target} draft={draft} target={target} edit={edit} title={active.title}
+        hub={target === 'pc' ? undefined : hubs.find(hub => hub.id === active.id)} join={() => setJoining(true)} />}
     </div>
   </section>;
 }
