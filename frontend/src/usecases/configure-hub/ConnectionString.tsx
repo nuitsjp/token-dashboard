@@ -3,10 +3,10 @@ import { Button, SegmentedControl, TextInput } from '@mantine/core';
 import type { Participant } from './connectionGraph';
 import styles from './ConnectionCanvas.module.css';
 
-export type Hub = { id: string; name: string; address: string };
+export type Hub = { id: string; uuid: string; name: string; address: string };
 
 function createString(hub: Hub, role: string) {
-  const fields = new URLSearchParams({ hub: hub.address, name: hub.name });
+  const fields = new URLSearchParams({ hub: hub.address, id: hub.uuid });
   if (role !== 'Display') fields.set('send', 'demo-send-' + crypto.randomUUID());
   if (role !== 'Collector') fields.set('read', 'demo-read-' + crypto.randomUUID());
   return 'td-demo:' + fields;
@@ -43,7 +43,7 @@ export function Invite({ hub, join }: { hub: Hub; join: () => void }) {
 function parse(text: string, hubs: Hub[]) {
   if (!text.startsWith('td-demo:')) return;
   const fields = new URLSearchParams(text.slice(8));
-  const hub = hubs.find(item => item.address === fields.get('hub') && item.name === fields.get('name'));
+  const hub = hubs.find(item => item.address === fields.get('hub') && item.uuid === fields.get('id'));
   const send = fields.get('send');
   const read = fields.get('read');
   if (!hub || (!send && !read) || fields.size !== 2 + Number(!!send) + Number(!!read)) return;
@@ -56,6 +56,7 @@ export function Join({ hubs, connect, name }: {
   hubs: Hub[]; connect: (device: Participant) => void; name: string;
 }) {
   const [text, setText] = useState('');
+  const [nodeName, setNodeName] = useState(name);
   const [error, setError] = useState('');
   const info = parse(text.trim(), hubs);
   async function paste() {
@@ -72,6 +73,7 @@ export function Join({ hubs, connect, name }: {
     <div className={styles.fields}>
       <div className={styles.tokens}>
         <h4>Join a Hub</h4>
+        <TextInput label="Node name" value={nodeName} placeholder={name} onChange={event => setNodeName(event.currentTarget.value)} />
         <small>Use a sample connection string from a Hub in this diagram.</small>
         <TextInput aria-label="Connection string" type="password" autoComplete="off" placeholder="Connection string"
           value={text} onChange={event => { setText(event.currentTarget.value); setError(''); }}
@@ -81,7 +83,8 @@ export function Join({ hubs, connect, name }: {
           <b>{info.hub.name}</b><small>{info.hub.address}</small>
           <span>{[info.upload && 'Collector', info.display && 'Display'].filter(Boolean).join(' + ')}</span>
         </div>}
-        <Button disabled={!info} onClick={() => info && connect({ name, hub: info.hub.id, upload: info.upload, display: info.display })}>Connect</Button>
+        <Button disabled={!info} onClick={() => info && connect({ id: crypto.randomUUID(), name: nodeName.trim() || name,
+          hub: info.hub.id, upload: info.upload, display: info.display })}>Connect</Button>
       </div>
     </div>
   </aside>;

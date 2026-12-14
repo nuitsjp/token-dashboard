@@ -3,7 +3,7 @@ import type { Draft } from './SettingsDraft';
 
 export type EditTarget = 'pc' | 'server' | 'read' | 'send';
 export type Role = 'Hub' | 'Collector' | 'Display';
-export type Participant = { hub: string; name: string; upload: boolean; display: boolean };
+export type Participant = { id: string; hub: string; name: string; upload: boolean; display: boolean };
 // Only draw other PCs' subscriptions and co-located roles when explicitly supplied.
 // The existing Hub snapshot reports upload paths, not subscriptions.
 export type NetworkConnection = Omit<Connection, 'devices'> & {
@@ -95,6 +95,7 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
     }
     const hosted = device.hostedHubId && device.hostedHubId === (device.via?.[0] ?? data?.hubId);
     const deviceNode = hosted ? parent : node('device:' + device.nodeId, device.nodeName || device.nodeId);
+    if (hosted) deviceNode.title = device.nodeName;
     deviceNode.roles.Collector = device.todayTokens;
     deviceNode.status = device.status;
     if (!hosted) {
@@ -122,7 +123,7 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
   for (const device of participants) {
     const parent = parents.find(item => item?.id === device.hub);
     if (!parent || parent.roles.Hub === undefined) continue;
-    const child = node('joined:' + device.name, device.name);
+    const child = node('joined:' + device.id, device.name);
     child.status = 'online';
     if (device.upload) child.roles.Collector = 0;
     attach(child, parent, device.upload || undefined);

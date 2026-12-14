@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
-import { Button, Checkbox, SegmentedControl } from '@mantine/core';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Checkbox, SegmentedControl, TextInput } from '@mantine/core';
+import { localHubId, remoteHubId, officeHubId, upstreamHubId, sampleHost } from './previewIdentity';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
-import { CollectorFields, HubCredentials, ServerFields } from './ConfigureHub';
+import { CollectLimitsField, HubCredentials, ServerFields } from './ConfigureHub';
 import { ReplayFlow } from './ConnectionFlow';
 import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type EditTarget } from './connectionGraph';
@@ -15,11 +16,13 @@ import styles from './ConnectionCanvas.module.css';
 function LocalSettings({ draft, edit }: { draft: Draft; edit: (target: EditTarget) => void }) {
   const { hubEnabled: host, collectorEnabled: collect } = draft;
   return <>
+    <TextInput label="Node name" placeholder={sampleHost} value={draft.nodeName}
+      onChange={event => draft.setNodeName(event.currentTarget.value)} />
     <label className={styles.toggle}>Local collector
       <SwitchButton role="switch" label="Local collector" checked={collect ? 'true' : 'false'}
         onClick={() => draft.setCollectorEnabled(!collect)} />
     </label>
-    {collect && <CollectorFields draft={draft} />}
+    {collect && <CollectLimitsField draft={draft} />}
     <label className={styles.toggle}>Built-in Hub
       <SwitchButton role="switch" label="Built-in Hub" checked={host ? 'true' : 'false'} onClick={() => {
         if (host && draft.source === 'Local') draft.setSource('Hub');
@@ -37,19 +40,24 @@ function LocalSettings({ draft, edit }: { draft: Draft; edit: (target: EditTarge
 
 const sections = { pc: 'This PC', server: 'Built-in Hub', read: 'Hub connection', send: 'Upload destination', relay: 'Hub' };
 
-function Inspector({ draft, target, title, edit, hub, join }: {
+function Inspector({ draft, target, title, edit, hub, join, hubName, setHubName }: {
+  hubName: string; setHubName: (name: string) => void;
   hub?: Hub; join: () => void; draft: Draft; target: keyof typeof sections; title: string; edit: (target: EditTarget) => void;
 }) {
   return <aside className={styles.inspector} aria-label={sections[target]}>
     <div className={styles.panelHeader}>
-      <small>{sections[target]}</small><h3>{title}</h3>
+      <small>{sections[target]}</small><h3>{hub?.name ?? title}</h3>
     </div>
     <div className={styles.fields}>
       {hub && <Invite key={hub.address} hub={hub} join={join} />}
       {target === 'pc' ? <LocalSettings draft={draft} edit={edit} />
         : target !== 'relay' && <details className={styles.advanced}>
           <summary>Advanced settings</summary>
-          {target === 'server' ? <ServerFields draft={draft} /> : <>
+          {target === 'server' ? <>
+            <TextInput label="Hub name" description="Leave blank to use the node name." value={hubName} placeholder={title}
+              onChange={event => setHubName(event.currentTarget.value)} />
+            <ServerFields draft={draft} />
+          </> : <>
           <HubCredentials draft={draft} target={target} />
           {draft.source === 'Hub' && draft.upstreamEnabled && <Checkbox
             label="Use the same Hub for display and upload" checked={draft.shared}
@@ -71,21 +79,25 @@ export function ConnectionCanvas() {
   const [selected, select] = useState<EditTarget | { relay: string }>('pc');
   const [joining, setJoining] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [hubName, setHubName] = useState(() => localStorage.getItem('connection-preview.hubName') ?? '');
+  useEffect(() => {
+    localStorage.setItem('connection-preview.nodeName', draft.nodeName.trim());
+    localStorage.setItem('connection-preview.hubName', hubName.trim());
+  }, [draft.nodeName, hubName]);
   function edit(target: EditTarget | { relay: string }) {
     setJoining(false);
     select(target);
   }
-  const { upstreamEnabled: send, shared, source } = draft;
-  const remote = source === 'Hub';
+  const { upstreamEnabled: send, shared } = draft;
   const devices = data?.devices ?? [];
   const local = devices.find(device => device.nodeId === draft.saved.roles?.nodeId);
   const snapshot = data && {
-    ...data, hubId: remote && data.source === 'Hub' ? data.hubId : '',
+    ...data, hubId: remoteHubId,
     devices: devices.filter(device => device !== local),
     sendOK: send ? true : null,
   };
   // Show the separate destination as soon as it is selected, before its URL is edited.
-  const graph = connectionGraph({ ...draft, sameHub: shared }, snapshot, false, {
+  const graph = connectionGraph({ ...draft, nodeName: draft.nodeName.trim() || sampleHost, sameHub: shared }, snapshot, false, {
     enabled: send,
     toggle: () => {
       if (selected === 'send') select('pc');
@@ -93,13 +105,18 @@ export function ConnectionCanvas() {
     },
   }, participants);
   const pc = graph.nodes.find(node => node.local)!;
+  for (const node of graph.nodes) {
+    if (node.edit === 'read') node.title = 'ubuntu-01';
+    if (node.edit === 'send') node.title = 'backup-01';
+  }
   pc.status = local?.status;
   if (draft.collectorEnabled) pc.roles.Collector = local?.todayTokens ?? null;
   const target = typeof selected === 'string' ? selected : 'relay';
   const active = typeof selected === 'object' ? graph.nodes.find(node => node.id === selected.relay)!
     : selected === 'pc' ? pc : graph.nodes.find(node => node.edit === selected)!;
   const hubs = graph.nodes.filter(node => node.roles.Hub !== undefined).map(node => ({
-    id: node.id, name: node.title,
+    id: node.id, name: node.local ? hubName.trim() || node.title : node.title,
+    uuid: node.local ? localHubId : node.edit === 'read' ? remoteHubId : node.edit === 'send' ? upstreamHubId : officeHubId,
     address: node.edit === 'read' ? draft.url : node.edit === 'send' ? draft.upstreamUrl
       : node.local ? 'https://studio-hub.example.invalid' : 'https://' + node.title + '.example.invalid',
   }));
@@ -120,6 +137,7 @@ export function ConnectionCanvas() {
         const hub = graph.nodes.find(node => node.id === device.hub)!;
         edit(hub.edit ?? { relay: hub.id });
       }} /> : <Inspector key={active.id + target} draft={draft} target={target} edit={edit} title={active.title}
+        hubName={hubName} setHubName={setHubName}
         hub={target === 'pc' ? undefined : hubs.find(hub => hub.id === active.id)} join={() => setJoining(true)} />}
     </div>
   </section>;

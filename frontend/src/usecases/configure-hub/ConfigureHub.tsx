@@ -69,26 +69,18 @@ export function HubCredentials({ draft, target }: { draft: Draft; target?: 'read
   </>;
 }
 
-export function CollectorFields({ draft }: { draft: Draft }) {
-  const { fields, saving } = draft;
-  return <>
-    <TextInput label="Node ID" placeholder="home-pc" value={draft.nodeId} error={fields['roles.nodeId']}
-      onChange={event => draft.setNodeId(event.currentTarget.value)} />
-    <TextInput label="Node name" placeholder="Optional name on the dashboard" value={draft.nodeName}
-      onChange={event => draft.setNodeName(event.currentTarget.value)} />
-    <Group gap="sm" className={styles.fullRow}>
-      <SwitchButton role="switch" label="Collect usage limits" checked={draft.collectLimits ? 'true' : 'false'} disabled={saving}
-        onClick={() => draft.setCollectLimits(!draft.collectLimits)} />
-      <Text size="sm">Collect usage limits</Text>
-    </Group>
-  </>;
+export function CollectLimitsField({ draft }: { draft: Draft }) {
+  const { saving } = draft;
+  return <Group gap="sm" className={styles.fullRow}>
+    <SwitchButton role="switch" label="Collect usage limits" checked={draft.collectLimits ? 'true' : 'false'} disabled={saving}
+      onClick={() => draft.setCollectLimits(!draft.collectLimits)} />
+    <Text size="sm">Collect usage limits</Text>
+  </Group>;
 }
 
 export function ServerFields({ draft }: { draft: Draft }) {
   const { fields, saved } = draft;
   return <>
-    <TextInput id="hub-id" label="Hub ID" placeholder="work-hub" value={draft.hubId} error={fields['roles.hubId']}
-      onChange={event => draft.setHubId(event.currentTarget.value)} />
     <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
       onChange={event => draft.setHubListen(event.currentTarget.value)} />
     <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet} placeholder="For devices that send usage"
@@ -169,7 +161,11 @@ export function ConnectionSettings() {
               control={<SwitchButton role="switch" label="Local collector" checked={draft.collectorEnabled ? 'true' : 'false'} disabled={saving}
                 onClick={() => draft.setCollectorEnabled(!draft.collectorEnabled)} />}>
               {draft.collectorEnabled && <>
-                <CollectorFields draft={draft} />
+                <TextInput label="Node ID" placeholder="home-pc" value={draft.nodeId} error={draft.fields['roles.nodeId']}
+                  onChange={event => draft.setNodeId(event.currentTarget.value)} />
+                <TextInput label="Node name" placeholder="Optional name on the dashboard" value={draft.nodeName}
+                  onChange={event => draft.setNodeName(event.currentTarget.value)} />
+                <CollectLimitsField draft={draft} />
               </>}
             </ConnectionCard>
           </div>
@@ -178,6 +174,8 @@ export function ConnectionSettings() {
             control={<SwitchButton role="switch" label="Built-in Hub" checked={host ? 'true' : 'false'} disabled={saving}
               onClick={() => draft.setHubEnabled(!host)} />}>
             {host && <>
+              <TextInput id="hub-id" label="Hub ID" placeholder="work-hub" value={draft.hubId} error={draft.fields['roles.hubId']}
+                onChange={event => draft.setHubId(event.currentTarget.value)} />
               <ServerFields draft={draft} />
             </>}
           </ConnectionCard>
