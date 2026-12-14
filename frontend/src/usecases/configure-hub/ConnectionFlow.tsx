@@ -43,11 +43,7 @@ function flowDescription(draft: Draft) {
     ? 'Send usage to the Hub and show only this PC.' : 'Only this PC. Nothing is sent to a Hub.';
 }
 
-export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }) {
-  const { connectionDirty: preview, hubEnabled: host, upstreamEnabled: send, collectorEnabled: collect } = draft;
-  const query = useConnection(draft.saved.generation, !preview);
-  const data = !preview && !query.isError && query.data?.source === draft.source ? query.data : undefined;
-  const map = useRef<HTMLDivElement>(null);
+export function ReplayFlow({ map }: { map: React.RefObject<HTMLDivElement | null> }) {
   function replay() {
     // Reduced motion pauses automatic travel. Explicit playback is still available.
     for (const animation of map.current?.getAnimations({ subtree: true }) ?? []) {
@@ -56,6 +52,14 @@ export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }
       animation.play();
     }
   }
+  return <button type="button" className={styles.replay} onClick={replay}><Icon name="replay" size={16} />Replay flow</button>;
+}
+
+export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }) {
+  const { connectionDirty: preview, hubEnabled: host, upstreamEnabled: send, collectorEnabled: collect } = draft;
+  const query = useConnection(draft.saved.generation, !preview);
+  const data = !preview && !query.isError && query.data?.source === draft.source ? query.data : undefined;
+  const map = useRef<HTMLDivElement>(null);
   const remote = draft.source === 'Hub';
   const localLabel = host ? 'Built-in Hub' : 'This PC only';
   const sending = host ? 'Forward to an upstream Hub' : !collect ? 'Forward stored usage' : 'Send this PC’s usage to a Hub';
@@ -65,7 +69,7 @@ export function ConnectionFlow({ draft, onEdit }: { draft: Draft; onEdit: Edit }
     <span>{example ? 'Preview · Example tokens' : preview ? 'Preview · Not saved' :
       data?.readOK === false && data.todayTokens != null ? 'Today · Last known usage' : 'Today · Tokens'}</span>
     <span className={styles.hint}>Scroll to zoom · Drag to pan</span>
-    <button type="button" className={styles.replay} onClick={replay}><Icon name="replay" size={16} />Replay flow</button>
+    <ReplayFlow map={map} />
   </>;
   return <section className={styles.flow} aria-label="Usage flow">
     <div className={styles.controls}>

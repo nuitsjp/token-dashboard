@@ -5,7 +5,7 @@ import { Alert, Badge, Button, Card, Checkbox, Divider, Group, NumberInput, Pass
 import { ConnectionFlow } from './ConnectionFlow';
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
-import { automatic, useSettingsDraft } from './SettingsDraft';
+import { automatic, useSettingsDraft, type Draft } from './SettingsDraft';
 import { getSettings } from '../../features/settings/queries';
 import { analyticsKey, getAnalytics, subscribeAnalytics, useClearNotifications } from '../../features/analytics/queries';
 import styles from './ConfigureHub.module.css';
@@ -49,7 +49,56 @@ function TokenField({ label, isSet, placeholder, value, error, onChange }: {
     onChange={event => onChange(event.currentTarget.value)} />;
 }
 
-export function ConnectionSettings({ previewOnly = false }: { previewOnly?: boolean } = {}) {
+export function HubCredentials({ draft, target }: { draft: Draft; target?: 'read' | 'send' }) {
+  const { fields, saved, shared, upstreamEnabled: send } = draft;
+  const fromHub = draft.source === 'Hub';
+  const separate = send && !shared;
+  return <>
+    {fromHub && target !== 'send' && <>
+      <TextInput id="read-url" label="Hub URL" placeholder="https://hub.example.com" value={draft.url}
+        error={fields.url} onChange={event => draft.setURL(event.currentTarget.value)} />
+      <TokenField label="Read token" isSet={saved.tokenSet} placeholder="Enter the Hub read token"
+        value={draft.token} error={fields.token} onChange={draft.setToken} />
+    </>}
+    {separate && target !== 'read' && <TextInput id="send-url" label="Upstream Hub URL" placeholder="https://hub.example.com"
+      value={draft.upstreamUrl} error={fields['roles.upstreamUrl']}
+      onChange={event => draft.setUpstreamUrl(event.currentTarget.value)} />}
+    {send && (target !== 'read' || shared) && <TokenField label="Send token" isSet={saved.roles?.upstreamTokenSet && !draft.destinationChanged}
+      placeholder={draft.destinationChanged && saved.roles?.upstreamTokenSet ? 'Enter the token for the new destination' : 'Enter the Hub ingest token'}
+      value={draft.upstreamToken} error={fields['roles.upstreamToken']} onChange={draft.setUpstreamToken} />}
+  </>;
+}
+
+export function CollectorFields({ draft }: { draft: Draft }) {
+  const { fields, saving } = draft;
+  return <>
+    <TextInput label="Node ID" placeholder="home-pc" value={draft.nodeId} error={fields['roles.nodeId']}
+      onChange={event => draft.setNodeId(event.currentTarget.value)} />
+    <TextInput label="Node name" placeholder="Optional name on the dashboard" value={draft.nodeName}
+      onChange={event => draft.setNodeName(event.currentTarget.value)} />
+    <Group gap="sm" className={styles.fullRow}>
+      <SwitchButton role="switch" label="Collect usage limits" checked={draft.collectLimits ? 'true' : 'false'} disabled={saving}
+        onClick={() => draft.setCollectLimits(!draft.collectLimits)} />
+      <Text size="sm">Collect usage limits</Text>
+    </Group>
+  </>;
+}
+
+export function ServerFields({ draft }: { draft: Draft }) {
+  const { fields, saved } = draft;
+  return <>
+    <TextInput id="hub-id" label="Hub ID" placeholder="work-hub" value={draft.hubId} error={fields['roles.hubId']}
+      onChange={event => draft.setHubId(event.currentTarget.value)} />
+    <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
+      onChange={event => draft.setHubListen(event.currentTarget.value)} />
+    <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet} placeholder="For devices that send usage"
+      value={draft.hubIngestToken} error={fields['roles.hubIngestToken']} onChange={draft.setHubIngestToken} />
+    <TokenField label="Hub read token" isSet={saved.roles?.hubReadTokenSet} placeholder="For devices that read usage"
+      value={draft.hubReadToken} error={fields['roles.hubReadToken']} onChange={draft.setHubReadToken} />
+  </>;
+}
+
+export function ConnectionSettings() {
   const draft = useSettingsDraft();
   const [advanced, setAdvanced] = useState(false);
   const [focus, setFocus] = useState('');
@@ -66,7 +115,7 @@ export function ConnectionSettings({ previewOnly = false }: { previewOnly?: bool
     setFocus('');
   }, [focus]);
   if (!draft) return null;
-  const { fields, saved, saving, shared, upstreamEnabled: send, hubEnabled: host } = draft;
+  const { saving, shared, upstreamEnabled: send, hubEnabled: host } = draft;
   const fromHub = draft.source === 'Hub';
   const separate = send && !shared;
   function editNode(target: 'pc' | 'server' | 'read' | 'send') {
@@ -85,7 +134,7 @@ export function ConnectionSettings({ previewOnly = false }: { previewOnly?: bool
         <Text component="span" size="sm" role="status" c={draft.connectionDirty ? 'dimmed' : 'teal.4'}>
           {draft.connectionDirty ? 'Unsaved changes' : draft.done && 'Saved.'}
         </Text>
-        {previewOnly ? <Badge>Sample data</Badge> : <Button loading={saving} onClick={draft.submitConnection}>Save</Button>}
+        <Button loading={saving} onClick={draft.submitConnection}>Save</Button>
       </Group>
     </Group>
     <ErrorNotice error={error} />
@@ -97,18 +146,7 @@ export function ConnectionSettings({ previewOnly = false }: { previewOnly?: bool
           <Text size="xs" c="dimmed">{fromHub && send ? draft.sameHub ? 'Read and send' : 'Separate Hubs' : fromHub ? 'Read only' : 'Send only'}</Text>
         </Group>
         <div className={styles.credentials} data-shared={send && shared}>
-          {fromHub && <>
-            <TextInput id="read-url" label="Hub URL" placeholder="https://hub.example.com" value={draft.url}
-              error={fields.url} onChange={event => draft.setURL(event.currentTarget.value)} />
-            <TokenField label="Read token" isSet={saved.tokenSet} placeholder="Enter the Hub read token"
-              value={draft.token} error={fields.token} onChange={draft.setToken} />
-          </>}
-          {separate && <TextInput id="send-url" label="Upstream Hub URL" placeholder="https://hub.example.com"
-            value={draft.upstreamUrl} error={fields['roles.upstreamUrl']}
-            onChange={event => draft.setUpstreamUrl(event.currentTarget.value)} />}
-          {send && <TokenField label="Send token" isSet={saved.roles?.upstreamTokenSet && !draft.destinationChanged}
-            placeholder={draft.destinationChanged && saved.roles?.upstreamTokenSet ? 'Enter the token for the new destination' : 'Enter the Hub ingest token'}
-            value={draft.upstreamToken} error={fields['roles.upstreamToken']} onChange={draft.setUpstreamToken} />}
+          <HubCredentials draft={draft} />
         </div>
       </Card>}
       <div className={styles.advanced}>
@@ -131,15 +169,7 @@ export function ConnectionSettings({ previewOnly = false }: { previewOnly?: bool
               control={<SwitchButton role="switch" label="Local collector" checked={draft.collectorEnabled ? 'true' : 'false'} disabled={saving}
                 onClick={() => draft.setCollectorEnabled(!draft.collectorEnabled)} />}>
               {draft.collectorEnabled && <>
-                <TextInput label="Node ID" placeholder="home-pc" value={draft.nodeId} error={fields['roles.nodeId']}
-                  onChange={event => draft.setNodeId(event.currentTarget.value)} />
-                <TextInput label="Node name" placeholder="Optional name on the dashboard" value={draft.nodeName}
-                  onChange={event => draft.setNodeName(event.currentTarget.value)} />
-                <Group gap="sm" className={styles.fullRow}>
-                  <SwitchButton role="switch" label="Collect usage limits" checked={draft.collectLimits ? 'true' : 'false'} disabled={saving}
-                    onClick={() => draft.setCollectLimits(!draft.collectLimits)} />
-                  <Text size="sm">Collect usage limits</Text>
-                </Group>
+                <CollectorFields draft={draft} />
               </>}
             </ConnectionCard>
           </div>
@@ -148,14 +178,7 @@ export function ConnectionSettings({ previewOnly = false }: { previewOnly?: bool
             control={<SwitchButton role="switch" label="Built-in Hub" checked={host ? 'true' : 'false'} disabled={saving}
               onClick={() => draft.setHubEnabled(!host)} />}>
             {host && <>
-              <TextInput id="hub-id" label="Hub ID" placeholder="work-hub" value={draft.hubId} error={fields['roles.hubId']}
-                onChange={event => draft.setHubId(event.currentTarget.value)} />
-              <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
-                onChange={event => draft.setHubListen(event.currentTarget.value)} />
-              <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet} placeholder="For devices that send usage"
-                value={draft.hubIngestToken} error={fields['roles.hubIngestToken']} onChange={draft.setHubIngestToken} />
-              <TokenField label="Hub read token" isSet={saved.roles?.hubReadTokenSet} placeholder="For devices that read usage"
-                value={draft.hubReadToken} error={fields['roles.hubReadToken']} onChange={draft.setHubReadToken} />
+              <ServerFields draft={draft} />
             </>}
           </ConnectionCard>
         </div>

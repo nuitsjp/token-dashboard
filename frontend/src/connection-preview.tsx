@@ -6,7 +6,7 @@ import '@mantine/core/styles.css';
 import './style.css';
 import { settingsKey } from './features/settings/queries';
 import { ExitProvider } from './shared/ExitContext';
-import { ConnectionSettings } from './usecases/configure-hub/ConfigureHub';
+import { ConnectionCanvas } from './usecases/configure-hub/ConnectionCanvas';
 import { SettingsDraftProvider } from './usecases/configure-hub/SettingsDraft';
 import type { NetworkConnection } from './usecases/configure-hub/connectionGraph';
 
@@ -47,7 +47,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => clearInterval(timer));
 createRoot(document.getElementById('root')!).render(
   <MantineProvider forceColorScheme="dark" theme={{ primaryColor: 'violet', defaultRadius: 'lg' }}>
     <QueryClientProvider client={client}>
-      <ExitProvider><SettingsDraftProvider><ConnectionSettings previewOnly /></SettingsDraftProvider></ExitProvider>
+      <ExitProvider><SettingsDraftProvider><ConnectionCanvas /></SettingsDraftProvider></ExitProvider>
     </QueryClientProvider>
   </MantineProvider>,
 );
