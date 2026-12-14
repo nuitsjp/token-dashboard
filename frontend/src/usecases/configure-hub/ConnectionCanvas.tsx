@@ -3,7 +3,7 @@ import { Button, Checkbox, SegmentedControl, TextInput } from '@mantine/core';
 import { localHubId, remoteHubId, officeHubId, upstreamHubId, sampleHost } from './previewIdentity';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
-import { CollectLimitsField, HubCredentials, ServerFields } from './ConfigureHub';
+import { HubCredentials, ServerFields } from './ConfigureHub';
 import { ReplayFlow } from './ConnectionFlow';
 import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type EditTarget } from './connectionGraph';
@@ -22,7 +22,6 @@ function LocalSettings({ draft, edit }: { draft: Draft; edit: (target: EditTarge
       <SwitchButton role="switch" label="Local collector" checked={collect ? 'true' : 'false'}
         onClick={() => draft.setCollectorEnabled(!collect)} />
     </label>
-    {collect && <CollectLimitsField draft={draft} />}
     <label className={styles.toggle}>Built-in Hub
       <SwitchButton role="switch" label="Built-in Hub" checked={host ? 'true' : 'false'} onClick={() => {
         if (host && draft.source === 'Local') draft.setSource('Hub');
