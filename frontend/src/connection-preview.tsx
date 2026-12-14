@@ -28,12 +28,12 @@ function publish(delta: number) {
     source, hubId, readOK: true, listenOK: builtin || null, collectOK: true, sendOK: !builtin || null,
     todayTokens: 4800000 + delta,
     devices: [
-      { nodeId: 'desktop', nodeName: 'Desktop A', todayTokens: 1200000, status: 'online', readsFromParent: true },
+      { nodeId: 'desktop', nodeName: 'Desktop A', todayTokens: 1200000, status: 'online', displaySource: 'parent' },
       { nodeId: 'office', nodeName: 'office-01', todayTokens: 0, status: 'online', via: ['office-01'],
-        hostedHubId: 'office-01', readsFromParent: true },
+        hostedHubId: 'office-01', displaySource: 'local' },
       { nodeId: 'server', nodeName: 'Server C', todayTokens: 1300000, status: 'online', via: ['office-01'] },
-      { nodeId: 'travel', nodeName: 'Laptop D', todayTokens: 500000, status: 'offline', via: ['office-01'], readsFromParent: true },
-      { nodeId: 'laptop', nodeName: 'Laptop B', todayTokens: 850000 + delta, status: 'online', readsFromParent: true },
+      { nodeId: 'travel', nodeName: 'Laptop D', todayTokens: 500000, status: 'offline', via: ['office-01'], displaySource: 'parent' },
+      { nodeId: 'laptop', nodeName: 'Laptop B', todayTokens: 850000 + delta, status: 'online', displaySource: 'parent' },
       { nodeId: 'studio', nodeName: 'Studio PC', todayTokens: 950000, status: 'online' },
     ],
   };

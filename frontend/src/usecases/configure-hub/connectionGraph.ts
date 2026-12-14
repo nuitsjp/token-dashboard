@@ -6,7 +6,7 @@ export type Role = 'Hub' | 'Collector' | 'Display';
 // Only draw other PCs' subscriptions and co-located roles when explicitly supplied.
 // The existing Hub snapshot reports upload paths, not subscriptions.
 export type NetworkConnection = Omit<Connection, 'devices'> & {
-  devices: (ConnectionDevice & { hostedHubId?: string; readsFromParent?: boolean })[] | null;
+  devices: (ConnectionDevice & { hostedHubId?: string; displaySource?: 'parent' | 'local' })[] | null;
 };
 
 export type GraphNode = {
@@ -63,6 +63,7 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
     routes.set(child, { child, parent, upload, offset: 0 });
   }
   const hubs = new Map<string, GraphNode>();
+  const localDisplays: GraphNode[] = [];
   const localSend = collect && data?.collectOK === false ? false : data?.sendOK ?? null;
 
   for (const device of localOnly ? [] : devices) {
@@ -97,11 +98,15 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
         : data?.readOK && device.status === 'online' ? true : null;
       attach(deviceNode, parent, upload);
     }
-    if (device.readsFromParent) {
+    if (device.displaySource === 'local') {
+      localDisplays.push(deviceNode);
+    } else if (device.displaySource === 'parent') {
       const edge = routes.get(deviceNode);
       if (edge) edge.stream = device.status === 'online' ? true : null;
     }
   }
+  // A Hub's own Display uses its final total, including devices listed after it.
+  for (const item of localDisplays) item.roles.Display = item.roles.Hub ?? null;
   if (example && remote) {
     const sample = node('example', 'Example device');
     sample.roles.Collector = 80;
