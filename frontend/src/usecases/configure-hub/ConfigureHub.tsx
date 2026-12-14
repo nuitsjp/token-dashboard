@@ -49,7 +49,7 @@ function TokenField({ label, isSet, placeholder, value, error, onChange }: {
     onChange={event => onChange(event.currentTarget.value)} />;
 }
 
-export function ConnectionSettings() {
+export function ConnectionSettings({ previewOnly = false }: { previewOnly?: boolean } = {}) {
   const draft = useSettingsDraft();
   const [advanced, setAdvanced] = useState(false);
   const [focus, setFocus] = useState('');
@@ -85,7 +85,7 @@ export function ConnectionSettings() {
         <Text component="span" size="sm" role="status" c={draft.connectionDirty ? 'dimmed' : 'teal.4'}>
           {draft.connectionDirty ? 'Unsaved changes' : draft.done && 'Saved.'}
         </Text>
-        <Button loading={saving} onClick={draft.submitConnection}>Save</Button>
+        {previewOnly ? <Badge>Sample data</Badge> : <Button loading={saving} onClick={draft.submitConnection}>Save</Button>}
       </Group>
     </Group>
     <ErrorNotice error={error} />

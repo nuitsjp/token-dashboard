@@ -1,120 +1,165 @@
-import type { Connection } from '@bindings/token-monitor-turzx/internal/usage/models';
+import type { Connection, ConnectionDevice } from '@bindings/token-monitor-turzx/internal/usage/models';
 import type { Draft } from './SettingsDraft';
 
 export type EditTarget = 'pc' | 'server' | 'read' | 'send';
+export type Role = 'Hub' | 'Collector' | 'Display';
+// Only draw other PCs' subscriptions and co-located roles when explicitly supplied.
+// The existing Hub snapshot reports upload paths, not subscriptions.
+export type NetworkConnection = Omit<Connection, 'devices'> & {
+  devices: (ConnectionDevice & { hostedHubId?: string; readsFromParent?: boolean })[] | null;
+};
+
 export type GraphNode = {
   id: string;
-  kind: 'pc' | 'devices' | 'hub' | 'screen';
   title: string;
-  detail?: string;
   status?: string;
-  tokens?: number | null;
+  local?: boolean;
   edit?: EditTarget;
+  roles: Partial<Record<Role, number | null>>;
   children: GraphNode[];
-  result?: boolean | null;
   x: number;
   y: number;
 };
 
-export const cardWidth = 164;
-export const cardHeight = 68;
-const column = cardWidth + 46;
-const row = cardHeight + 11;
+// Undefined means no such route, null means no result yet.
+type Result = boolean | null;
+export type Edge = {
+  child: GraphNode;
+  parent: GraphNode;
+  upload?: Result;
+  stream?: Result;
+  offset: number;
+};
 
-export function connectionGraph(draft: Draft, data: Connection | undefined, example: boolean) {
+export const cardWidth = 206;
+const column = cardWidth + 86;
+export const cardHeight = (item: GraphNode) => 74 + 30 * Object.keys(item.roles).length;
+
+function node(id: string, title: string, edit?: EditTarget): GraphNode {
+  return { id, title, edit, roles: {}, children: [], x: 0, y: 0 };
+}
+
+export function connectionGraph(draft: Draft, data: NetworkConnection | undefined, example: boolean) {
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, sameHub } = draft;
   const remote = draft.source === 'Hub';
-  const split = remote && send && !sameHub;
-  const ownServer = host && remote;
-  const mine = !ownServer && (!remote || (send && sameHub && collect));
-  const total = example ? mine ? 200 : 80 : data?.todayTokens;
-  const node = (id: string, kind: GraphNode['kind'], title: string, edit?: EditTarget): GraphNode =>
-    ({ id, kind, title, edit, children: [], x: 0, y: 0 });
-  const hub = node('root', 'hub', remote ? split ? 'Display Hub' : 'Hub' : 'Built-in Hub', remote ? 'read' : 'server');
-  hub.detail = remote ? data?.hubId : draft.hubId;
-  hub.tokens = total;
-  hub.result = data?.readOK;
-  const screen = node('screen', 'screen', 'On screen');
-  screen.tokens = total;
-  screen.children.push(hub);
-  const pc = ownServer ? node('pc', 'hub', 'Built-in Hub', 'server')
-    : node('pc', 'pc', !collect && send && remote ? 'Stored usage' : 'This PC', 'pc');
-  pc.detail = ownServer ? draft.hubId : remote && !send ? 'Not sending' :
-    !collect ? 'Not collecting' : draft.nodeName || draft.nodeId;
-  pc.result = collect && data?.collectOK === false ? false : remote ? data?.sendOK : data?.collectOK;
-  const target = node('send', 'hub', 'Upstream Hub', 'send');
-  target.detail = data?.sendOK == null ? 'Send only' : data.sendOK ? 'Sent' : 'Send failed';
-
-  // A branch is identified by its path to the display Hub. Via is ordered from device to root.
-  const branches = new Map<string, GraphNode>();
+  const localOnly = !remote && !host;
+  const shared = remote && send && sameHub;
+  const total = example ? localOnly ? 120 : shared && collect ? 200 : 80 : data?.todayTokens ?? null;
   const devices = data?.devices ?? [];
-  let placedPC = false;
-  for (const device of devices) {
-    let parent = hub;
+  const pc = node('pc', draft.nodeName || (host && draft.hubId) || draft.nodeId || 'This PC', host ? 'server' : 'pc');
+  pc.local = true;
+  pc.roles.Display = total;
+  if (host) pc.roles.Hub = remote ? null : total;
+  if (localOnly || collect) pc.roles.Collector = localOnly ? total : example ? 120 : null;
+  const root = remote ? node('root', data?.hubId || 'Display Hub', 'read') : pc;
+  if (remote) {
+    root.roles.Hub = total;
+    root.status = data?.readOK == null ? undefined : data.readOK ? 'online' : 'offline';
+  }
+
+  const routes = new Map<GraphNode, Edge>();
+  function attach(child: GraphNode, parent: GraphNode, upload: Result) {
+    parent.children.push(child);
+    routes.set(child, { child, parent, upload, offset: 0 });
+  }
+  const hubs = new Map<string, GraphNode>();
+  const localSend = collect && data?.collectOK === false ? false : data?.sendOK ?? null;
+
+  for (const device of localOnly ? [] : devices) {
+    let parent = root;
+    // Via is stored in upload order, starting with the Hub nearest the device.
     for (const hop of [...(device.via ?? [])].reverse()) {
       const path = parent.id + '/' + hop;
-      let branch = branches.get(path);
-      if (!branch) {
-        branch = !placedPC && ownServer && sameHub && send && hop === draft.hubId ? pc : node(path, 'hub', 'Relay Hub');
-        branch.detail = hop;
-        if (branch === pc) placedPC = true;
-        parent.children.push(branch);
-        branches.set(path, branch);
+      let relay = hubs.get(path);
+      if (!relay) {
+        const local = shared && host && parent === root && hop === draft.hubId;
+        relay = local ? pc : node(path, hop);
+        relay.roles.Hub = 0;
+        hubs.set(path, relay);
+        attach(relay, parent, local ? localSend : null);
       }
-      branch.tokens = (branch.tokens ?? 0) + device.todayTokens;
-      if (branch !== pc && data?.readOK && device.status === 'online') branch.result = true;
-      parent = branch;
+      relay.roles.Hub = (relay.roles.Hub ?? 0) + device.todayTokens;
+      if (device.status === 'online') relay.status = 'online';
+      parent = relay;
     }
-    const local = mine && device.nodeId === draft.nodeId;
-    const item = local ? pc : node('device:' + device.nodeId, 'devices', device.nodeName || device.nodeId);
-    item.tokens = device.todayTokens;
-    item.status = device.status;
+    const local = device.nodeId === draft.nodeId && (parent === pc || (shared && !host && parent === root));
     if (local) {
-      placedPC = true;
-      item.detail = device.nodeName || device.nodeId;
+      pc.status = device.status;
+      pc.roles.Collector = device.todayTokens;
+      continue;
     }
-    if (!local || !collect) {
-      item.result = !remote && data?.listenOK === false ? false : data?.readOK && device.status === 'online' ? true : null;
+    const hosted = device.hostedHubId && device.hostedHubId === (device.via?.[0] ?? data?.hubId);
+    const deviceNode = hosted ? parent : node('device:' + device.nodeId, device.nodeName || device.nodeId);
+    deviceNode.roles.Collector = device.todayTokens;
+    deviceNode.status = device.status;
+    if (!hosted) {
+      const upload = !remote && data?.listenOK === false ? false
+        : data?.readOK && device.status === 'online' ? true : null;
+      attach(deviceNode, parent, upload);
     }
-    parent.children.push(item);
+    if (device.readsFromParent) {
+      const edge = routes.get(deviceNode);
+      if (edge) edge.stream = device.status === 'online' ? true : null;
+    }
   }
-  if (!devices.length && data?.readOK) hub.detail = [hub.detail, 'No devices'].filter(Boolean).join(' · ');
-  if (example) {
-    const sample = node('example', 'devices', 'Example device');
-    sample.tokens = 80;
-    if (mine) pc.tokens = 120;
-    hub.children.push(sample);
+  if (example && remote) {
+    const sample = node('example', 'Example device');
+    sample.roles.Collector = 80;
+    attach(sample, root, null);
   }
-  // Keep the editable local role even before its first upload or when its destination differs.
-  const extra: GraphNode[] = [];
-  if (split) {
-    target.children.push(pc);
-    extra.push(target);
-  } else if (!placedPC) {
-    if (remote ? send : collect) hub.children.unshift(pc);
-    else extra.push(pc);
+  const edges = [...routes.values()];
+  for (const edge of edges) {
+    if (edge.child !== pc && edge.child.roles.Hub !== undefined && edge.child.status === 'online' && data?.readOK) {
+      edge.upload = true;
+    }
+    if (edge.stream !== undefined) edge.child.roles.Display = edge.stream ? edge.parent.roles.Hub ?? null : null;
   }
-  if (!remote && send) extra.push(target);
 
+  // Stack subtrees in separate vertical bands. A relay shares the band of its children.
   const nodes: GraphNode[] = [];
-  const edges: { from: GraphNode; to: GraphNode; result: GraphNode['result'] }[] = [];
-  let rows = 0;
+  const gap = 18;
   let depth = 0;
-  function place(item: GraphNode, level: number) {
+  function place(item: GraphNode, level: number, top: number): number {
     depth = Math.max(depth, level);
     item.x = -level * column;
-    const first = rows;
-    for (const child of item.children) {
-      place(child, level + 1);
-      edges.push({ from: child, to: item, result: child.result });
+    let height = 0;
+    const count = item.children.length;
+    const step = count > 1 ? Math.min(36, (cardHeight(item) - 32) / (count - 1)) : 0;
+    for (const [index, child] of item.children.entries()) {
+      routes.get(child)!.offset = (index - (count - 1) / 2) * step;
+      if (height) height += gap;
+      height += place(child, level + 1, top + height);
     }
-    if (!item.children.length) rows++;
-    item.y = (first + rows - 1) * row / 2;
+    height = Math.max(cardHeight(item), height);
+    item.y = top + (height - cardHeight(item)) / 2;
     nodes.push(item);
+    return height;
   }
-  for (const item of extra) place(item, item === pc ? 2 : split ? 1 : 0);
-  place(screen, 0);
-  if (!remote && send) edges.push({ from: hub, to: target, result: data?.sendOK });
-  for (const item of nodes) item.x += depth * column;
-  return { nodes, edges, width: depth * column + cardWidth, height: (rows - 1) * row + cardHeight };
+  let height = place(root, 0, 0);
+  let right = 0;
+  if (remote) {
+    const route = routes.get(pc);
+    if (route) {
+      route.stream = data?.readOK ?? null;
+    } else {
+      right++;
+      pc.x = column;
+      nodes.push(pc);
+      edges.push({ child: pc, parent: root, upload: shared ? localSend : undefined, stream: data?.readOK ?? null, offset: 0 });
+    }
+  }
+  if (send && !shared) {
+    const upstream = node('send', 'Upstream Hub', 'send');
+    upstream.roles.Hub = null;
+    upstream.x = ++right * column;
+    nodes.push(upstream);
+    edges.push({ child: pc, parent: upstream, upload: localSend, offset: 0 });
+  }
+  const treeHeight = height;
+  for (const item of nodes) height = Math.max(height, cardHeight(item));
+  for (const item of nodes) {
+    item.y = item.x > 0 ? (height - cardHeight(item)) / 2 : item.y + (height - treeHeight) / 2;
+    item.x += depth * column;
+  }
+  return { nodes, edges, width: (depth + right) * column + cardWidth, height };
 }
