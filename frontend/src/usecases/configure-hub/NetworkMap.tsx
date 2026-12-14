@@ -22,15 +22,17 @@ function Icon({ name, size = 15 }: { name: keyof typeof icons; size?: number }) 
 }
 
 const roles: Role[] = ['Hub', 'Collector', 'Display'];
-function Card({ item, onEdit, selected }: { item: GraphNode; onEdit: Edit; selected?: EditTarget }) {
+type HubSelection = { selected?: string; onHub?: (id: string) => void };
+function Card({ item, onEdit, selected, onHub }: { item: GraphNode; onEdit: Edit } & HubSelection) {
   const { title, status, edit, local } = item;
   const hub = item.roles.Hub !== undefined;
+  const relay = !edit && hub && onHub;
   const active = roles.filter(role => item.roles[role] !== undefined);
   const detail = [status, local && title !== 'This PC' && 'This PC'].filter(Boolean).join(' · ');
   const label = [title, detail, ...active.map(role => role + ' ' + (item.roles[role]?.toLocaleString('en-US') ?? '—'))]
     .filter(Boolean).join(' · ');
   const props = {
-    'data-selected': selected && (selected === edit || (local && selected === 'pc')) ? true : undefined,
+    'data-selected': selected === item.id || undefined,
     className: styles.node, 'data-kind': local ? 'pc' : hub ? 'hub' : 'device', 'data-status': status,
     style: { left: item.x, top: item.y, width: cardWidth, height: cardHeight(item) },
     title: label,
@@ -38,7 +40,7 @@ function Card({ item, onEdit, selected }: { item: GraphNode; onEdit: Edit; selec
   const identity = <>
     <Icon name={hub ? 'server' : 'pc'} size={34} />
     <span><b>{title}</b>{detail && <small>{detail}</small>}</span>
-    {edit && <Icon name="edit" size={13} />}
+    {(edit || relay) && <Icon name="edit" size={13} />}
   </>;
   const content = <>
     {edit === 'server' || item.uploadControl ? <button type="button" className={styles.identity} aria-label={actions.pc}
@@ -60,6 +62,8 @@ function Card({ item, onEdit, selected }: { item: GraphNode; onEdit: Edit; selec
         onClick={item.uploadControl.toggle} />
     </label>}
   </>;
+  if (relay) return <button type="button" {...props} aria-label={'Manage tokens for ' + title}
+    aria-description={label} onClick={() => relay(item.id)}>{content}</button>;
   return edit && edit !== 'server' && !item.uploadControl ? <button type="button" {...props} aria-label={actions[edit]} aria-description={label}
     onClick={() => onEdit(edit)}>{content}</button> : <div {...props}>{content}</div>;
 }
@@ -136,9 +140,9 @@ function zoom(view: View, factor: number, x: number, y: number, min: number) {
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-export function NetworkMap({ graph, onEdit, header, preview, selected }: {
-  graph: ReturnType<typeof connectionGraph>; onEdit: Edit; header: ReactNode; preview: boolean; selected?: EditTarget;
-}) {
+export function NetworkMap({ graph, onEdit, header, preview, selected, onHub }: {
+  graph: ReturnType<typeof connectionGraph>; onEdit: Edit; header: ReactNode; preview: boolean;
+} & HubSelection) {
   const prefix = useId();
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -207,7 +211,7 @@ export function NetworkMap({ graph, onEdit, header, preview, selected }: {
           {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id}
             edge={edge} prefix={prefix} preview={preview} />)}
         </svg>
-        {graph.nodes.map(item => <Card key={item.id} item={item} onEdit={onEdit} selected={selected} />)}
+        {graph.nodes.map(item => <Card key={item.id} item={item} onEdit={onEdit} selected={selected} onHub={onHub} />)}
       </div>
     </div>
     {graph.edges.length > 0 && <Legend prefix={prefix} />}

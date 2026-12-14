@@ -46,31 +46,41 @@
   display: flex;
   flex-direction: column;
   width: 326px;
+  flex-shrink: 0;
+  min-height: 0;
   border-left: 1px solid var(--line);
   background: var(--panel);
   outline: none;
 }
-.panelHeader, .panelFooter, .toggle {
+.toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-.panelHeader, .panelFooter { padding: 16px 20px; }
+.panelHeader { padding: 16px 20px; }
 .panelHeader { border-bottom: 1px solid var(--line); }
-.panelHeader > div { min-width: 0; }
 .panelHeader small { font-size: 12px; color: #aec7ee; }
 .panelHeader h3 { font-size: 19px; margin: 1px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.panelHeader button {
-  color: #c5cfe2;
-  background: transparent;
-  border: none;
-  border-radius: 7px;
-  font-size: 22px;
-  width: 32px;
-  height: 32px;
+.tokens {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 10px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
 }
-.panelHeader button:hover { background: #ffffff12; color: white; }
+.tokens h4 { margin: 0; font-size: 15px; }
+.tokens small { color: #c5cfe2; font-size: 12px; }
+.copy { display: flex; gap: 8px; }
+.copy input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid #424b5c;
+  border-radius: 8px;
+  background: #151a22;
+  color: #dce8ff;
+  padding: 0 8px;
+}
 .fields {
   display: flex;
   flex-direction: column;
@@ -86,7 +96,6 @@
 .fields :global(.mantine-Input-input):focus-within { border-color: #bba2ff; }
 .toggle { font-weight: 600; cursor: pointer; }
 .toggle:not(:first-child) { padding-top: 16px; border-top: 1px solid var(--line); }
-.panelFooter { border-top: 1px solid var(--line); color: #b5c1d2; font-size: 12px; }
 @container (max-width: 940px) {
   .metric { display: none; }
 }
@@ -99,8 +108,8 @@
     border-left: none;
     border-top: 1px solid #485469;
   }
-  .panelHeader, .panelFooter { padding: 8px 14px; }
-  .panelHeader > div { display: flex; gap: 10px; align-items: center; }
+  .panelHeader { padding: 8px 14px; }
+  .panelHeader { display: flex; gap: 10px; align-items: center; }
   .panelHeader h3 { font-size: 16px; }
   .fields { padding: 12px 14px; gap: 10px; }
 }
