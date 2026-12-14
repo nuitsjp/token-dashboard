@@ -78,10 +78,11 @@ function Arrow({ id, color }: { id: string; color: string }) {
 function Cut({ id, x, y, dx, dy, start, end }: {
   id: string; x: number; y: number; dx: number; dy: number; start: string; end: string;
 }) {
-  // Rotate the curve's midpoint tangent by 45° toward the horizontal.
-  const length = 10 / (Math.hypot(dx, dy) * Math.SQRT2);
-  const u = (dx + Math.abs(dy)) * length;
-  const v = (dy + (dy > 0 ? -dx : dx)) * length;
+  // Lengthen the diagonal on steep routes (45° to 68°), keeping the gap 2 units wide.
+  const slant = Math.min(2.5, Math.max(1, Math.abs(dy) / (2 * dx)));
+  const length = 10 / (Math.hypot(dx, dy) * Math.hypot(1, slant));
+  const u = (dx + slant * Math.abs(dy)) * length;
+  const v = (dy + slant * (dy > 0 ? -dx : dx)) * length;
   return <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x-u} x2={x+u} y1={y-v} y2={y+v}>
     <stop offset=".45" stopColor={start} /><stop offset=".45" stopOpacity="0" />
     <stop offset=".55" stopOpacity="0" /><stop offset=".55" stopColor={end} />
