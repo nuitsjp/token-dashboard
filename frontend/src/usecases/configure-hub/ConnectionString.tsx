@@ -40,7 +40,7 @@ export function Invite({ hub, join }: { hub: Hub; join: () => void }) {
   </div>;
 }
 
-function parse(text: string, hubs: Hub[]) {
+export function parseConnectionString(text: string, hubs: Hub[]) {
   if (!text.startsWith('td-demo:')) return;
   const fields = new URLSearchParams(text.slice(8));
   const hub = hubs.find(item => item.address === fields.get('hub') && item.uuid === fields.get('id'));
@@ -58,7 +58,7 @@ export function Join({ hubs, connect, name }: {
   const [text, setText] = useState('');
   const [nodeName, setNodeName] = useState(name);
   const [error, setError] = useState('');
-  const info = parse(text.trim(), hubs);
+  const info = parseConnectionString(text.trim(), hubs);
   async function paste() {
     try {
       setText(await navigator.clipboard.readText());

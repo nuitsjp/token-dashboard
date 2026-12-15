@@ -93,6 +93,32 @@
 .toggle { font-weight: 600; cursor: pointer; }
 .toggle:not(:first-child) { padding-top: 16px; border-top: 1px solid var(--line); }
 
+.toggle small, .display :global(.mantine-InputWrapper-description) {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: #b7c3d8;
+  margin-top: 3px;
+}
+.display {
+  display: grid;
+  gap: 10px;
+  padding-block: 14px 16px;
+  border-block: 1px solid var(--line);
+}
+.display :global(.mantine-InputWrapper-label) { margin-bottom: 0; font-weight: 600; }
+.display :global(.mantine-InputWrapper-description) { margin-bottom: 7px; }
+.fields :global(.mantine-Input-input) { border-radius: 8px; }
+.map [data-kind=pc] button[aria-label="Edit this PC"]:hover { background: transparent; }
+.map [data-kind=pc] button[aria-label="Edit this PC"]::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  cursor: pointer;
+}
+.map [data-kind=pc]:has(button[aria-label="Edit this PC"]:hover) { border-color: #d1d9ef; }
+.map [data-kind=pc] > label { position: relative; }
+
 @container (max-width: 820px) {
   .layout { flex-direction: column; min-height: 660px; }
   .map { min-height: 0; }

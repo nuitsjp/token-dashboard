@@ -106,7 +106,15 @@ function Wire({ edge, preview, prefix }: { edge: Edge; preview: boolean; prefix:
   const cy = child.y + cardHeight(child) / 2;
   const py = parent.y + cardHeight(parent) / 2 + offset;
   const [y, bottom] = forward ? [cy, py] : [py, cy];
-  const path = `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`;
+  let path = `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`;
+  if (child.uploadControl && down && !up && child.x - parent.x > 2 * cardWidth) {
+    const from = parent.x + cardWidth - 24;
+    const to = child.x + cardWidth / 2;
+    const fromY = parent.y + cardHeight(parent) + 5;
+    const toY = child.y + cardHeight(child) + 17;
+    const lane = Math.max(fromY + 14, toY + 12);
+    path = `M${from} ${fromY} Q${from} ${lane} ${from + 16} ${lane} H${to - 32} Q${to} ${lane} ${to} ${toY}`;
+  }
   const colors = { upload: mint, stream: violet, error };
   const pending = !preview && (upload === null || stream === null);
   return <g className={styles.wire} opacity={pending ? .68 : 1}>

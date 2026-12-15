@@ -13,8 +13,8 @@ import type { NetworkConnection } from './usecases/configure-hub/connectionGraph
 import { localHubId, remoteHubId, officeHubId, previewId, sampleHost } from './usecases/configure-hub/previewIdentity';
 
 const builtin = new URLSearchParams(location.search).has('builtin');
-const source = builtin ? 'Local' : 'Hub';
-const hubId = builtin ? localHubId : remoteHubId;
+const source = 'Hub';
+const hubId = remoteHubId;
 const nodeId = previewId('studio');
 const nodeName = localStorage.getItem('connection-preview.nodeName') || sampleHost;
 const url = 'https://ubuntu-01.example.invalid';
@@ -23,7 +23,7 @@ client.setQueryData(settingsKey, {
   generation: 1, source, url, tokenSet: true,
   roles: {
     nodeId, nodeName, hubEnabled: builtin, hubId: localHubId,
-    collectorEnabled: true, upstreamEnabled: !builtin, useDisplayHub: !builtin, upstreamUrl: url, upstreamTokenSet: true,
+    collectorEnabled: true, upstreamEnabled: !builtin, useDisplayHub: true, upstreamUrl: url, upstreamTokenSet: true,
   },
 });
 
