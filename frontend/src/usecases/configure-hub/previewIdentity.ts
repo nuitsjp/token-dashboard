@@ -13,4 +13,3 @@ export function previewId(key: string) {
 export const localHubId = previewId('local-hub');
 export const remoteHubId = previewId('remote-hub');
 export const officeHubId = previewId('office-hub');
-export const upstreamHubId = previewId('upstream-hub');
