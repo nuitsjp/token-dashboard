@@ -25,8 +25,9 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
     await test.step('開始条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByRole('textbox', { name: 'Hub URL' }).fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel('Read token').fill('dash-read-token');
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
@@ -192,6 +193,6 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

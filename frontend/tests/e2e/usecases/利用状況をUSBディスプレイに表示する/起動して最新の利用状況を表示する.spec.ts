@@ -116,8 +116,9 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
       // Precondition: the Hub connection is saved. Then the app starts as at sign-in.
       await openApp(page, server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
@@ -127,7 +128,7 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
     });
     await test.step('手順1', async () => {
       await expect.poll(() => hub.streams()).toBe(1);
-      const request = hub.requests.at(-1)!;
+      const request = hub.readRequests.at(-1)!;
       expect(request.path).toBe('/api/v1/stream');
       expect(request.headers.authorization).toBe(`Bearer ${token}`);
       expect(request.headers['x-token-monitor-stream']).toBeUndefined();
@@ -247,6 +248,6 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

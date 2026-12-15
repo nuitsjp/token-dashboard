@@ -21,6 +21,7 @@ const tempPrefix = ".tmp-"
 type Store struct {
 	mu       sync.Mutex
 	hubID    string
+	host     Host
 	nodesDir string
 	nodes    map[string]NodeSnapshot
 	now      func() time.Time
@@ -100,6 +101,9 @@ func DeviceCounts(dataDir string, now time.Time) (online, total int, err error) 
 
 // HubID returns the Hub's identifier.
 func (s *Store) HubID() string { return s.hubID }
+
+// SetHost configures the identity of this process before serving or forwarding.
+func (s *Store) SetHost(host Host) { s.host = host }
 
 // Snapshot returns a full copy of all stored nodes and merged limits.
 func (s *Store) Snapshot() StreamSnapshot {
@@ -272,6 +276,7 @@ func (s *Store) snapshotLocked() StreamSnapshot {
 		nodes = append(nodes, s.nodes[id].clone())
 	}
 	return StreamSnapshot{
+		Host:        s.host,
 		HubID:       s.hubID,
 		GeneratedAt: s.now().UTC(),
 		Nodes:       nodes,
@@ -281,6 +286,8 @@ func (s *Store) snapshotLocked() StreamSnapshot {
 
 func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now time.Time) (merged NodeSnapshot, delta NodeSnapshot) {
 	merged = NodeSnapshot{
+		DisplaySource: in.DisplaySource,
+		ViaHosts:      maps.Clone(in.ViaHosts),
 		SchemaVersion: SchemaVersion,
 		NodeID:        in.NodeID,
 		NodeName:      in.NodeName,
@@ -340,6 +347,8 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	}
 
 	delta = NodeSnapshot{
+		DisplaySource:   merged.DisplaySource,
+		ViaHosts:        maps.Clone(merged.ViaHosts),
 		SchemaVersion:   SchemaVersion,
 		NodeID:          merged.NodeID,
 		NodeName:        merged.NodeName,

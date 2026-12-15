@@ -114,6 +114,11 @@ export async function startHub() {
   const requests: { path: string; headers: IncomingHttpHeaders }[] = [];
   const server = createServer((req, res) => {
     requests.push({ path: req.url ?? '', headers: req.headers });
+    if (req.method === 'POST' && req.url === '/api/v1/ingest') {
+      req.resume();
+      res.writeHead(204).end();
+      return;
+    }
     if (req.url === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: 'ok', hubId: 'test-hub' }));
       return;
@@ -128,6 +133,7 @@ export async function startHub() {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
+    get readRequests() { return requests.filter(r => r.path !== '/api/v1/ingest'); },
     streams: () => streams.size,
     send(_type: 'snapshot' | 'stats', stats: unknown) {
       const payload = toV1Snapshot((stats ?? {}) as LegacyStats);

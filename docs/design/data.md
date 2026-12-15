@@ -11,7 +11,7 @@
 | キー | 型 | 必須 | 内容 |
 | --- | --- | --- | --- |
 | `source` | 文字列 | 新規保存時は必須 | 取得元の `Local` または `Hub`。既存ファイルにない場合は `Local` として扱う |
-| `connection` | 文字列 | `Hub` のとき必須 | 接続先 URL と認証トークンを `{"url": "…", "token": "…"}` の JSON にまとめ、Windows の DPAPI（`CryptProtectData`、現在のユーザー単位、追加のエントロピーはアプリ ID）で暗号化し、Base64 にした値。`Local` の初回保存では省略できる |
+| `connection` | 文字列 | `Hub` のとき必須 | 上流 Hub の URL と読み取り用トークンを `{"url": "…", "token": "…"}` の JSON にまとめ、Windows の DPAPI（`CryptProtectData`、現在のユーザー単位、追加のエントロピーはアプリ ID）で暗号化し、Base64 にした値。`Local` の初回保存では省略できる |
 | `displayID` | 文字列 | 必須 | 表示先に選んだ TURZX の機器の識別子。`Automatic` のときは空文字列 |
 | `displayName` | 文字列 | 必須 | 表示先に選んだ TURZX の表示名（例: `TURZX1.0 (633A6E01)`）。機器が接続されていない間も選択肢に表示するために保存する。`Automatic` のときは空文字列 |
 | `limitStyle` | 文字列 | 任意 | 選択したスタイルのID。未設定は`gauges`。既存の`Gauges`と`Bars`はそれぞれ`gauges`と`bars`として読む。適合していれば既存文字列を保持し、手動変更または[自動補正](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md#表示先と向き)が必要なときにIDを保存する |
@@ -21,7 +21,7 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
-| `roles` | オブジェクト | 任意 | デスクトップ内蔵の独立ロール設定（`collectorEnabled`・`collectLimits`・`nodeId`・`nodeName`・`hubEnabled`・`hubId`・`hubListen`・`upstreamEnabled`）。`useDisplayHub` は表示元の Hub と転送先で URL を共有する選択 |
+| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`）。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
 | `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
 | `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とコンパクト表示の幅 `width`・高さ `height`（未設定時は296×432）） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`soundEnabled`（既定オフ）・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
@@ -43,9 +43,9 @@
 
 - ファイルがないときは、取得元を `Local`、接続先 URL は空、認証トークンは未設定、表示先は `Automatic`、利用枠の表示スタイルは `Gauges`、9.2インチ用の切り替えは切、両方の切り替え間隔はそれぞれ10秒、離席と判定する無操作時間は10分として扱います。
 - 保存は、同じディレクトリの一時ファイルへ書いてから置き換えます。置き換えに成功した時点を保存の確定とし、失敗したときは既存のファイルを残します。
-- `Local` の保存では Hub の接続情報を要求しません。保存済みの `connection` があれば暗号化された値を保持します。
-- `Hub` の保存で認証トークンの入力が空なら、保存済みのトークンを復号して、新しい接続先 URL と組にして暗号化し直します。
-- 上位転送では、URL を共有するときも送信用トークンを読み取り用とは別に保存します。転送先が変わる場合は送信用トークンの再入力が必要です。`Local` への切り替え時は転送先の URL を独立して保持します。既存の `roles.upstreamUrl` はロール設定の保存時に `rolesSecrets` へ移します。
+- デスクトップの `nodeId` と `hubId` は未設定なら別々の UUID を生成し、役割の保存時に確定します。名前を変更しても ID は変更しません。`nodeName` が空なら OS のホスト名を使い、`hubName` が空なら端末名を使います。
+- `displayEnabled` が真のとき、上流 Hub の集計を表示する場合は `source` に `Hub` を、自端末の収集値または内蔵 Hub の集計を表示する場合は `Local` を保存します。表示をオフにすると `source` は `Local` になり、表示用の購読を停止します。
+- 上流への送信と表示には同じ URL を使い、トークンは用途別に暗号化して保存します。送信時は送信用、上流の表示時は読み取り用が必要です。同じ URL なら未入力のトークンは保存値を保持し、接続先を変更した場合は旧接続先のトークンを使いません。既存の `roles.upstreamUrl` はロール設定の保存時に `rolesSecrets` へ移します。
 - ファイルを読めないとき、または復号できないとき（別の Windows ユーザーや別の PC でコピーしたファイルなど）は、エラーを返します。ファイルは上書きも削除もしません。
 - 表示スタイルの保存は、取得元・接続設定・表示先の保存値を変えません。同じファイルの1回の置き換えで、ほかの項目は現在の値を保ちます。
 - 表示設定の保存も同じファイルの1回の置き換えで確定し、成功後にだけ表示へ反映します。失敗した場合は設定、画像、現在ページ、巡回期限を保持します。型や選択値が不正な表示設定はエラーとし、既存ファイルを上書きしません。
@@ -125,7 +125,7 @@
 | --- | --- | --- | --- |
 | `hubId` | 文字列 | `hub.enabled` が `true` のとき必須 | この Hub の識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`）。`GET /healthz` の応答と循環経路（`via`）の検査・追記に使用する |
 | `nodeId` | 文字列 | `collector.enabled` が `true` のとき必須 | 自端末のノード識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`） |
-| `nodeName` | 文字列 | 任意 | 自端末の表示名。省略時は `nodeId` を使用する |
+| `nodeName` | 文字列 | 任意 | 自端末の表示名。省略時は OS のホスト名を使用する |
 | `dataDir` | 文字列 | 必須 | Hub のノード別利用状況ファイルや `tokscale` キャッシュを保存するディレクトリパス |
 | `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・SSE 配信の有効化。未設定は `false` |
 | `hub.listen` | 文字列 | `hub.enabled` が `true` のとき必須 | HTTP サーバーの待ち受けアドレス（例: `127.0.0.1:17321`、`:17321`） |
@@ -155,7 +155,9 @@
 | `nodeId` | 文字列 | 必須 | ノードの一意識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`）。ファイル名のベースと一致させる |
 | `nodeName` | 文字列 | 任意 | 表示用ノード名。空の場合は `nodeId` を使用する |
 | `timezone` | 文字列 | 任意 | ノードの IANA タイムゾーン名（例: `Asia/Tokyo`） |
-| `via` | 文字列の配列 | 任意 | このノードのデータを中継した下位 Hub の `hubId` 一覧 |
+| `via` | 文字列の配列 | 任意 | このノードのデータを中継した下位 Hub の `hubId` をノードに近い順に並べた一覧 |
+| `displaySource` | 文字列 | 任意 | 端末の表示元。`local` は自端末、`parent` は直上の Hub を表す |
+| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は SSE の初回応答の `host` に同じ形式で載せる |
 | `updatedAt` | 文字列 | 必須 | ノード側でスナップショットを生成した RFC3339 時刻 |
 | `lastSeenAt` | 文字列 | 必須 | この Hub が最後に受信・確定した RFC3339（UTC）時刻 |
 | `days` | オブジェクト | 必須 | 日付（`YYYY-MM-DD`）をキー、日別利用レコードを値とする辞書（空オブジェクト可） |

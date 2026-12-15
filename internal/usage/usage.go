@@ -147,6 +147,7 @@ type BurnRate struct {
 
 // NodeSummary describes one reporting node's liveness, routing path, and usage totals.
 type NodeSummary struct {
+	displaySource  string
 	NodeID         string    `json:"nodeId"`
 	NodeName       string    `json:"nodeName"`
 	Timezone       string    `json:"timezone,omitempty"`
@@ -165,6 +166,7 @@ type NodeSummary struct {
 
 // Details carries rich multi-node, daily-history, model, cache, and burn-rate analytics.
 type Details struct {
+	hubs         map[string]hubstore.Host
 	HubID        string          `json:"hubId,omitempty"`
 	GeneratedAt  time.Time       `json:"generatedAt"`
 	Nodes        []NodeSummary   `json:"nodes"`
@@ -217,12 +219,13 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			name = n.NodeID
 		}
 		ns := NodeSummary{
-			NodeID:     n.NodeID,
-			NodeName:   name,
-			Timezone:   n.Timezone,
-			Via:        append([]string(nil), n.Via...),
-			UpdatedAt:  n.UpdatedAt,
-			LastSeenAt: n.SeenAt(),
+			displaySource: n.DisplaySource,
+			NodeID:        n.NodeID,
+			NodeName:      name,
+			Timezone:      n.Timezone,
+			Via:           append([]string(nil), n.Via...),
+			UpdatedAt:     n.UpdatedAt,
+			LastSeenAt:    n.SeenAt(),
 		}
 		if n.BurnRate != nil {
 			ns.BurnRate = &BurnRate{
@@ -389,24 +392,37 @@ func (d *Details) updateActivity(now time.Time) {
 	}
 }
 
+func (d *Details) refreshActivity(now time.Time) *Details {
+	if d == nil {
+		return nil
+	}
+	for _, n := range d.Nodes {
+		if nodeStatus(n.LastSeenAt, now) != n.Status {
+			next := *d
+			next.Nodes = slices.Clone(d.Nodes)
+			next.updateActivity(now)
+			return &next
+		}
+	}
+	return d
+}
+
 // RefreshActivity ages Hub nodes even when no node sends another update.
 func (s *State) RefreshActivity(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if d := s.localDetails.refreshActivity(now); d != s.localDetails {
+		s.localDetails = d
+		s.notifyConnectionLocked()
+	}
 	if s.latest == nil || s.latest.Details == nil || s.latest.Details.HubID == "" {
 		return
 	}
-	d := *s.latest.Details
-	for _, n := range d.Nodes {
-		if nodeStatus(n.LastSeenAt, now) != n.Status {
-			d.Nodes = slices.Clone(d.Nodes)
-			d.updateActivity(now)
-			next := *s.latest
-			next.Details = &d
-			s.latest = &next
-			s.notifyLocked()
-			return
-		}
+	if d := s.latest.Details.refreshActivity(now); d != s.latest.Details {
+		next := *s.latest
+		next.Details = d
+		s.latest = &next
+		s.notifyLocked()
 	}
 }
 
@@ -481,6 +497,7 @@ type State struct {
 	pending           string
 	source            string
 	links             Connection
+	localDetails      *Details
 	connectionChanged chan struct{}
 	changed           chan struct{}
 	subs              map[chan struct{}]struct{}
@@ -568,6 +585,7 @@ func (s *State) SetSource(source string) {
 	s.latest = nil
 	s.initial, s.pending = nil, ""
 	s.links = Connection{Source: source}
+	s.localDetails = nil
 	s.notifyLocked()
 	s.mu.Unlock()
 }

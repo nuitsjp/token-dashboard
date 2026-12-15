@@ -122,11 +122,12 @@ type connection struct {
 }
 
 type Service struct {
-	mu      sync.Mutex
-	path    string
-	entropy []byte
-	list    func() ([]turzx.Device, error)
-	logger  *slog.Logger
+	mu            sync.Mutex
+	path          string
+	nodeID, hubID string
+	entropy       []byte
+	list          func() ([]turzx.Device, error)
+	logger        *slog.Logger
 	// OnSaved hands the new settings to the processes that depend on them. It must not block.
 	OnSaved func()
 	// OnDisplaySaved tells the display that the style or the cycling changed. It must not block.
@@ -162,7 +163,7 @@ type Service struct {
 }
 
 func New(path, appID string, list func() ([]turzx.Device, error), logger *slog.Logger) *Service {
-	return &Service{path: path, entropy: []byte(appID), list: list, logger: logger}
+	return &Service{path: path, nodeID: newRoleID(), hubID: newRoleID(), entropy: []byte(appID), list: list, logger: logger}
 }
 
 func (s *Service) Get() (view View, err error) {
@@ -240,6 +241,24 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	if req.Source != "Local" && req.Source != "Hub" {
 		fields["source"] = "Choose Local or Hub."
 	}
+	if req.Roles != nil {
+		roles := *req.Roles
+		req.Roles = &roles
+		// Existing read-only sessions can edit the connection without starting uploads.
+		keepReadOnly := saved.Source == "Hub" && req.Source == "Hub" &&
+			(saved.Roles == nil || !saved.Roles.UpstreamEnabled) &&
+			!roles.CollectorEnabled && !roles.HubEnabled && !roles.UpstreamEnabled && roles.DisplayEnabled
+		if !roles.CollectorEnabled && !roles.HubEnabled {
+			roles.UpstreamEnabled = false
+			roles.DisplayEnabled = keepReadOnly
+		}
+		switch {
+		case !roles.DisplayEnabled || !roles.UpstreamEnabled && !keepReadOnly:
+			req.Source = "Local"
+		case !roles.HubEnabled:
+			req.Source = "Hub"
+		}
+	}
 	var origin, token string
 	if req.Source == "Hub" {
 		var ok bool
@@ -248,7 +267,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 			fields["url"] = "Enter an http:// or https:// URL with a host and an optional port."
 		}
 		token = strings.TrimSpace(req.Token)
-		if token == "" {
+		if token == "" && origin == conn.URL {
 			token = conn.Token
 		}
 		if token == "" {
@@ -291,9 +310,24 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 				displayURL = target
 			}
 		}
-		validatedRoles, updatedSec := validateRolesSave(req.Roles, displayURL, prevRolesSec, fields)
+		validatedRoles, updatedSec := validateRolesSave(req.Roles, s.rolesViewOf(saved, prevRolesSec), displayURL, prevRolesSec, fields)
 		next.Roles = &validatedRoles
 		nextRolesSec = updatedSec
+		if validatedRoles.UpstreamEnabled {
+			if req.Source == "Hub" && origin != updatedSec.UpstreamURL {
+				fields["roles.upstreamUrl"] = "Upload and display must use the same Hub."
+			}
+			if req.Source == "Local" && updatedSec.UpstreamURL != conn.URL {
+				// A read credential belongs only to the destination it was saved for.
+				conn, next.Connection = connection{}, ""
+			}
+			if req.Source == "Local" && strings.TrimSpace(req.Token) != "" {
+				origin, token = updatedSec.UpstreamURL, strings.TrimSpace(req.Token)
+				if strings.ContainsFunc(token, unicode.IsControl) {
+					fields["token"] = "The access token must not contain control characters."
+				}
+			}
+		}
 	}
 	if req.Widget != nil {
 		w := *req.Widget
@@ -380,7 +414,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	if req.Presentation != nil {
 		next.Presentation = mergePresentation(saved.Presentation, req.Presentation)
 	}
-	if req.Source == "Hub" {
+	if token != "" {
 		conn = connection{URL: origin, Token: token}
 		plain, err := json.Marshal(conn)
 		if err != nil {
@@ -511,6 +545,10 @@ func cloneFile(in file) file {
 	out.Presentation = display.ClonePresentation(in.Presentation)
 	if in.Roles != nil {
 		r := *in.Roles
+		if r.DisplayEnabled != nil {
+			v := *r.DisplayEnabled
+			r.DisplayEnabled = &v
+		}
 		if r.CollectorEnabled != nil {
 			v := *r.CollectorEnabled
 			r.CollectorEnabled = &v

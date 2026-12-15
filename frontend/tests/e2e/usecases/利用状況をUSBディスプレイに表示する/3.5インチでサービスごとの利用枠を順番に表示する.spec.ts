@@ -88,8 +88,9 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection', exact: true }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill('service-e2e-token');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
@@ -401,12 +402,12 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
 
       // Local and Hub keep the same interval across connection saves.
       await page.getByRole('link', { name: 'Connection', exact: true }).click();
-      await page.getByRole('button', { name: 'This PC only', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(() => file().source).toBe('Local');
       await expect.poll(() => hub.streams()).toBe(0);
       expect(file().serviceCycleSeconds).toBe(3600);
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(() => file().source).toBe('Hub');
       await expect.poll(() => hub.streams()).toBe(1);
@@ -431,13 +432,14 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       expect(prepared.serviceMessage).toBe('No services selected');
       expect(file().connection).not.toContain('service-e2e-token');
       await expect(page.getByText('service-e2e-token', { exact: true })).toHaveCount(0);
-      expect(hub.requests.every(r => r.headers.authorization === 'Bearer service-e2e-token')).toBe(true);
+      expect(hub.requests.every(r => r.headers.authorization ===
+        (r.path === '/api/v1/ingest' ? 'Bearer e2e-ingest' : 'Bearer service-e2e-token'))).toBe(true);
     });
   } finally {
     watcher.stop();
     chmodSync(settingsFile, 0o600);
     await server.stop(); await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     rmSync(home, { recursive: true, force: true });
   }
 });

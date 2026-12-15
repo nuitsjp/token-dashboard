@@ -65,8 +65,9 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
@@ -162,7 +163,7 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

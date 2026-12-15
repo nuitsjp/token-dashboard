@@ -29,7 +29,7 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
   const { home, env } = localHome();
   saveLargeDisplayFixture(dataDir);
   let server = await startServer(dataDir, 34118, env);
-  const source = page.getByRole('button', { name: 'This PC only', exact: true });
+  const source = page.getByRole('switch', { name: 'Collector', exact: true });
   const device = page.getByRole('textbox', { name: 'Output device' });
   let selectedDevice = 'TURZX E2E 9.2-inch (Disconnected)';
   const open = (name: 'Display' | 'Connection') => page.getByRole('link', { name }).click();
@@ -40,9 +40,9 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
     await test.step('手順1', async () => {
       await open('Connection');
       await expect(page.getByRole('heading', { name: 'Connection settings' })).toBeVisible();
-      await expect(source).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByRole('button', { name: 'This PC only', exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'All devices', exact: true })).toBeVisible();
+      await expect(source).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByRole('switch', { name: 'Collector', exact: true })).toBeVisible();
+      await expect(page.getByRole('switch', { name: 'Usage upload', exact: true })).toBeVisible();
       await open('Display');
       await device.click();
       await expect(page.getByRole('option', { name: 'Automatic' })).toBeVisible();
@@ -56,8 +56,8 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await page.getByRole('textbox', { name: 'Display style' }).click();
       await page.getByRole('option', { name: 'Bars', exact: true }).click();
       await open('Connection');
-      await source.click();
-      await expect(source).toHaveAttribute('aria-pressed', 'true');
+      await source.check();
+      await expect(source).toHaveAttribute('aria-checked', 'true');
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       const saved = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
@@ -83,7 +83,7 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       server = await startServer(dataDir, 34118, env);
       await page.goto(server.url);
       await open('Connection');
-      await expect(source).toHaveAttribute('aria-pressed', 'true');
+      await expect(source).toHaveAttribute('aria-checked', 'true');
       await open('Display');
       await expect(device).toHaveValue(selectedDevice);
     });
@@ -91,7 +91,7 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await open('Connection');
       await expect(page.getByLabel('Hub URL')).toHaveCount(0);
       await expect(page.getByLabel(/Read token/)).toHaveCount(0);
-      await expect(page.getByRole('heading', { name: 'Usage source' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Connection settings' })).toBeVisible();
       await open('Display');
       await expect.poll(() => divider(page), { timeout: 90_000 }).toEqual([42, 47, 58]);
       await expect(page.getByRole('heading', { name: 'Output' })).toBeVisible();

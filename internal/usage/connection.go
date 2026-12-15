@@ -1,25 +1,37 @@
 package usage
 
+import (
+	"time"
+
+	"token-monitor-turzx/internal/hubstore"
+)
+
 // ConnectionDevice carries only the values the routing diagram displays.
 type ConnectionDevice struct {
-	NodeID      string   `json:"nodeId"`
-	NodeName    string   `json:"nodeName"`
-	Via         []string `json:"via,omitempty"`
-	Status      string   `json:"status"`
-	TodayTokens int64    `json:"todayTokens"`
+	HostedHubID   string   `json:"hostedHubId,omitempty"`
+	DisplaySource string   `json:"displaySource,omitempty"`
+	NodeID        string   `json:"nodeId"`
+	NodeName      string   `json:"nodeName"`
+	Via           []string `json:"via,omitempty"`
+	Status        string   `json:"status"`
+	TodayTokens   int64    `json:"todayTokens"`
 }
 
 // Connection describes the running routes, not the settings being edited.
 // An absent result means that the operation has not completed yet.
 type Connection struct {
-	Source      string             `json:"source"`
-	ReadOK      *bool              `json:"readOK"`
-	CollectOK   *bool              `json:"collectOK"`
-	SendOK      *bool              `json:"sendOK"`
-	ListenOK    *bool              `json:"listenOK"`
-	HubID       string             `json:"hubId"`
-	Devices     []ConnectionDevice `json:"devices"`
-	TodayTokens *int64             `json:"todayTokens"`
+	HubName          string                   `json:"hubName,omitempty"`
+	Hubs             map[string]hubstore.Host `json:"hubs,omitempty"`
+	LocalDevices     []ConnectionDevice       `json:"localDevices,omitempty"`
+	LocalTodayTokens *int64                   `json:"localTodayTokens,omitempty"`
+	Source           string                   `json:"source"`
+	ReadOK           *bool                    `json:"readOK"`
+	CollectOK        *bool                    `json:"collectOK"`
+	SendOK           *bool                    `json:"sendOK"`
+	ListenOK         *bool                    `json:"listenOK"`
+	HubID            string                   `json:"hubId"`
+	Devices          []ConnectionDevice       `json:"devices"`
+	TodayTokens      *int64                   `json:"todayTokens"`
 }
 
 // InvalidateConnection hides the previous destination's data as soon as new
@@ -27,6 +39,7 @@ type Connection struct {
 func (s *State) InvalidateConnection() {
 	s.mu.Lock()
 	s.links = Connection{}
+	s.localDetails = nil
 	s.mu.Unlock()
 }
 
@@ -47,29 +60,114 @@ func (s *State) record(result **bool, ok bool) {
 	// Keep previously returned results immutable.
 	value := ok
 	*result = &value
+	s.notifyConnectionLocked()
+}
+
+func (s *State) notifyConnectionLocked() {
 	select {
 	case s.connectionChanged <- struct{}{}:
 	default:
 	}
 }
 
-func (s *State) Connection() Connection {
-	s.mu.Lock()
-	view, latest := s.links, s.latest
-	s.mu.Unlock()
-	if view.Source == "" || latest == nil {
-		return view
+// BuildStatsFromSnapshot preserves the Hub's identity separately from its collectors.
+func BuildStatsFromSnapshot(snapshot hubstore.StreamSnapshot, now time.Time) *Stats {
+	stats := BuildStatsFromHub(snapshot.HubID, snapshot.Nodes, snapshot.Limits, now)
+	stats.Details.hubs = hosts(snapshot)
+	return stats
+}
+
+// A relay can appear on several paths. Use its most recently received report.
+func hosts(snapshot hubstore.StreamSnapshot) map[string]hubstore.Host {
+	result := make(map[string]hubstore.Host)
+	if snapshot.HubID == "" {
+		return result
 	}
-	view.TodayTokens = &latest.Periods.Today.TotalTokens
-	if details := latest.Details; details != nil {
-		view.HubID = details.HubID
-		view.Devices = make([]ConnectionDevice, len(details.Nodes))
-		for i, n := range details.Nodes {
-			view.Devices[i] = ConnectionDevice{
-				NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via,
-				Status: n.Status, TodayTokens: n.TodayTokens,
+	seen := make(map[string]time.Time)
+	for _, node := range snapshot.Nodes {
+		for id, host := range node.ViaHosts {
+			if t, ok := seen[id]; !ok || node.SeenAt().After(t) {
+				result[id] = host
+				seen[id] = node.SeenAt()
 			}
 		}
+	}
+	result[snapshot.HubID] = snapshot.Host
+	return result
+}
+
+// SetLocalSnapshot keeps local routes visible even when Display is off or
+// subscribed upstream. The graph needs only today's counts, never the histories.
+func (s *State) SetLocalSnapshot(snapshot hubstore.StreamSnapshot) {
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	d := &Details{HubID: snapshot.HubID, hubs: hosts(snapshot)}
+	for _, n := range snapshot.Nodes {
+		if snapshot.HubID == "" && n.NodeID != snapshot.Host.NodeID {
+			continue
+		}
+		d.Nodes = append(d.Nodes, NodeSummary{
+			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, displaySource: n.DisplaySource,
+			LastSeenAt: n.SeenAt(), TodayTokens: fromStoreTokens(n.Days[today].Tokens).TotalWithoutReasoning(),
+		})
+	}
+	d.updateActivity(now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.links.Source == "" {
+		return
+	}
+	s.localDetails = d
+	s.notifyConnectionLocked()
+}
+
+func (v *Connection) devices(d *Details) []ConnectionDevice {
+	for id, host := range d.hubs {
+		v.Hubs[id] = host
+	}
+	devices := make([]ConnectionDevice, len(d.Nodes))
+	for i, n := range d.Nodes {
+		device := ConnectionDevice{
+			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, DisplaySource: n.displaySource,
+			Status: n.Status, TodayTokens: n.TodayTokens,
+		}
+		parent := d.HubID
+		if len(n.Via) > 0 {
+			parent = n.Via[0]
+		}
+		if host, ok := d.hubs[parent]; ok && host.NodeID == n.NodeID {
+			device.HostedHubID = parent
+			device.NodeName = host.NodeName
+			device.DisplaySource = host.DisplaySource
+		}
+		devices[i] = device
+	}
+	return devices
+}
+
+func (s *State) Connection() Connection {
+	s.mu.Lock()
+	view, latest, local := s.links, s.latest, s.localDetails
+	s.mu.Unlock()
+	if view.Source == "" {
+		return view
+	}
+	view.Hubs = make(map[string]hubstore.Host)
+	if latest != nil {
+		view.TodayTokens = &latest.Periods.Today.TotalTokens
+		if details := latest.Details; details != nil {
+			view.HubID = details.HubID
+			view.HubName = details.hubs[details.HubID].HubName
+			view.Devices = view.devices(details)
+		}
+	}
+	if local != nil {
+		view.LocalDevices = view.devices(local)
+		var total int64
+		for _, n := range local.Nodes {
+			total += n.TodayTokens
+		}
+		view.LocalTodayTokens = &total
 	}
 	return view
 }

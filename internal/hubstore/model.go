@@ -4,8 +4,10 @@ package hubstore
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -218,8 +220,18 @@ func (b *BurnRate) clone() *BurnRate {
 	return &out
 }
 
+// Host identifies a Hub's physical device separately from its routing ID.
+type Host struct {
+	NodeID        string `json:"nodeId,omitempty"`
+	NodeName      string `json:"nodeName"`
+	HubName       string `json:"hubName,omitempty"`
+	DisplaySource string `json:"displaySource,omitempty"`
+}
+
 // NodeSnapshot represents one node's persisted or transmitted state.
 type NodeSnapshot struct {
+	DisplaySource   string                `json:"displaySource,omitempty"`
+	ViaHosts        map[string]Host       `json:"viaHosts,omitempty"`
 	SchemaVersion   int                   `json:"schemaVersion"`
 	NodeID          string                `json:"nodeId"`
 	NodeName        string                `json:"nodeName,omitempty"`
@@ -246,6 +258,8 @@ func (n NodeSnapshot) SeenAt() time.Time {
 
 func (n NodeSnapshot) clone() NodeSnapshot {
 	out := NodeSnapshot{
+		DisplaySource: n.DisplaySource,
+		ViaHosts:      maps.Clone(n.ViaHosts),
 		SchemaVersion: n.SchemaVersion,
 		NodeID:        n.NodeID,
 		NodeName:      n.NodeName,
@@ -276,6 +290,7 @@ type IngestRequest struct {
 
 // StreamSnapshot is the initial SSE event payload containing all nodes and all stored days.
 type StreamSnapshot struct {
+	Host        Host           `json:"host,omitzero"`
 	HubID       string         `json:"hubId"`
 	GeneratedAt time.Time      `json:"generatedAt"`
 	Nodes       []NodeSnapshot `json:"nodes"`
@@ -306,6 +321,15 @@ func ValidateIngest(hubID string, req IngestRequest) error {
 		seen[node.NodeID] = struct{}{}
 		if node.UpdatedAt.IsZero() {
 			return fmt.Errorf("%w: updatedAt is required", ErrInvalidInput)
+		}
+		if node.DisplaySource != "" && node.DisplaySource != "local" && node.DisplaySource != "parent" {
+			return fmt.Errorf("%w: invalid displaySource", ErrInvalidInput)
+		}
+		for id, host := range node.ViaHosts {
+			if !slices.Contains(node.Via, id) || (host.NodeID != "" && ValidateID(host.NodeID) != nil) ||
+				(host.DisplaySource != "" && host.DisplaySource != "local" && host.DisplaySource != "parent") {
+				return fmt.Errorf("%w: invalid viaHosts", ErrInvalidInput)
+			}
 		}
 		for _, hop := range node.Via {
 			if err := ValidateID(hop); err != nil {

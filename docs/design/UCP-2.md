@@ -4,10 +4,11 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
-| 設定区画 | 取得元と表示先、選択肢、表示設定を表示する。表示先とスタイルを手動選択でき、不適合なスタイルは既定へ補正する。サービス表示の操作は[対象シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)に従う。9.2インチ用の`Cycle`・`Cycle time`と機種共通の`Away time`は`Settings`画面で編集し、3.5インチ用の`Page interval`は`Display`のStyle区画で編集する。表示設定は保存成功後に反映し、失敗したら選択を戻してエラーを表示する。取得元と接続先の入力は`Connection`画面で保存まで保持し、`Save`で保存する。Hub選択時だけ接続先の入力を表示し、認証トークンは入力だけを受けて表示しない | `frontend/src/usecases/configure-hub/ConfigureHub.tsx`、`frontend/src/usecases/configure-hub/SettingsDraft.tsx`、`frontend/src/usecases/show-usage/UsagePreview.tsx`、`frontend/src/routes/settings.tsx`、`frontend/src/app/Shell.tsx` |
+| 設定区画 | 取得元と表示先、選択肢、表示設定を表示する。表示先とスタイルを手動選択でき、不適合なスタイルは既定へ補正する。サービス表示の操作は[対象シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)に従う。9.2インチ用の`Cycle`・`Cycle time`と機種共通の`Away time`は`Settings`画面で編集し、3.5インチ用の`Page interval`は`Display`のStyle区画で編集する。表示設定は保存成功後に反映し、失敗したら選択を戻してエラーを表示する。取得元と接続先の入力は`Connection`画面で保存まで保持し、`Save`で保存する。上流へ送信するときに接続先を入力する。保存済みトークンは設定の有無だけを示す | `frontend/src/usecases/configure-hub/ConfigureHub.tsx`、`frontend/src/usecases/configure-hub/SettingsDraft.tsx`、`frontend/src/usecases/show-usage/UsagePreview.tsx`、`frontend/src/routes/settings.tsx`、`frontend/src/app/Shell.tsx` |
+| 接続図 | `GetConnection` が利用量と通信結果から接続図用の端末一覧を作る。上流の購読とは別に手元の Hub と収集結果も取得し、同じ端末が両方にある場合は手元の値を使う。端末と Hub の対応は配信された識別子で照合し、`via` の順に中継経路を復元する。編集結果は保存まで図にだけ反映する | `internal/analytics/service.go`、`internal/usage/connection.go`、`frontend/src/usecases/configure-hub/connectionGraph.ts`、`frontend/src/usecases/configure-hub/NetworkMap.tsx`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
 | 機能アクセス | 本体の設定サービスを呼び出し、取得結果と保存結果を画面へ反映する。外部スタイルの追加・削除の確定通知で候補を再取得し、Styles画面を開かなくても追加スタイルを復元する | `frontend/src/features/settings/queries.ts` |
-| 設定サービス | 取得元、表示先、スタイル、表示設定、独立ロール設定（Collector・内蔵 Hub・Upstream Link）、デスクトップウィジェット設定、通知ルール設定を検証し、1操作を1回のファイル置き換えで確定する。秘密トークンは DPAPI で暗号化し、画面へは設定有無だけを返す。取得元・接続設定・ロール設定の変更をそれぞれのランナーへ通知し、表示設定の変更では取得を止めない | `internal/settings/service.go`、`internal/settings/roles.go`、`internal/settings/dpapi_windows.go` |
-| 取得元切替 | 保存済みの取得元を読み、従前の取得処理を停止して選択した取得処理を起動する。ローカル取得は同梱の tokscale の結果を表示用の最新状態へ変換する | `main.go`、`internal/localusage/reader.go`、`internal/hub/receiver.go` |
+| 設定サービス | 取得元、表示先、スタイル、表示設定、端末の役割と送信・表示設定、デスクトップウィジェット設定、通知ルール設定を検証し、1操作を1回のファイル置き換えで確定する。秘密トークンは DPAPI で暗号化し、画面へは設定有無だけを返す。取得元・接続設定・ロール設定の変更をそれぞれのランナーへ通知し、表示設定の変更では取得を止めない | `internal/settings/service.go`、`internal/settings/roles.go`、`internal/settings/dpapi_windows.go` |
+| 取得元切替 | 保存済みの取得元を読み、従前の取得処理を停止して選択した取得処理を起動する。自端末の収集結果、内蔵 Hub の集計、上流 Hub の受信結果のうち指定された値を表示する。表示がオフのときも有効な収集・受信・転送は継続する | `main.go`、`internal/localusage/reader.go`、`internal/hub/receiver.go` |
 | TURZX 列挙 | 対応する接続機器を列挙し、機器の識別子と識別できる表示名を返す。機種の判別は通信方式、対応寸法、既定スタイルの選択に使う。未接続の明示選択は保持する | `internal/turzx/devices.go`、`internal/turzx/devices_windows.go` |
 
 ```mermaid
@@ -25,7 +26,7 @@ sequenceDiagram
   S->>T: 接続中の機器を列挙
   T-->>S: 識別子と表示名
   S-->>UI: 取得元、接続先 URL、トークンの設定有無、表示先の選択と選択肢
-  User->>UI: Connection 画面で Local を選択・Save
+  User->>UI: Connection 画面で Collector と Display だけを有効にして Save
   UI->>Q: 保存
   Q->>S: Save
   S->>S: 検証、設定ファイルの置き換え
