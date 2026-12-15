@@ -246,7 +246,7 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       const gauges = await preview(page);
       const shown = await colours(page, gauges);
       expect(shown.alphaBarStart).not.toEqual(danger);
-      requests = hub.requests.length;
+      requests = hub.readRequests.length;
     });
     await test.step('手順2', async () => {
       // The choice is applied at once: no Save button, no message, and the Hub is not interrupted.
@@ -263,7 +263,7 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
         betaBarStart: normal,
         betaBarEnd: line,
       });
-      expect(hub.requests.length).toBe(requests);
+      expect(hub.readRequests.length).toBe(requests);
       expect(hub.streams()).toBe(1);
     });
     await test.step('手順3', async () => {

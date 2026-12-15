@@ -123,7 +123,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await expect.poll(() => colourCount(danger)).toBeGreaterThan(drawn);
       expect(await colourCount(caution)).toBeGreaterThan(drawn);
       expect(file().hiddenLimits).toBeUndefined();
-      requests = hub.requests.length;
+      requests = hub.readRequests.length;
     });
     await test.step('手順2', async () => {
       // A window is hidden at once: no Save button, no message, the contract shows as partly on,
@@ -140,7 +140,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await expect.poll(() => colourCount(caution)).toBeGreaterThan(drawn);
       withBeta = await colourCount(normal);
       expect(file().hiddenLimits).toEqual([alphaSession]);
-      expect(hub.requests.length).toBe(requests);
+      expect(hub.readRequests.length).toBe(requests);
       expect(hub.streams()).toBe(1);
     });
     await test.step('手順3', async () => {
