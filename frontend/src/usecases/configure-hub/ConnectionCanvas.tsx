@@ -17,7 +17,7 @@ type Connection = {
   id: string;
   change: (id: string, canRead?: boolean) => void;
   display: boolean;
-  toggleDisplay: () => void;
+  setDisplay: (value: boolean) => void;
   source: 'collector' | 'local' | 'upstream' | undefined;
   chooseSource: boolean;
   setLocal: (value: boolean) => void;
@@ -54,24 +54,25 @@ function Upstream({ hubs, connection }: { hubs: Hub[]; connection: Connection })
 
 function ConnectionRoles({ hubs, connection, draft }: { hubs: Hub[]; connection: Connection; draft: Draft }) {
   const { display, source, chooseSource } = connection;
+  const canUpload = draft.collectorEnabled || draft.hubEnabled;
   const send = draft.upstreamEnabled;
   const name = hubs.find(hub => hub.id === connection.id)!.name;
   const description = source === 'local' ? 'This Hub' : source === 'collector' ? 'Local Collector' : name;
   return <>
     <div className={styles.connection}>
       <label className={styles.toggle}>
-        <span>Usage upload<small>Send usage to an upstream Hub.</small></span>
+        <span>Usage upload<small>{canUpload ? 'Send usage to an upstream Hub.' : 'Enable Collector or Hub first.'}</small></span>
         <SwitchButton role="switch" label="Usage upload" checked={send ? 'true' : 'false'}
-          onClick={() => draft.setUpstreamEnabled(!send)} />
+          disabled={!canUpload} onClick={() => draft.setUpstreamEnabled(!send)} />
       </label>
       {send && <Upstream hubs={hubs} connection={connection} />}
     </div>
     <div className={styles.connection}>
       <label className={styles.toggle}>
         <span>Display<small>{source ? (display ? 'Showing usage from ' : 'Show usage from ') + description + '.'
-          : send ? 'This connection only allows uploads.' : 'Enable Collector, Usage upload or Hub first.'}</small></span>
+          : send ? 'This connection only allows uploads.' : 'Enable Collector or Hub first.'}</small></span>
         <SwitchButton role="switch" label="Display" checked={display ? 'true' : 'false'}
-          disabled={!source} onClick={connection.toggleDisplay} />
+          disabled={!source} onClick={() => connection.setDisplay(!display)} />
       </label>
       {display && chooseSource && <div>
         <span className={styles.sourceLabel}>Display source</span>
@@ -92,6 +93,14 @@ function Inspector({ draft, target, title, connection, hubs, activeId, join, hub
 }) {
   const { hubEnabled: host, collectorEnabled: collect } = draft;
   const hub = hubs.find(item => item.id === activeId);
+  function changeRoles(collector: boolean, hubEnabled: boolean) {
+    draft.setCollectorEnabled(collector);
+    draft.setHubEnabled(hubEnabled);
+    if (!collector && !hubEnabled) {
+      draft.setUpstreamEnabled(false);
+      connection.setDisplay(false);
+    }
+  }
   return <aside className={styles.inspector} aria-label={sections[target]}>
     <div className={styles.panelHeader}>
       <small>{sections[target]}</small><h3>{title}</h3>
@@ -103,14 +112,14 @@ function Inspector({ draft, target, title, connection, hubs, activeId, join, hub
         <label className={styles.toggle}>
           <span>Collector<small>Collect usage on this PC.</small></span>
           <SwitchButton role="switch" label="Collector" checked={collect ? 'true' : 'false'}
-            onClick={() => draft.setCollectorEnabled(!collect)} />
+            onClick={() => changeRoles(!collect, host)} />
         </label>
-        <ConnectionRoles hubs={hubs.filter(item => item.id !== 'pc')} connection={connection} draft={draft} />
         <label className={styles.toggle}>
           <span>Hub<small>Accept usage from other devices.</small></span>
           <SwitchButton role="switch" label="Hub" checked={host ? 'true' : 'false'}
-            onClick={() => draft.setHubEnabled(!host)} />
+            onClick={() => changeRoles(collect, !host)} />
         </label>
+        <ConnectionRoles hubs={hubs.filter(item => item.id !== 'pc')} connection={connection} draft={draft} />
       </>}
       {hub && <Invite key={hub.address} hub={hub} join={join} />}
       {hub && target !== 'relay' && <details className={styles.advanced}>
@@ -207,7 +216,7 @@ export function ConnectionCanvas() {
       }} /> : <Inspector key={active.id + target} draft={draft} target={target} title={active.title}
         connection={{
           id: connected, display, source, chooseSource: host && canRead, setLocal: setPreferLocal,
-          toggleDisplay: () => setDisplayEnabled(!displayEnabled),
+          setDisplay: setDisplayEnabled,
           change: (id, granted) => {
             setConnected(id);
             if (granted !== undefined) setReadAccess({ ...readAccess, [id]: granted });

@@ -90,6 +90,7 @@
 .fields :global(.mantine-InputWrapper-label) { margin-bottom: 6px; }
 .fields :global(.mantine-Input-input):focus-within { border-color: #bba2ff; }
 .toggle { font-weight: 600; cursor: pointer; }
+.toggle:has(button:disabled) { color: #a5afbf; cursor: not-allowed; }
 .fields > .toggle, .connection { padding-top: 16px; border-top: 1px solid var(--line); }
 
 .toggle small {
@@ -127,8 +128,7 @@
 }
 @container (540px < width <= 820px) {
   .fields { display: grid; grid-template-columns: 1fr 1fr; align-content: start; align-items: center; }
-  .fields > .toggle:first-of-type { padding-top: 0; border-top: 0; }
-  .connection, .connection + .toggle { grid-column: 1 / -1; }
+  .fields > :first-child, .connection { grid-column: 1 / -1; }
   .connection { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
   .connection > :nth-child(n+3) { grid-column: 2; }
 }
