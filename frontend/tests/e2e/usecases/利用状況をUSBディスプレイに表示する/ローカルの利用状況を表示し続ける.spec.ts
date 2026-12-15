@@ -176,7 +176,7 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
     tokscale?.stop();
     await server?.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     rmSync(home, { recursive: true, force: true });
   }
 });

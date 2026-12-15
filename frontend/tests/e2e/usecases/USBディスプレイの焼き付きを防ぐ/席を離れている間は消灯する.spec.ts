@@ -163,7 +163,7 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

@@ -130,6 +130,6 @@ test('保存した接続先と表示先を、再起動後も復元する', async
     });
   } finally {
     await server.stop();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

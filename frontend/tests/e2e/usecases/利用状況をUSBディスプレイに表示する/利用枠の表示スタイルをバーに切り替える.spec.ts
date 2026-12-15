@@ -198,7 +198,7 @@ test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page 
     await page.close();
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -326,6 +326,6 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

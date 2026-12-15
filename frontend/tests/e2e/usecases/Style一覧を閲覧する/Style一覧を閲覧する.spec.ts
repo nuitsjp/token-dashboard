@@ -205,6 +205,6 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

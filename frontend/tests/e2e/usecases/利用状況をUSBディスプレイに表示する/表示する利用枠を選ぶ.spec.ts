@@ -248,6 +248,6 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

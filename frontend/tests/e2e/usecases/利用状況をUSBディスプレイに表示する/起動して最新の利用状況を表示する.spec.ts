@@ -248,6 +248,6 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

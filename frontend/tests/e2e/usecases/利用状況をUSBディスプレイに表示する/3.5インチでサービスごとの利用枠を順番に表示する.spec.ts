@@ -439,7 +439,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
     watcher.stop();
     chmodSync(settingsFile, 0o600);
     await server.stop(); await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     rmSync(home, { recursive: true, force: true });
   }
 });

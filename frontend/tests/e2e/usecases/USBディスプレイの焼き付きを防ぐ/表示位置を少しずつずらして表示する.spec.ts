@@ -127,7 +127,7 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

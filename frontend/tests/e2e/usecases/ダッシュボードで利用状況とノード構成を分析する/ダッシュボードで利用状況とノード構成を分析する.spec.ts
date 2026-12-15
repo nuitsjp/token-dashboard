@@ -193,6 +193,6 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

@@ -233,6 +233,6 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
