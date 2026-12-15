@@ -102,8 +102,10 @@
 .connection {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 9px;
 }
+.actions { display: flex; justify-content: space-between; gap: 4px; }
+.sourceLabel { display: block; font-size: 13px; margin-bottom: 5px; }
 .connection :global(.mantine-InputWrapper-label) { font-weight: 600; }
 .fields :global(.mantine-Input-input) { border-radius: 8px; }
 
@@ -127,8 +129,8 @@
   .fields { display: grid; grid-template-columns: 1fr 1fr; align-content: start; align-items: center; }
   .fields > .toggle:first-of-type { padding-top: 0; border-top: 0; }
   .connection, .connection + .toggle { grid-column: 1 / -1; }
-  .connection { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-  .connection > :not(.toggle) { grid-column: 1 / -1; }
+  .connection { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
+  .connection > :nth-child(n+3) { grid-column: 2; }
 }
 @container (max-width: 540px) {
   .map { padding: 12px 14px; }

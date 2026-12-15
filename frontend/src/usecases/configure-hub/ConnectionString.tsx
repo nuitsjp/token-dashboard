@@ -5,18 +5,18 @@ import styles from './ConnectionCanvas.module.css';
 
 export type Hub = { id: string; uuid: string; name: string; address: string };
 
-function createString(hub: Hub, role: string) {
+function createString(hub: Hub, display: boolean) {
   const fields = new URLSearchParams({ hub: hub.address, id: hub.uuid });
-  if (role !== 'Display') fields.set('send', 'demo-send-' + crypto.randomUUID());
-  if (role !== 'Collector') fields.set('read', 'demo-read-' + crypto.randomUUID());
+  fields.set('send', 'demo-send-' + crypto.randomUUID());
+  if (display) fields.set('read', 'demo-read-' + crypto.randomUUID());
   return 'td-demo:' + fields;
 }
 
 export function Invite({ hub, join }: { hub: Hub; join: () => void }) {
-  const [role, setRole] = useState('Both');
+  const [display, setDisplay] = useState(true);
   const [result, setResult] = useState<{ text: string; copied: boolean }>();
   async function copy() {
-    const text = createString(hub, role);
+    const text = createString(hub, display);
     try {
       await navigator.clipboard.writeText(text);
       setResult({ text, copied: true });
@@ -27,9 +27,9 @@ export function Invite({ hub, join }: { hub: Hub; join: () => void }) {
   return <div className={styles.tokens}>
     <h4>Invite a device</h4>
     <small>{hub.address}</small>
-    <SegmentedControl fullWidth data={['Collector', 'Display', 'Both']} value={role}
-      onChange={value => { setRole(value); setResult(undefined); }} />
-    <small>{role === 'Collector' ? 'Upload usage only.' : role === 'Display' ? 'View Hub totals only.' : 'Upload usage and view Hub totals.'}</small>
+    <SegmentedControl fullWidth data={['Upload only', 'Upload & display']} value={display ? 'Upload & display' : 'Upload only'}
+      onChange={value => { setDisplay(value === 'Upload & display'); setResult(undefined); }} />
+    <small>{display ? 'Upload usage and view Hub totals.' : 'Upload usage only.'}</small>
     <Button disabled={!hub.address.trim()} onClick={copy}>Copy connection string</Button>
     {result && <>
       <small role="status">{result.copied ? 'Copied. Paste on the new device.' : 'Select and copy the sample string manually.'}</small>
@@ -46,10 +46,10 @@ export function parseConnectionString(text: string, hubs: Hub[]) {
   const hub = hubs.find(item => item.address === fields.get('hub') && item.uuid === fields.get('id'));
   const send = fields.get('send');
   const read = fields.get('read');
-  if (!hub || (!send && !read) || fields.size !== 2 + Number(!!send) + Number(!!read)) return;
-  if (send && !/^demo-send-[a-f0-9-]{36}$/.test(send)) return;
+  if (!hub || !send || fields.size !== 3 + Number(!!read)) return;
+  if (!/^demo-send-[a-f0-9-]{36}$/.test(send)) return;
   if (read && !/^demo-read-[a-f0-9-]{36}$/.test(read)) return;
-  return { hub, upload: !!send, display: !!read };
+  return { hub, upload: true, display: !!read };
 }
 
 export function Join({ hubs, connect, name }: {
@@ -81,7 +81,7 @@ export function Join({ hubs, connect, name }: {
         <Button variant="light" onClick={paste}>Paste connection string</Button>
         {info && <div className={styles.review}>
           <b>{info.hub.name}</b><small>{info.hub.address}</small>
-          <span>{[info.upload && 'Collector', info.display && 'Display'].filter(Boolean).join(' + ')}</span>
+          <span>{info.display ? 'Upload & display' : 'Upload only'}</span>
         </div>}
         <Button disabled={!info} onClick={() => info && connect({ id: crypto.randomUUID(), name: nodeName.trim() || name,
           hub: info.hub.id, upload: info.upload, display: info.display })}>Connect</Button>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, NativeSelect, TextInput } from '@mantine/core';
+import { Button, NativeSelect, SegmentedControl, TextInput } from '@mantine/core';
 import { localHubId, remoteHubId, officeHubId, sampleHost } from './previewIdentity';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
@@ -13,52 +13,74 @@ import type { Participant } from './connectionGraph';
 import flow from './ConnectionFlow.module.css';
 import styles from './ConnectionCanvas.module.css';
 
-type Access = { upload: boolean; display: boolean };
 type Connection = {
-  id: string; display: boolean; access: Access;
-  change: (id: string, access?: Access) => void;
+  id: string;
+  change: (id: string, canRead?: boolean) => void;
+  display: boolean;
   toggleDisplay: () => void;
+  source: 'collector' | 'local' | 'upstream' | undefined;
+  chooseSource: boolean;
+  setLocal: (value: boolean) => void;
 };
 
-function ConnectedHub({ hubs, connection, draft }: { hubs: Hub[]; connection: Connection; draft: Draft }) {
-  const { id, display, access, change, toggleDisplay } = connection;
-  const name = hubs.find(hub => hub.id === id)!.name;
+function Upstream({ hubs, connection }: { hubs: Hub[]; connection: Connection }) {
   const [connecting, setConnecting] = useState(false);
   const [text, setText] = useState('');
   const info = parseConnectionString(text.trim(), hubs);
-  return <div className={styles.connection}>
-    <NativeSelect label="Connected Hub" value={connecting ? 'connect' : id}
-      data={[...hubs.map(hub => ({ value: hub.id, label: hub.name })),
-        { value: 'connect', label: 'Connect to another Hub…' }]}
+  return <>
+    <NativeSelect label="Upstream Hub" value={connection.id}
+      data={hubs.map(hub => ({ value: hub.id, label: hub.name }))}
       onChange={event => {
-        const next = event.currentTarget.value;
-        setConnecting(next === 'connect');
+        connection.change(event.currentTarget.value);
+        setConnecting(false);
         setText('');
-        if (next !== 'connect') change(next);
       }} />
-    {connecting && <>
+    {connecting ? <>
       <TextInput type="password" autoComplete="off" label="Connection string" placeholder="Paste a sample connection string"
         value={text} onChange={event => setText(event.currentTarget.value)}
-        error={text && !info ? 'Use a sample string from another Hub in this diagram.' : undefined} />
-      <Button disabled={!info} onClick={() => {
-        if (!info) return;
-        change(info.hub.id, { upload: info.upload, display: info.display });
-        setText('');
-        setConnecting(false);
-      }}>{info ? 'Connect to ' + info.hub.name : 'Connect'}</Button>
-    </>}
-    <label className={styles.toggle}>
-      <span>Usage upload<small>{access.upload ? 'Send usage to ' + name + '.' : 'Requires upload access.'}</small></span>
-      <SwitchButton role="switch" label="Usage upload" checked={draft.upstreamEnabled ? 'true' : 'false'}
-        disabled={!access.upload} onClick={() => draft.setUpstreamEnabled(!draft.upstreamEnabled)} />
-    </label>
-    <label className={styles.toggle}>
-      <span>Display<small>{display ? 'Showing totals from ' + name + '.' : draft.hubEnabled
-        ? 'Showing totals from this PC’s Hub.' : access.display ? 'Show totals from ' + name + '.' : 'Requires display access.'}</small></span>
-      <SwitchButton role="switch" label="Display" checked={display ? 'true' : 'false'}
-        disabled={!access.display} onClick={toggleDisplay} />
-    </label>
-  </div>;
+        error={text && !info ? 'Use an upload string from another Hub in this diagram.' : undefined} />
+      <div className={styles.actions}>
+        <Button variant="subtle" onClick={() => { setConnecting(false); setText(''); }}>Cancel</Button>
+        <Button disabled={!info} onClick={() => {
+          if (!info) return;
+          connection.change(info.hub.id, info.display);
+          setText('');
+          setConnecting(false);
+        }}>{info ? 'Connect to ' + info.hub.name : 'Connect'}</Button>
+      </div>
+    </> : <Button size="compact-sm" variant="light" onClick={() => setConnecting(true)}>+ Connect to a Hub</Button>}
+  </>;
+}
+
+function ConnectionRoles({ hubs, connection, draft }: { hubs: Hub[]; connection: Connection; draft: Draft }) {
+  const { display, source, chooseSource } = connection;
+  const send = draft.upstreamEnabled;
+  const name = hubs.find(hub => hub.id === connection.id)!.name;
+  const description = source === 'local' ? 'This Hub' : source === 'collector' ? 'Local Collector' : name;
+  return <>
+    <div className={styles.connection}>
+      <label className={styles.toggle}>
+        <span>Usage upload<small>Send usage to an upstream Hub.</small></span>
+        <SwitchButton role="switch" label="Usage upload" checked={send ? 'true' : 'false'}
+          onClick={() => draft.setUpstreamEnabled(!send)} />
+      </label>
+      {send && <Upstream hubs={hubs} connection={connection} />}
+    </div>
+    <div className={styles.connection}>
+      <label className={styles.toggle}>
+        <span>Display<small>{source ? (display ? 'Showing usage from ' : 'Show usage from ') + description + '.'
+          : send ? 'This connection only allows uploads.' : 'Enable Collector, Usage upload or Hub first.'}</small></span>
+        <SwitchButton role="switch" label="Display" checked={display ? 'true' : 'false'}
+          disabled={!source} onClick={connection.toggleDisplay} />
+      </label>
+      {display && chooseSource && <div>
+        <span className={styles.sourceLabel}>Display source</span>
+        <SegmentedControl fullWidth aria-label="Display source" value={source}
+          data={[{ value: 'local', label: 'This Hub' }, { value: 'upstream', label: 'Upstream Hub' }]}
+          onChange={value => connection.setLocal(value === 'local')} />
+      </div>}
+    </div>
+  </>;
 }
 
 const sections = { pc: 'This PC', read: 'Hub connection', relay: 'Hub' };
@@ -83,7 +105,7 @@ function Inspector({ draft, target, title, connection, hubs, activeId, join, hub
           <SwitchButton role="switch" label="Collector" checked={collect ? 'true' : 'false'}
             onClick={() => draft.setCollectorEnabled(!collect)} />
         </label>
-        <ConnectedHub hubs={hubs.filter(item => item.id !== 'pc')} connection={connection} draft={draft} />
+        <ConnectionRoles hubs={hubs.filter(item => item.id !== 'pc')} connection={connection} draft={draft} />
         <label className={styles.toggle}>
           <span>Hub<small>Accept usage from other devices.</small></span>
           <SwitchButton role="switch" label="Hub" checked={host ? 'true' : 'false'}
@@ -110,8 +132,9 @@ export function ConnectionCanvas() {
   const map = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<'pc' | 'read' | { relay: string }>('pc');
   const [connected, setConnected] = useState('root');
-  const [display, setDisplay] = useState(!draft.hubEnabled);
-  const [permissions, setPermissions] = useState<Record<string, Access>>({});
+  const [displayEnabled, setDisplayEnabled] = useState(true);
+  const [preferLocal, setPreferLocal] = useState(draft.hubEnabled);
+  const [readAccess, setReadAccess] = useState<Record<string, boolean>>({});
   const [joining, setJoining] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [hubName, setHubName] = useState(() => localStorage.getItem('connection-preview.hubName') ?? '');
@@ -123,7 +146,12 @@ export function ConnectionCanvas() {
     setJoining(false);
     select(typeof target === 'object' || target === 'read' ? target : 'pc');
   }
-  const { upstreamEnabled: send } = draft;
+  const { upstreamEnabled: send, hubEnabled: host, collectorEnabled: collect } = draft;
+  const canRead = send && readAccess[connected] !== false;
+  const source = host && (preferLocal || !canRead) ? 'local' : canRead ? 'upstream'
+    : !send && collect ? 'collector' : undefined;
+  const display = displayEnabled && !!source;
+  const stream = display && source === 'upstream';
   const devices = data?.devices ?? [];
   const local = devices.find(device => device.nodeId === draft.saved.roles?.nodeId);
   const snapshot = data && {
@@ -142,15 +170,15 @@ export function ConnectionCanvas() {
   const parent = graph.nodes.find(node => node.id === connected)!;
   if (draft.hubEnabled) pc.roles.Hub = draft.collectorEnabled ? local?.todayTokens ?? null : 0;
   const height = cardHeight(pc);
-  pc.roles.Display = display ? parent.roles.Hub : pc.roles.Hub;
-  if (pc.roles.Display === undefined) delete pc.roles.Display;
+  if (collect) pc.roles.Collector = local?.todayTokens ?? null;
+  if (display) pc.roles.Display = stream ? parent.roles.Hub : host ? pc.roles.Hub : pc.roles.Collector;
+  else delete pc.roles.Display;
   pc.y += (height - cardHeight(pc)) / 2;
   graph.edges = graph.edges.filter(edge => edge.child !== pc);
-  if (send || display) graph.edges.push({ child: pc, parent, upload: send || undefined, stream: display || undefined, offset: 0 });
+  if (send) graph.edges.push({ child: pc, parent, upload: true, stream: stream || undefined, offset: 0 });
   for (const edge of graph.edges) {
     if (edge.parent === pc && edge.stream) edge.child.roles.Display = pc.roles.Hub;
   }
-  if (draft.collectorEnabled) pc.roles.Collector = local?.todayTokens ?? null;
   const target = typeof selected === 'object' ? 'relay' : selected;
   const active = typeof selected === 'object' ? graph.nodes.find(node => node.id === selected.relay)!
     : selected === 'pc' ? pc : graph.nodes.find(node => node.edit === selected)!;
@@ -178,16 +206,11 @@ export function ConnectionCanvas() {
         edit(hub.edit ?? { relay: hub.id });
       }} /> : <Inspector key={active.id + target} draft={draft} target={target} title={active.title}
         connection={{
-          id: connected, display, toggleDisplay: () => setDisplay(!display),
-          access: permissions[connected] ?? { upload: true, display: true },
+          id: connected, display, source, chooseSource: host && canRead, setLocal: setPreferLocal,
+          toggleDisplay: () => setDisplayEnabled(!displayEnabled),
           change: (id, granted) => {
             setConnected(id);
-            if (granted) setPermissions({ ...permissions, [id]: granted });
-            const access = granted ?? permissions[id];
-            if (access) {
-              draft.setUpstreamEnabled(access.upload && (!!granted || send));
-              setDisplay(access.display && (!!granted || display));
-            }
+            if (granted !== undefined) setReadAccess({ ...readAccess, [id]: granted });
           },
         }}
         hubName={hubName} setHubName={setHubName}
