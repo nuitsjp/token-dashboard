@@ -660,7 +660,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			child, stop := context.WithCancel(ctx)
 			cancel = stop
 
-			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled)
+			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled || roles.CollectorEnabled && !roles.DisplayEnabled)
 			var store *hubstore.Store
 			if needStore {
 				storeHubID := ""
@@ -680,6 +680,14 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					}
 				} else {
 					store = s
+					displaySource := ""
+					if roles.DisplayEnabled {
+						displaySource = "local"
+						if source == "Hub" {
+							displaySource = "parent"
+						}
+					}
+					store.SetHost(hubstore.Host{NodeID: roles.NodeID, NodeName: roles.NodeName, HubName: roles.HubName, DisplaySource: displaySource})
 				}
 			}
 
@@ -735,7 +743,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 			}
 
-			// 3. Local collector feeding the store when Built-in Hub or Upstream Link is active.
+			// 3. Collect into the store even with Display off.
 			if store != nil && roles.CollectorEnabled {
 				tokPath := tokscaleSiblingPath()
 				pollInt := 30 * time.Second
@@ -750,7 +758,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					DataDir:           dataDir,
 					TokscalePath:      tokPath,
 					CollectLimits:     roles.CollectLimits,
-					LocalReaderActive: source != "Hub" && !roles.HubEnabled,
+					LocalReaderActive: roles.DisplayEnabled && source != "Hub" && !roles.HubEnabled,
 					PollInterval:      pollInt,
 					LimitsInterval:    limitsInt,
 				}, func(snap hubstore.NodeSnapshot) error {
@@ -764,27 +772,21 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 			}
 
-			// 4. Display data source (Presenter input).
-			switch {
-			case source == "Hub":
-				wg.Go(func() {
-					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
-				})
-			case roles.HubEnabled && store == nil:
-				// A local-only reading would misrepresent the selected Hub total.
-				state.ReadResult(false)
-			case roles.HubEnabled:
-				// Display the aggregated state of the built-in Hub (local + subordinate nodes).
+			// 4. Keep the local topology available independently of the displayed totals.
+			showStore := roles.DisplayEnabled && roles.HubEnabled && source == "Local"
+			if store != nil {
 				wg.Go(func() {
 					snap, updatesCh, unsub := store.Subscribe()
 					defer unsub()
 					publishStore := func(s hubstore.StreamSnapshot) {
-						state.Set(usage.BuildStatsFromHub(s.HubID, s.Nodes, s.Limits, time.Now()))
+						if !showStore {
+							state.SetLocalSnapshot(s)
+							return
+						}
+						state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
 						state.ReadResult(true)
 					}
-					if len(snap.Nodes) > 0 {
-						publishStore(snap)
-					}
+					publishStore(snap)
 					for {
 						select {
 						case <-child.Done():
@@ -797,6 +799,18 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 						}
 					}
 				})
+			}
+			switch {
+			case !roles.DisplayEnabled:
+				// Display off does not start a local reader or remote subscription.
+			case source == "Hub":
+				wg.Go(func() {
+					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
+				})
+			case roles.HubEnabled:
+				if store == nil {
+					state.ReadResult(false)
+				}
 			default:
 				wg.Go(func() {
 					tokPath := tokscaleSiblingPath()

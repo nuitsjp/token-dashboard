@@ -179,8 +179,9 @@ test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page 
   try {
     await page.goto(server.url);
     await page.getByRole('link', { name: 'Connection' }).click();
-    await page.getByRole('button', { name: 'All devices', exact: true }).click();
+    await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
     await page.getByLabel('Hub URL').fill(hub.url);
+    await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
     await page.getByLabel(/Read token/).fill(token);
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText('Saved.')).toBeVisible();
@@ -216,8 +217,9 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       // The Hub connection is saved and a snapshot is shown. No style is saved, so the image is Gauges.
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();

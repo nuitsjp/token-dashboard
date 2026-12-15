@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -40,6 +41,7 @@ type Forwarder struct {
 	endpoint    string
 	ingestToken string
 	hubID       string
+	host        hubstore.Host
 	firstDelay  time.Duration
 	maxDelay    time.Duration
 	client      *http.Client
@@ -103,6 +105,7 @@ func New(cfg Config, store *hubstore.Store, logger *slog.Logger) (*Forwarder, er
 func (f *Forwarder) Run(ctx context.Context) {
 	snap, updates, unsubscribe := f.store.Subscribe()
 	defer unsubscribe()
+	f.host = snap.Host
 
 	if len(snap.Nodes) > 0 {
 		f.enqueue(snap.Nodes)
@@ -214,8 +217,16 @@ func (f *Forwarder) sendBatch(ctx context.Context, batch []pendingEntry) sendOut
 	nodes := make([]hubstore.NodeSnapshot, 0, len(batch))
 	for _, item := range batch {
 		n := cloneNode(item.node)
+		if n.NodeID == f.host.NodeID {
+			n.NodeName = f.host.NodeName
+			n.DisplaySource = f.host.DisplaySource
+		}
 		if f.hubID != "" {
 			n.Via = append(n.Via, f.hubID)
+			if n.ViaHosts == nil {
+				n.ViaHosts = make(map[string]hubstore.Host)
+			}
+			n.ViaHosts[f.hubID] = f.host
 		}
 		nodes = append(nodes, n)
 	}
@@ -259,6 +270,10 @@ func (f *Forwarder) sendBatch(ctx context.Context, batch []pendingEntry) sendOut
 func (f *Forwarder) enqueue(nodes []hubstore.NodeSnapshot) {
 	f.mu.Lock()
 	for _, in := range nodes {
+		// A disabled Hub must not forward its former clients' persisted histories.
+		if f.hubID == "" && in.NodeID != f.host.NodeID {
+			continue
+		}
 		entry, exists := f.pending[in.NodeID]
 		if !exists {
 			f.pending[in.NodeID] = &pendingEntry{
@@ -315,6 +330,8 @@ func mergePendingNode(cur, in hubstore.NodeSnapshot) hubstore.NodeSnapshot {
 	if in.Timezone != "" {
 		merged.Timezone = in.Timezone
 	}
+	merged.DisplaySource = in.DisplaySource
+	merged.ViaHosts = maps.Clone(in.ViaHosts)
 	merged.Via = append([]string(nil), in.Via...)
 	merged.UpdatedAt = in.UpdatedAt
 	merged.LastSeenAt = in.LastSeenAt
@@ -338,6 +355,8 @@ func mergePendingNode(cur, in hubstore.NodeSnapshot) hubstore.NodeSnapshot {
 
 func cloneNode(n hubstore.NodeSnapshot) hubstore.NodeSnapshot {
 	out := hubstore.NodeSnapshot{
+		DisplaySource: n.DisplaySource,
+		ViaHosts:      maps.Clone(n.ViaHosts),
 		SchemaVersion: n.SchemaVersion,
 		NodeID:        n.NodeID,
 		NodeName:      n.NodeName,

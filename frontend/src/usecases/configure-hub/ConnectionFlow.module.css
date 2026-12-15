@@ -15,33 +15,11 @@
 .flow button:focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
 .flow button:disabled { cursor: default; }
 .flow svg { flex-shrink: 0; }
-.controls, .options, .options button, .forward, .mapHeader, .replay, .results, .status {
+.mapHeader, .replay, .results, .status {
   display: flex;
   align-items: center;
 }
-.controls { padding: 16px 22px; gap: 12px; justify-content: space-between; }
-.controls > div:first-child { display: flex; align-items: center; gap: 15px; }
-.controls h3 { font-size: 14px; font-weight: 600; margin: 0; }
-.options { background: #101319; padding: 4px; border-radius: 11px; gap: 4px; }
-.options button {
-  justify-content: center;
-  gap: 8px;
-  padding: 9px 16px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: #c1c8d5;
-  border-radius: 8px;
-  border: 0;
-  background: transparent;
-}
-.options button:hover, .replay:hover { background: #ffffff0f; color: white; }
-.options button[aria-pressed=true] { background: #e4deff; color: #272645; }
-.forward { font-size: 14px; font-weight: 550; gap: 9px; cursor: pointer; }
-.forward > svg { color: var(--muted); }
-.forward button { margin-left: 4px; }
-.forward button[aria-checked=true] { background: var(--mint); }
-.forward button[aria-checked=true]::after { background: #132a26; }
+.replay:hover { background: #ffffff0f; color: white; }
 .map {
   border-block: 1px solid var(--edge);
   background: radial-gradient(#ffffff0d .9px, transparent 1px) center / 16px 16px, #181b22;
@@ -123,8 +101,6 @@
 .node[data-kind=pc] { background: linear-gradient(140deg,#332e4c,#232336); border-color: #9681d6; }
 .node[data-status=offline] { background: #1c212b; border: 1px dashed #748096; color: #c7d0df; }
 button.node:hover { border-color: #d1d9ef; }
-:where(.node) button { background: transparent; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; }
-.node button:hover { background: #ffffff10; border-radius: 6px; }
 .node[data-selected] { outline: 2px solid #c8baff; outline-offset: 3px; }
 .identity { display: flex; align-items: center; gap: 9px; height: 46px; padding-bottom: 9px; border-bottom: 1px solid var(--edge); margin-bottom: 4px; }
 .identity > svg:first-child { color: var(--mint); padding: 6px; border-radius: 9px; background: #ffffff0b; }
@@ -150,7 +126,7 @@ button.node:hover { border-color: #d1d9ef; }
 }
 .role[data-role=Hub] span { color: #97c7ff; }
 .role[data-role=Display] span { color: var(--lilac); }
-.node[data-status=offline] :is(.role span, .identity svg, small::before) { color: #a5afbf; }
+.node[data-status=offline] :is(.role span, .identity svg), .node[data-status=offline] small::before { color: #a5afbf; }
 .role strong { font-weight: 650; font-size: 17px; }
 .legend { flex-wrap: wrap; gap: 8px 20px; color: #c2cad8; font-size: 13px; padding-block: 6px; }
 .legend span { gap: 6px; }
@@ -171,31 +147,14 @@ button.node:hover { border-color: #d1d9ef; }
   12%, 88% { opacity: 1; }
   to { stroke-dashoffset: -1; opacity: 0; }
 }
-.caption { margin-top: 8px; color: #d8ddea; font-size: 14px; text-align: center; }
 .results { padding: 13px 22px; flex-wrap: wrap; gap: 8px 24px; min-height: 46px; color: #c7ceda; font-size: 13px; }
 .status { gap: 7px; }
 .status svg { border: 1px solid currentColor; border-radius: 50%; stroke-width: 2.5; }
 .status[data-state=wait] svg { color: #e9be71; }
-@container (max-width: 806px) {
-  .controls > div:first-child { align-items: flex-start; flex-direction: column; gap: 7px; }
-  .controls { align-items: flex-end; }
-  .forward { padding-bottom: 11px; }
-  .forward > svg { display: none; }
-  .options button { padding: 9px 12px; }
-}
 @container (max-width: 610px) {
-  .controls { align-items: stretch; flex-direction: column; padding: 14px; gap: 14px; }
-  .options { width: 100%; }
-  .options button { flex: 1; white-space: nowrap; font-size: 13px; padding-inline: 4px; gap: 5px; }
-  .forward { padding: 0; font-size: 13px; }
-  .forward button { margin-left: auto; }
-  .forward > svg { display: block; }
-  .map { padding: 8px 14px 14px; }
-  .caption { font-size: 13px; }
   .results { gap: 8px 14px; padding: 12px 14px; font-size: 12px; }
 }
 @container (max-width: 420px) {
-  .options button { font-size: 12px; }
   .replay { font-size: 12px; gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {

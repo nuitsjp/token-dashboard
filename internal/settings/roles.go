@@ -1,26 +1,28 @@
 package settings
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"unicode"
-
-	"token-monitor-turzx/internal/hubstore"
 )
 
 // RolesView exposes the independent Collector / Built-in Hub / Upstream Link settings without secrets.
 type RolesView struct {
+	DisplayEnabled    bool   `json:"displayEnabled"`
 	CollectorEnabled  bool   `json:"collectorEnabled"`
 	CollectLimits     bool   `json:"collectLimits"`
 	NodeID            string `json:"nodeId"`
 	NodeName          string `json:"nodeName"`
 	HubEnabled        bool   `json:"hubEnabled"`
 	HubID             string `json:"hubId"`
+	HubName           string `json:"hubName"`
 	HubListen         string `json:"hubListen"`
 	HubIngestTokenSet bool   `json:"hubIngestTokenSet"`
 	HubReadTokenSet   bool   `json:"hubReadTokenSet"`
@@ -32,12 +34,14 @@ type RolesView struct {
 
 // RolesSave carries updated independent role settings. Empty tokens preserve saved values.
 type RolesSave struct {
+	DisplayEnabled   bool   `json:"displayEnabled"`
 	CollectorEnabled bool   `json:"collectorEnabled"`
 	CollectLimits    bool   `json:"collectLimits"`
 	NodeID           string `json:"nodeId"`
 	NodeName         string `json:"nodeName"`
 	HubEnabled       bool   `json:"hubEnabled"`
 	HubID            string `json:"hubId"`
+	HubName          string `json:"hubName"`
 	HubListen        string `json:"hubListen"`
 	HubIngestToken   string `json:"hubIngestToken"`
 	HubReadToken     string `json:"hubReadToken"`
@@ -49,12 +53,14 @@ type RolesSave struct {
 
 // RolesRuntime returns the decrypted role settings for backend runners only (never bound to Wails).
 type RolesRuntime struct {
+	DisplayEnabled   bool
 	CollectorEnabled bool
 	CollectLimits    bool
 	NodeID           string
 	NodeName         string
 	HubEnabled       bool
 	HubID            string
+	HubName          string
 	HubListen        string
 	HubIngestToken   string
 	HubReadToken     string
@@ -64,12 +70,14 @@ type RolesRuntime struct {
 }
 
 type storedRoles struct {
+	DisplayEnabled   *bool  `json:"displayEnabled,omitempty"`
 	CollectorEnabled *bool  `json:"collectorEnabled,omitempty"`
 	CollectLimits    *bool  `json:"collectLimits,omitempty"`
 	NodeID           string `json:"nodeId,omitempty"`
 	NodeName         string `json:"nodeName,omitempty"`
 	HubEnabled       bool   `json:"hubEnabled,omitempty"`
 	HubID            string `json:"hubId,omitempty"`
+	HubName          string `json:"hubName,omitempty"`
 	HubListen        string `json:"hubListen,omitempty"`
 	UpstreamEnabled  bool   `json:"upstreamEnabled,omitempty"`
 	UseDisplayHub    bool   `json:"useDisplayHub,omitempty"`
@@ -105,28 +113,12 @@ type NotificationConfig struct {
 	NodeOfflineMinutes   int     `json:"nodeOfflineMinutes"`
 }
 
-func defaultNodeID() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		return "local-node"
-	}
-	var b strings.Builder
-	for _, r := range strings.ToLower(host) {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-		if b.Len() >= 60 {
-			break
-		}
-	}
-	id := strings.Trim(b.String(), "-_.")
-	if id == "" || hubstore.ValidateID(id) != nil {
-		return "local-node"
-	}
-	return id
+func newRoleID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 func defaultWidget() WidgetConfig {
@@ -182,12 +174,13 @@ func notificationsOf(saved file) NotificationConfig {
 	return n
 }
 
-func rolesViewOf(saved file, sec rolesSecrets) RolesView {
+func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 	r := storedRoles{}
 	if saved.Roles != nil {
 		r = *saved.Roles
 	}
-	collectorEnabled := true
+	// Previously saved read-only connections must never start a local collector or upload.
+	collectorEnabled := saved.Roles != nil || saved.Source != "Hub"
 	if r.CollectorEnabled != nil {
 		collectorEnabled = *r.CollectorEnabled
 	}
@@ -197,23 +190,35 @@ func rolesViewOf(saved file, sec rolesSecrets) RolesView {
 	}
 	nodeID := r.NodeID
 	if nodeID == "" {
-		nodeID = defaultNodeID()
+		nodeID = s.nodeID
 	}
+	hubID := r.HubID
+	if hubID == "" {
+		hubID = s.hubID
+	}
+	nodeName := r.NodeName
+	if nodeName == "" {
+		nodeName, _ = os.Hostname()
+	}
+	active := collectorEnabled || r.HubEnabled
+	displayEnabled := (active || saved.Source == "Hub" && !r.UpstreamEnabled) && (r.DisplayEnabled == nil || *r.DisplayEnabled)
 	hubListen := r.HubListen
 	if hubListen == "" {
 		hubListen = "0.0.0.0:17321"
 	}
 	return RolesView{
+		DisplayEnabled:    displayEnabled,
 		CollectorEnabled:  collectorEnabled,
 		CollectLimits:     collectLimits,
 		NodeID:            nodeID,
-		NodeName:          r.NodeName,
+		NodeName:          nodeName,
 		HubEnabled:        r.HubEnabled,
-		HubID:             r.HubID,
+		HubID:             hubID,
+		HubName:           r.HubName,
 		HubListen:         hubListen,
 		HubIngestTokenSet: sec.HubIngestToken != "",
 		HubReadTokenSet:   sec.HubReadToken != "",
-		UpstreamEnabled:   r.UpstreamEnabled,
+		UpstreamEnabled:   active && r.UpstreamEnabled,
 		UseDisplayHub:     r.UseDisplayHub,
 		UpstreamURL:       sec.UpstreamURL,
 		UpstreamTokenSet:  sec.UpstreamToken != "",
@@ -280,17 +285,9 @@ func validListenAddress(value string) bool {
 	return true
 }
 
-func validateRolesSave(req *RolesSave, displayURL string, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
+func validateRolesSave(req *RolesSave, current RolesView, displayURL string, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
 	ce := req.CollectorEnabled
 	cl := req.CollectLimits
-	nodeID := strings.TrimSpace(req.NodeID)
-	if nodeID == "" {
-		nodeID = defaultNodeID()
-	}
-	if ce && hubstore.ValidateID(nodeID) != nil {
-		fields["roles.nodeId"] = "Use lowercase letters, numbers, '.', '_', or '-'."
-	}
-
 	sec := existing
 	if t := strings.TrimSpace(req.HubIngestToken); t != "" {
 		if strings.ContainsFunc(t, unicode.IsControl) {
@@ -306,20 +303,16 @@ func validateRolesSave(req *RolesSave, displayURL string, existing rolesSecrets,
 			sec.HubReadToken = t
 		}
 	}
-	hubID := strings.TrimSpace(req.HubID)
 	hubListen := strings.TrimSpace(req.HubListen)
 	if req.HubEnabled {
-		if hubstore.ValidateID(hubID) != nil {
-			fields["roles.hubId"] = "Enter a valid hubId (lowercase letters, numbers, '.', '_', '-')."
-		}
 		if !validListenAddress(hubListen) {
 			fields["roles.hubListen"] = "Enter a valid host:port address such as 0.0.0.0:17321 or [::]:17321."
 		}
 		if sec.HubIngestToken == "" {
-			fields["roles.hubIngestToken"] = "Enter the Hub ingest token."
+			sec.HubIngestToken = rand.Text()
 		}
 		if sec.HubReadToken == "" {
-			fields["roles.hubReadToken"] = "Enter the Hub read token."
+			sec.HubReadToken = rand.Text()
 		}
 	}
 
@@ -349,12 +342,14 @@ func validateRolesSave(req *RolesSave, displayURL string, existing rolesSecrets,
 	}
 
 	return storedRoles{
+		DisplayEnabled:   &req.DisplayEnabled,
 		CollectorEnabled: &ce,
 		CollectLimits:    &cl,
-		NodeID:           nodeID,
+		NodeID:           current.NodeID,
 		NodeName:         strings.TrimSpace(req.NodeName),
 		HubEnabled:       req.HubEnabled,
-		HubID:            hubID,
+		HubID:            current.HubID,
+		HubName:          strings.TrimSpace(req.HubName),
 		HubListen:        hubListen,
 		UpstreamEnabled:  req.UpstreamEnabled,
 		UseDisplayHub:    req.UseDisplayHub,
@@ -373,14 +368,19 @@ func Roles(s *Service) (RolesRuntime, error) {
 	if err != nil {
 		return RolesRuntime{}, err
 	}
-	v := rolesViewOf(saved, sec)
+	v := s.rolesViewOf(saved, sec)
+	if v.HubName == "" {
+		v.HubName = v.NodeName
+	}
 	return RolesRuntime{
+		DisplayEnabled:   v.DisplayEnabled,
 		CollectorEnabled: v.CollectorEnabled,
 		CollectLimits:    v.CollectLimits,
 		NodeID:           v.NodeID,
 		NodeName:         v.NodeName,
 		HubEnabled:       v.HubEnabled,
 		HubID:            v.HubID,
+		HubName:          v.HubName,
 		HubListen:        v.HubListen,
 		HubIngestToken:   sec.HubIngestToken,
 		HubReadToken:     sec.HubReadToken,

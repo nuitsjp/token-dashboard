@@ -143,6 +143,7 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 	var data bytes.Buffer
 	var lastStats *usage.Stats
 	var hubID string
+	var host hubstore.Host
 	nodes := make(map[string]hubstore.NodeSnapshot)
 	var mergedLimits hubstore.Limits
 
@@ -151,7 +152,7 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 		for _, n := range nodes {
 			nodeList = append(nodeList, n)
 		}
-		stats := usage.BuildStatsFromHub(hubID, nodeList, mergedLimits, r.now())
+		stats := usage.BuildStatsFromSnapshot(hubstore.StreamSnapshot{HubID: hubID, Host: host, Nodes: nodeList, Limits: mergedLimits}, r.now())
 		if force || lastStats == nil || !sameDisplayStats(lastStats, stats) {
 			r.state.Set(stats)
 			r.state.ReadResult(true)
@@ -171,6 +172,7 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 					return received, errors.New("invalid snapshot event")
 				}
 				hubID = msg.HubID
+				host = msg.Host
 				nodes = make(map[string]hubstore.NodeSnapshot, len(msg.Nodes))
 				for _, n := range msg.Nodes {
 					if n.Days == nil {
@@ -205,6 +207,8 @@ func (r *Receiver) receive(ctx context.Context) (received bool, err error) {
 						cur.Timezone = delta.Timezone
 					}
 					cur.Via = delta.Via
+					cur.ViaHosts = delta.ViaHosts
+					cur.DisplaySource = delta.DisplaySource
 					cur.UpdatedAt = delta.UpdatedAt
 					cur.LastSeenAt = delta.LastSeenAt
 					if cur.Days == nil {

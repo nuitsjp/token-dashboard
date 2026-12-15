@@ -88,8 +88,9 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();

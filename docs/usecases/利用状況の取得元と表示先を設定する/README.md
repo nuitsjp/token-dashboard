@@ -10,13 +10,16 @@
 アプリが起動し、タスクトレイに常駐している。
 
 ## 共通の受け入れ条件
-- 取得元は `Local` と `Hub` から選ぶ。取得元の保存値がなければ `Local` を使用する。
+- `Connection` では、端末名と役割を設定する。初期状態は `Collector` と `Display` がオンで、手元の端末の利用量を表示する。端末名は OS のホスト名、Hub 名は端末名を既定とする。端末と Hub の識別子はそれぞれ自動生成し、名前を変更しても維持する。
+- `Collector` は自端末で収集し、`Hub` は配下の端末から利用量を受け付ける。両方をオフにすると `Usage upload` と `Display` もオフになり、操作できない。収集または受け付けを再開しても送信と表示は自動で再開しない。
+- `Usage upload` をオンにしたときだけ上流 Hub を設定する。上流 Hub は1つで、送信と表示で接続先を分けない。
+- `Display` は利用量の表示を制御する。上流へ送信しない場合は自端末の Hub の集計を、Hub がオフなら自端末の収集値を表示する。送信する場合は上流 Hub の読み取り権限があればその集計を表示できる。自端末の Hub と上流 Hub の両方を表示できる場合にだけ、`Display source` で `This Hub` または `Upstream Hub` を選ぶ。取得元がなければ表示を有効にできない。
 - `Local` の利用に、利用者による tokscale の別途インストールを要求しない。
 - Hub の認証トークンは画面・ログに表示せず、本体から画面へ返さない。Hub の URL と認証トークンを保存する場合は、一組にして Windows の DPAPI でユーザー単位に暗号化する。
 - 選択した取得元で取得に失敗しても、別の取得元へ自動では切り替えない。
 - 画面の見出しと項目名は英語で表示する。
-- デスクトップ版のメイン画面は `Dashboard` から開く。左メニューの上段に `Dashboard`・`Display`・`Mini mode` の切り替え、下段に `Styles`・`Connection`・`Settings` を置く。`Display` 画面には、上から `Style`（利用枠の表示スタイル `Display style` の選択とプレビュー）と `Usage Limits`（表示する契約と枠の選択）を置き、見出し `Display settings` と同じ段の右端に `Output`（出力先 `Output device`）を置き、`Dashboard` 画面は [ダッシュボードで利用状況とノード構成を分析する](../ダッシュボードで利用状況とノード構成を分析する/README.md) に従い、`Styles` 画面は [Style一覧を閲覧する](../Style一覧を閲覧する/README.md) に従い、`Connection` 画面には取得元 `Data source`・Hub 接続先および独立ロール設定（`Node & Sync Roles`: `Local collector`・`Built-in Hub`・`Upstream Link`）を置き、`Settings` 画面は [設定を編集する](../設定を編集する/README.md) に従う。
-- `Display` 画面の項目は `Save` なしで、選んだ時点で反映して保存する。保存に成功したときは完了の表示を出さない。保存に失敗した場合は、選択を保存前の値に戻し、エラーを表示する。`Connection` 画面は `Save` を置き、取得元・Hub の URL・認証トークンを保存し、保存したら「Saved.」を表示する。入力は画面を切り替えても保持し、保存していない入力は他画面の操作で保存しない。
+- デスクトップ版のメイン画面は `Dashboard` から開く。左メニューの上段に `Dashboard`・`Display`・`Mini mode` の切り替え、下段に `Styles`・`Connection`・`Settings` を置く。`Display` 画面には、上から `Style`（利用枠の表示スタイル `Display style` の選択とプレビュー）と `Usage Limits`（表示する契約と枠の選択）を置き、見出し `Display settings` と同じ段の右端に `Output`（出力先 `Output device`）を置き、`Dashboard` 画面は [ダッシュボードで利用状況とノード構成を分析する](../ダッシュボードで利用状況とノード構成を分析する/README.md) に従い、`Styles` 画面は [Style一覧を閲覧する](../Style一覧を閲覧する/README.md) に従い、`Connection` 画面には接続図と常設の設定パネルを置き、`Settings` 画面は [設定を編集する](../設定を編集する/README.md) に従う。
+- `Display` 画面の項目は `Save` なしで、選んだ時点で反映して保存する。保存に成功したときは完了の表示を出さない。保存に失敗した場合は、選択を保存前の値に戻し、エラーを表示する。`Connection` の編集結果は接続図に `Preview` として表示する。`Save` で端末名、役割、接続先と表示元をまとめて保存し、成功したら「Saved.」を表示する。入力は画面を切り替えても保持し、保存していない入力は他画面の操作で保存しない。
 - 更新の区画は、いずれの画面でも先頭に表示する。
 
 ## シナリオ

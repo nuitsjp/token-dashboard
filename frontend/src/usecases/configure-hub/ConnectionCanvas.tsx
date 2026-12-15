@@ -1,229 +1,187 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, NativeSelect, SegmentedControl, TextInput } from '@mantine/core';
-import { localHubId, remoteHubId, officeHubId, sampleHost } from './previewIdentity';
+import { Badge, Button, Group, SegmentedControl, TextInput } from '@mantine/core';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
-import { HubCredentials, ServerFields } from './ConfigureHub';
-import { ReplayFlow } from './ConnectionFlow';
+import { ErrorNotice } from '../../shared/ErrorNotice';
+import { ConnectionStatus, ReplayFlow } from './ConnectionFlow';
 import { NetworkMap } from './NetworkMap';
-import { cardHeight, connectionGraph, type EditTarget } from './connectionGraph';
+import { connectionGraph, type EditTarget } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
-import { Invite, Join, parseConnectionString, type Hub } from './ConnectionString';
-import type { Participant } from './connectionGraph';
+import { parseConnectionString } from './ConnectionString';
 import flow from './ConnectionFlow.module.css';
 import styles from './ConnectionCanvas.module.css';
 
-type Connection = {
-  id: string;
-  change: (id: string, canRead?: boolean) => void;
-  display: boolean;
-  setDisplay: (value: boolean) => void;
-  source: 'collector' | 'local' | 'upstream' | undefined;
-  chooseSource: boolean;
-  setLocal: (value: boolean) => void;
-};
+function TokenField({ label, isSet, value, error, onChange }: {
+  label: string; isSet?: boolean; value: string; error?: string; onChange: (value: string) => void;
+}) {
+  return <TextInput type="password" autoComplete="off" aria-label={label} value={value} error={error}
+    label={<Group gap="xs" component="span">
+      {label}
+      <Badge size="sm" variant="light" color={isSet ? 'green' : 'gray'}>{isSet ? 'Set' : 'Not set'}</Badge>
+    </Group>}
+    placeholder={isSet ? 'Blank keeps saved token' : 'Enter token'}
+    onChange={event => onChange(event.currentTarget.value)} />;
+}
 
-function Upstream({ hubs, connection }: { hubs: Hub[]; connection: Connection }) {
+function Credentials({ draft }: { draft: Draft }) {
+  const { fields, saved } = draft;
+  return <>
+    <TextInput label="Hub URL" placeholder="https://hub.example.com" value={draft.upstreamUrl}
+      error={fields.url || fields['roles.upstreamUrl']} onChange={event => draft.setUpstreamUrl(event.currentTarget.value)} />
+    {draft.upstreamEnabled && <TokenField label="Send token"
+      isSet={saved.roles?.upstreamTokenSet && !draft.destinationChanged} value={draft.upstreamToken}
+      error={fields['roles.upstreamToken']} onChange={draft.setUpstreamToken} />}
+    <TokenField label="Read token" isSet={saved.tokenSet && draft.upstreamUrl === saved.url}
+      value={draft.token} error={fields.token} onChange={draft.setToken} />
+  </>;
+}
+
+function Upstream({ draft, name }: { draft: Draft; name: string }) {
   const [connecting, setConnecting] = useState(false);
   const [text, setText] = useState('');
-  const info = parseConnectionString(text.trim(), hubs);
+  const info = parseConnectionString(text.trim());
+  const configured = !!draft.saved.roles?.upstreamTokenSet;
+  const fields = draft.fields;
+  const error = fields.url || fields.token || fields['roles.upstreamUrl'] || fields['roles.upstreamToken'];
+  function close() {
+    setConnecting(false);
+    setText('');
+  }
   return <>
-    <NativeSelect label="Upstream Hub" value={connection.id}
-      data={hubs.map(hub => ({ value: hub.id, label: hub.name }))}
-      onChange={event => {
-        connection.change(event.currentTarget.value);
-        setConnecting(false);
-        setText('');
-      }} />
+    {draft.upstreamUrl && <div className={styles.destination}>
+      <span className={styles.sourceLabel}>Upstream Hub</span><b>{name}</b>
+    </div>}
     {connecting ? <>
-      <TextInput type="password" autoComplete="off" label="Connection string" placeholder="Paste a sample connection string"
+      <TextInput type="password" autoComplete="off" label="Connection string" placeholder="Paste a connection string"
         value={text} onChange={event => setText(event.currentTarget.value)}
-        error={text && !info ? 'Use an upload string from another Hub in this diagram.' : undefined} />
+        error={text && !info ? 'Enter a valid Hub connection string.' : undefined} />
+      {info && <div className={styles.review}>
+        <b>{info.address}</b><span>{info.read ? 'Upload & display' : 'Upload only'}</span>
+      </div>}
       <div className={styles.actions}>
-        <Button variant="subtle" onClick={() => { setConnecting(false); setText(''); }}>Cancel</Button>
+        <Button variant="subtle" onClick={close}>Cancel</Button>
         <Button disabled={!info} onClick={() => {
           if (!info) return;
-          connection.change(info.hub.id, info.display);
-          setText('');
-          setConnecting(false);
-        }}>{info ? 'Connect to ' + info.hub.name : 'Connect'}</Button>
+          draft.connectHub(info);
+          close();
+        }}>Connect</Button>
       </div>
     </> : <Button size="compact-sm" variant="light" onClick={() => setConnecting(true)}>+ Connect to a Hub</Button>}
+    {configured ? <details className={styles.advanced} open={!!error}>
+      <summary>Connection details</summary>
+      <Credentials draft={draft} />
+    </details> : !connecting && <Credentials draft={draft} />}
   </>;
 }
 
-function ConnectionRoles({ hubs, connection, draft }: { hubs: Hub[]; connection: Connection; draft: Draft }) {
-  const { display, source, chooseSource } = connection;
-  const canUpload = draft.collectorEnabled || draft.hubEnabled;
-  const send = draft.upstreamEnabled;
-  const name = hubs.find(hub => hub.id === connection.id)!.name;
-  const description = source === 'local' ? 'This Hub' : source === 'collector' ? 'Local Collector' : name;
+function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string; upstream: string }) {
+  const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, displayEnabled: display,
+    canReadUpstream: canRead, fields, saved } = draft;
+  const remote = draft.source === 'Hub';
+  const canDisplay = remote || host || (send ? canRead : collect);
+  const description = remote || (!host && send) ? upstream : host ? 'This Hub' : 'Local Collector';
+  const hubError = Object.keys(fields).some(key => key.startsWith('roles.hub'));
   return <>
+    <TextInput label="Node name" placeholder="This PC" value={draft.nodeName} error={fields['roles.nodeName']}
+      onChange={event => draft.setNodeName(event.currentTarget.value)} />
+    <label className={styles.toggle}>
+      <span>Collector<small>Collect usage on this PC.</small></span>
+      <SwitchButton role="switch" label="Collector" checked={collect ? 'true' : 'false'}
+        onClick={() => draft.setCollectorEnabled(!collect)} />
+    </label>
+    <label className={styles.toggle}>
+      <span>Hub<small>Accept usage from other devices.</small></span>
+      <SwitchButton role="switch" label="Hub" checked={host ? 'true' : 'false'}
+        onClick={() => draft.setHubEnabled(!host)} />
+    </label>
     <div className={styles.connection}>
       <label className={styles.toggle}>
-        <span>Usage upload<small>{canUpload ? 'Send usage to an upstream Hub.' : 'Enable Collector or Hub first.'}</small></span>
+        <span>Usage upload<small>{collect || host ? 'Send usage to an upstream Hub.' : 'Enable Collector or Hub first.'}</small></span>
         <SwitchButton role="switch" label="Usage upload" checked={send ? 'true' : 'false'}
-          disabled={!canUpload} onClick={() => draft.setUpstreamEnabled(!send)} />
+          disabled={!collect && !host} onClick={() => draft.setUpstreamEnabled(!send)} />
       </label>
-      {send && <Upstream hubs={hubs} connection={connection} />}
+      {send && <Upstream draft={draft} name={upstream} />}
     </div>
     <div className={styles.connection}>
       <label className={styles.toggle}>
-        <span>Display<small>{source ? (display ? 'Showing usage from ' : 'Show usage from ') + description + '.'
-          : send ? 'This connection only allows uploads.' : 'Enable Collector or Hub first.'}</small></span>
+        <span>Display<small>{canDisplay ? (display ? 'Showing usage from ' : 'Show usage from ') + description + '.'
+          : send ? 'Add a read token to view Hub totals.' : 'Enable Collector or Hub first.'}</small></span>
         <SwitchButton role="switch" label="Display" checked={display ? 'true' : 'false'}
-          disabled={!source} onClick={() => connection.setDisplay(!display)} />
+          disabled={!canDisplay} onClick={() => draft.setDisplayEnabled(!display)} />
       </label>
-      {display && chooseSource && <div>
+      {display && host && send && canRead && <div>
         <span className={styles.sourceLabel}>Display source</span>
-        <SegmentedControl fullWidth aria-label="Display source" value={source}
-          data={[{ value: 'local', label: 'This Hub' }, { value: 'upstream', label: 'Upstream Hub' }]}
-          onChange={value => connection.setLocal(value === 'local')} />
+        <SegmentedControl fullWidth aria-label="Display source" value={draft.source}
+          data={[{ value: 'Local', label: 'This Hub' }, { value: 'Hub', label: 'Upstream Hub' }]}
+          onChange={value => draft.setSource(value === 'Local' ? 'Local' : 'Hub')} />
       </div>}
     </div>
+    {host && <details className={styles.advanced} open={hubError}>
+      <summary>Advanced settings</summary>
+      <TextInput label="Hub name" description="Leave blank to use the node name." value={draft.hubName}
+        placeholder={title} error={fields['roles.hubName']} onChange={event => draft.setHubName(event.currentTarget.value)} />
+      <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
+        onChange={event => draft.setHubListen(event.currentTarget.value)} />
+      <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet}
+        value={draft.hubIngestToken} error={fields['roles.hubIngestToken']} onChange={draft.setHubIngestToken} />
+      <TokenField label="Hub read token" isSet={saved.roles?.hubReadTokenSet}
+        value={draft.hubReadToken} error={fields['roles.hubReadToken']} onChange={draft.setHubReadToken} />
+    </details>}
   </>;
 }
 
-const sections = { pc: 'This PC', read: 'Hub connection', relay: 'Hub' };
-
-function Inspector({ draft, target, title, connection, hubs, activeId, join, hubName, setHubName }: {
-  hubName: string; setHubName: (name: string) => void;
-  hubs: Hub[]; activeId: string; connection: Connection;
-  join: () => void; draft: Draft; target: keyof typeof sections; title: string;
-}) {
-  const { hubEnabled: host, collectorEnabled: collect } = draft;
-  const hub = hubs.find(item => item.id === activeId);
-  function changeRoles(collector: boolean, hubEnabled: boolean) {
-    draft.setCollectorEnabled(collector);
-    draft.setHubEnabled(hubEnabled);
-    if (!collector && !hubEnabled) {
-      draft.setUpstreamEnabled(false);
-      connection.setDisplay(false);
-    }
-  }
-  return <aside className={styles.inspector} aria-label={sections[target]}>
-    <div className={styles.panelHeader}>
-      <small>{sections[target]}</small><h3>{title}</h3>
-    </div>
-    <div className={styles.fields}>
-      {target === 'pc' && <>
-        <TextInput label="Node name" placeholder={sampleHost} value={draft.nodeName}
-          onChange={event => draft.setNodeName(event.currentTarget.value)} />
-        <label className={styles.toggle}>
-          <span>Collector<small>Collect usage on this PC.</small></span>
-          <SwitchButton role="switch" label="Collector" checked={collect ? 'true' : 'false'}
-            onClick={() => changeRoles(!collect, host)} />
-        </label>
-        <label className={styles.toggle}>
-          <span>Hub<small>Accept usage from other devices.</small></span>
-          <SwitchButton role="switch" label="Hub" checked={host ? 'true' : 'false'}
-            onClick={() => changeRoles(collect, !host)} />
-        </label>
-        <ConnectionRoles hubs={hubs.filter(item => item.id !== 'pc')} connection={connection} draft={draft} />
-      </>}
-      {hub && <Invite key={hub.address} hub={hub} join={join} />}
-      {hub && target !== 'relay' && <details className={styles.advanced}>
-        <summary>Advanced settings</summary>
-        {target === 'pc' ? <>
-          <TextInput label="Hub name" description="Leave blank to use the node name." value={hubName} placeholder={title}
-            onChange={event => setHubName(event.currentTarget.value)} />
-          <ServerFields draft={draft} />
-        </> : <HubCredentials draft={draft} target={target} />}
-      </details>}
-    </div>
-  </aside>;
-}
-
-// This entry uses the preview's cached snapshot. Edits stay in the settings draft.
-export function ConnectionCanvas() {
-  const draft = useSettingsDraft()!;
-  const { data } = useConnection(draft.saved.generation, false);
+function Canvas({ draft }: { draft: Draft }) {
+  const query = useConnection(draft.saved.generation, true);
+  const data = !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
-  const [selected, select] = useState<'pc' | 'read' | { relay: string }>('pc');
-  const [connected, setConnected] = useState('root');
-  const [displayEnabled, setDisplayEnabled] = useState(true);
-  const [preferLocal, setPreferLocal] = useState(draft.hubEnabled);
-  const [readAccess, setReadAccess] = useState<Record<string, boolean>>({});
-  const [joining, setJoining] = useState(false);
-  const [participants, setParticipants] = useState<Participant[]>([]);
-  const [hubName, setHubName] = useState(() => localStorage.getItem('connection-preview.hubName') ?? '');
-  useEffect(() => {
-    localStorage.setItem('connection-preview.nodeName', draft.nodeName.trim());
-    localStorage.setItem('connection-preview.hubName', hubName.trim());
-  }, [draft.nodeName, hubName]);
-  function edit(target: EditTarget | { relay: string }) {
-    setJoining(false);
-    select(typeof target === 'object' || target === 'read' ? target : 'pc');
-  }
-  const { upstreamEnabled: send, hubEnabled: host, collectorEnabled: collect } = draft;
-  const canRead = send && readAccess[connected] !== false;
-  const source = host && (preferLocal || !canRead) ? 'local' : canRead ? 'upstream'
-    : !send && collect ? 'collector' : undefined;
-  const display = displayEnabled && !!source;
-  const stream = display && source === 'upstream';
-  const devices = data?.devices ?? [];
-  const local = devices.find(device => device.nodeId === draft.saved.roles?.nodeId);
-  const snapshot = data && {
-    ...data, hubId: remoteHubId,
-    devices: devices.filter(device => device !== local),
-    sendOK: send ? true : null,
-  };
-  const graph = connectionGraph({ ...draft, nodeName: draft.nodeName.trim() || sampleHost },
-    snapshot, false, participants);
+  const [selected, select] = useState<EditTarget>('pc');
+  const graph = connectionGraph(draft, data);
   const pc = graph.nodes.find(node => node.local)!;
-  for (const node of graph.nodes) {
-    if (node.edit === 'read') node.title = 'ubuntu-01';
-  }
-  pc.edit = 'pc';
-  pc.status = local?.status;
-  const parent = graph.nodes.find(node => node.id === connected)!;
-  if (draft.hubEnabled) pc.roles.Hub = draft.collectorEnabled ? local?.todayTokens ?? null : 0;
-  const height = cardHeight(pc);
-  if (collect) pc.roles.Collector = local?.todayTokens ?? null;
-  if (display) pc.roles.Display = stream ? parent.roles.Hub : host ? pc.roles.Hub : pc.roles.Collector;
-  else delete pc.roles.Display;
-  pc.y += (height - cardHeight(pc)) / 2;
-  graph.edges = graph.edges.filter(edge => edge.child !== pc);
-  if (send) graph.edges.push({ child: pc, parent, upload: true, stream: stream || undefined, offset: 0 });
-  for (const edge of graph.edges) {
-    if (edge.parent === pc && edge.stream) edge.child.roles.Display = pc.roles.Hub;
-  }
-  const target = typeof selected === 'object' ? 'relay' : selected;
-  const active = typeof selected === 'object' ? graph.nodes.find(node => node.id === selected.relay)!
-    : selected === 'pc' ? pc : graph.nodes.find(node => node.edit === selected)!;
-  const hubs = graph.nodes.filter(node => node.roles.Hub !== undefined).map(node => ({
-    id: node.id, name: node.local ? hubName.trim() || node.title : node.title,
-    uuid: node.local ? localHubId : node.edit === 'read' ? remoteHubId : officeHubId,
-    address: node.edit === 'read' ? draft.url
-      : node.local ? 'https://studio-hub.example.invalid' : 'https://' + node.title + '.example.invalid',
-  }));
+  const upstream = graph.nodes.find(node => node.edit === 'read');
+  const active = selected === 'read' && upstream ? upstream : pc;
+  const error = draft.errorFor('connection');
+  useEffect(() => {
+    if (error && Object.keys(draft.fields).some(key => /^roles\.(node|hub)/.test(key))) select('pc');
+  }, [error, draft.fields]);
   const header = <>
-    <h2>Connections</h2>
-    <span className={styles.sample}>Sample data</span>
-    <Button size="compact-sm" variant="light" onClick={() => setJoining(true)}>+ New device</Button>
+    <h2>Connection settings</h2>
+    <span>{draft.connectionDirty ? 'Preview' : data?.readOK === false && data.todayTokens != null
+      ? 'Today · Last known usage' : 'Today · Tokens'}</span>
+    <span className={flow.hint}>Scroll to zoom · Drag to pan</span>
     <ReplayFlow map={map} />
   </>;
   return <section className={flow.flow + ' ' + styles.canvas} aria-label="Connection settings">
     <div className={styles.layout}>
-      <div ref={map} className={flow.map + ' ' + styles.map}>
-        <NetworkMap key={participants.length} graph={graph} onEdit={edit} selected={joining ? undefined : active.id}
-          onHub={relay => edit({ relay })} header={header} preview={false} />
+      <div className={styles.diagram}>
+        <div ref={map} className={flow.map + ' ' + styles.map}>
+          <NetworkMap graph={graph} onEdit={select} selected={active.id} header={header} preview={draft.connectionDirty} />
+        </div>
+        <ConnectionStatus draft={draft} data={data} failed={query.isError} />
       </div>
-      {joining ? <Join hubs={hubs} name={'Device ' + (participants.length + 1)} connect={device => {
-        setParticipants([...participants, device]);
-        const hub = graph.nodes.find(node => node.id === device.hub)!;
-        edit(hub.edit ?? { relay: hub.id });
-      }} /> : <Inspector key={active.id + target} draft={draft} target={target} title={active.title}
-        connection={{
-          id: connected, display, source, chooseSource: host && canRead, setLocal: setPreferLocal,
-          setDisplay: setDisplayEnabled,
-          change: (id, granted) => {
-            setConnected(id);
-            if (granted !== undefined) setReadAccess({ ...readAccess, [id]: granted });
-          },
-        }}
-        hubName={hubName} setHubName={setHubName}
-        hubs={hubs} activeId={active.id} join={() => setJoining(true)} />}
+      <aside className={styles.inspector} aria-label={active.local ? 'This PC' : 'Hub connection'}>
+        <div className={styles.panelHeader}>
+          <small>{active.local ? 'This PC' : 'Hub connection'}</small><h3>{active.title}</h3>
+        </div>
+        <fieldset disabled={draft.saving}>
+          <div key={active.id} className={styles.fields}>
+            {active.local ? <LocalSettings draft={draft} title={pc.title} upstream={graph.upstreamName} />
+              : <><Credentials draft={draft} />
+                <Button variant="light" onClick={() => select('pc')}>Back to this PC</Button></>}
+          </div>
+        </fieldset>
+        <div className={styles.save}>
+          <ErrorNotice error={error} />
+          <Group justify="space-between" gap="xs">
+            <span role="status">{draft.connectionDirty ? 'Unsaved changes' : draft.done && 'Saved.'}</span>
+            <Button loading={draft.saving} onClick={draft.submitConnection}>Save</Button>
+          </Group>
+        </div>
+      </aside>
     </div>
   </section>;
+}
+
+export function ConnectionCanvas() {
+  const draft = useSettingsDraft();
+  return draft && <Canvas draft={draft} />;
 }

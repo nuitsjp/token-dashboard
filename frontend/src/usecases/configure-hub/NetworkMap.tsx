@@ -3,7 +3,7 @@ import { formatTokens } from '../../features/analytics/metrics';
 import { cardHeight, cardWidth, type Edge, type EditTarget, type Role, type GraphNode, type connectionGraph } from './connectionGraph';
 import styles from './ConnectionFlow.module.css';
 
-const actions = { pc: 'Edit this PC', server: 'Edit built-in Hub', read: 'Edit Hub connection', send: 'Edit send destination' };
+const actions = { pc: 'Edit this PC', read: 'Edit Hub connection' };
 type Edit = (target: EditTarget) => void;
 
 const icons = {
@@ -21,11 +21,9 @@ function Icon({ name, size = 15 }: { name: keyof typeof icons; size?: number }) 
 }
 
 const roles: Role[] = ['Hub', 'Collector', 'Display'];
-type HubSelection = { selected?: string; onHub?: (id: string) => void };
-function Card({ item, onEdit, selected, onHub }: { item: GraphNode; onEdit: Edit } & HubSelection) {
+function Card({ item, onEdit, selected }: { item: GraphNode; onEdit: Edit; selected?: string }) {
   const { title, status, edit, local } = item;
   const hub = item.roles.Hub !== undefined;
-  const relay = !edit && hub && onHub;
   const active = roles.filter(role => item.roles[role] !== undefined);
   const detail = [status, local && title !== 'This PC' && 'This PC'].filter(Boolean).join(' · ');
   const label = [title, detail, ...active.map(role => role + ' ' + (item.roles[role]?.toLocaleString('en-US') ?? '—'))]
@@ -39,26 +37,19 @@ function Card({ item, onEdit, selected, onHub }: { item: GraphNode; onEdit: Edit
   const identity = <>
     <Icon name={hub ? 'server' : 'pc'} size={34} />
     <span><b>{title}</b>{detail && <small>{detail}</small>}</span>
-    {(edit || relay) && <Icon name="edit" size={13} />}
+    {edit && <Icon name="edit" size={13} />}
   </>;
   const content = <>
-    {edit === 'server' ? <button type="button" className={styles.identity} aria-label={actions.pc}
-      onClick={() => onEdit('pc')}>{identity}</button> : <span className={styles.identity}>{identity}</span>}
+    <span className={styles.identity}>{identity}</span>
     {active.map(role => {
       const value = item.roles[role];
-      const fields = <>
-        <span><Icon name={role} />{role}{role === 'Hub' && edit === 'server' && <Icon name="edit" size={12} />}</span>
+      return <span key={role} className={styles.role} data-role={role}>
+        <span><Icon name={role} />{role}</span>
         <strong>{value == null ? '—' : formatTokens(value)}</strong>
-      </>;
-      return role === 'Hub' && edit === 'server'
-        ? <button key={role} type="button" className={styles.role} data-role={role} aria-label={actions.server}
-          onClick={() => onEdit('server')}>{fields}</button>
-        : <span key={role} className={styles.role} data-role={role}>{fields}</span>;
+      </span>;
     })}
   </>;
-  if (relay) return <button type="button" {...props} aria-label={'Manage tokens for ' + title}
-    aria-description={label} onClick={() => relay(item.id)}>{content}</button>;
-  return edit && edit !== 'server' ? <button type="button" {...props} aria-label={actions[edit]} aria-description={label}
+  return edit ? <button type="button" {...props} aria-label={actions[edit]} aria-description={label}
     onClick={() => onEdit(edit)}>{content}</button> : <div {...props}>{content}</div>;
 }
 
@@ -100,26 +91,17 @@ function Wire({ edge, preview, prefix }: { edge: Edge; preview: boolean; prefix:
   const cy = child.y + cardHeight(child) / 2;
   const py = parent.y + cardHeight(parent) / 2 + offset;
   const [y, bottom] = forward ? [cy, py] : [py, cy];
-  let path = `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`;
-  let cut = { x: mid, y: (y + bottom) / 2, dx: end - x, dy: 2 * (bottom - y) };
-  if (child.local && child.x - parent.x > 2 * cardWidth) {
-    const from = parent.x + cardWidth - 24;
-    const to = child.x + cardWidth / 2;
-    const fromY = parent.y + cardHeight(parent) + (start ? 17 : 5);
-    const toY = child.y + cardHeight(child) + (finish ? 17 : 5);
-    const lane = Math.max(fromY + 14, toY + 12);
-    cut = { x: (from + 16 + to - 32) / 2, y: lane, dx: 1, dy: 0 };
-    path = `M${from} ${fromY} Q${from} ${lane} ${from + 16} ${lane} H${to - 32} Q${to} ${lane} ${to} ${toY}`;
-  }
+  const path = `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`;
+  const cut = { x: mid, y: (y + bottom) / 2, dx: end - x, dy: 2 * (bottom - y) };
   const colors = { upload: mint, stream: violet, error };
-  const pending = !preview && (upload === null || stream === null);
+  const pending = !(preview && child.local) && (upload === null || stream === null);
   return <g className={styles.wire} opacity={pending ? .68 : 1}>
     {start && finish && <Cut id={id} {...cut}
       start={colors[start]} end={colors[finish]} />}
     <path d={path} fill="none" strokeWidth="4.25" strokeLinecap="round" strokeDasharray={pending ? '5 7' : undefined}
       markerStart={start && `url(#${prefix}-${start})`} markerEnd={finish && `url(#${prefix}-${finish})`}
       stroke={start && finish ? `url(#${id})` : colors[(start ?? finish)!]} />
-    {[stream, upload].map((result, index) => (result || (preview && result === null)) &&
+    {[stream, upload].map((result, index) => (result || (preview && child.local && result === null)) &&
       <path key={index} className={styles.pulse} d={path} pathLength="1"
         style={{ animationDirection: (index === 1) === forward ? 'normal' : 'reverse',
           animationDelay: index === 1 ? '40ms' : '840ms' }} />)}
@@ -145,9 +127,10 @@ function zoom(view: View, factor: number, x: number, y: number, min: number) {
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-export function NetworkMap({ graph, onEdit, header, preview, selected, onHub }: {
+export function NetworkMap({ graph, onEdit, header, preview, selected }: {
   graph: ReturnType<typeof connectionGraph>; onEdit: Edit; header: ReactNode; preview: boolean;
-} & HubSelection) {
+  selected?: string;
+}) {
   const prefix = useId();
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -216,7 +199,7 @@ export function NetworkMap({ graph, onEdit, header, preview, selected, onHub }: 
           {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id}
             edge={edge} prefix={prefix} preview={preview} />)}
         </svg>
-        {graph.nodes.map(item => <Card key={item.id} item={item} onEdit={onEdit} selected={selected} onHub={onHub} />)}
+        {graph.nodes.map(item => <Card key={item.id} item={item} onEdit={onEdit} selected={selected} />)}
       </div>
     </div>
     {graph.edges.length > 0 && <Legend prefix={prefix} />}

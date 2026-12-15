@@ -50,8 +50,9 @@ for (const scenario of cases) {
         server = await startServer(dataDir, scenario.port, env);
         await page.goto(server.url);
         await page.getByRole('link', { name: 'Connection', exact: true }).click();
-        await page.getByRole('button', { name: 'All devices', exact: true }).click();
+        await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
         await page.getByLabel('Hub URL').fill(hub.url);
+        await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
         await page.getByLabel(/Read token/).fill('fallback-e2e-token');
         await page.getByRole('button', { name: 'Save', exact: true }).click();
         await expect(page.getByText('Saved.', { exact: true })).toBeVisible();

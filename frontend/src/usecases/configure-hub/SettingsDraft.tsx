@@ -25,38 +25,34 @@ function hubURL(value: string) {
   return value.trim().replace(/\/$/, '');
 }
 
-function preferSharedHub(view: View) {
-  // Once both URLs are configured, only the user's choice links them.
-  return !view.url || !view.roles?.upstreamUrl || view.roles.useDisplayHub;
-}
-
 function useDraft(saved: View) {
   const save = useSaveSettings();
-  const [source, setSource] = useState(saved.source || 'Local');
-  const [url, setURL] = useState(saved.url);
+  const [preferLocal, setPreferLocal] = useState(saved.source === 'Local' && !!saved.roles?.hubEnabled);
+  const [displayRequested, setDisplayRequested] = useState(saved.roles?.displayEnabled ?? true);
+  const [hubName, setHubName] = useState(saved.roles?.hubName ?? '');
   const [token, setToken] = useState('');
 
-  // Independent Node & Sync role drafts on Connection page.
   const [collectorEnabled, setCollectorEnabled] = useState(saved.roles?.collectorEnabled ?? true);
-  const [collectLimits, setCollectLimits] = useState(saved.roles?.collectLimits ?? true);
-  const [nodeId, setNodeId] = useState(saved.roles?.nodeId ?? '');
+  const collectLimits = saved.roles?.collectLimits ?? true;
+  const nodeId = saved.roles?.nodeId ?? '';
   const [nodeName, setNodeName] = useState(saved.roles?.nodeName ?? '');
   const [hubEnabled, setHubEnabled] = useState(saved.roles?.hubEnabled ?? false);
-  const [hubId, setHubId] = useState(saved.roles?.hubId ?? '');
+  const hubId = saved.roles?.hubId ?? '';
   const [hubListen, setHubListen] = useState(saved.roles?.hubListen || '0.0.0.0:17321');
   const [hubIngestToken, setHubIngestToken] = useState('');
   const [hubReadToken, setHubReadToken] = useState('');
   const [upstreamEnabled, setUpstreamEnabled] = useState(saved.roles?.upstreamEnabled ?? false);
-  const [upstreamUrl, setUpstreamUrl] = useState(saved.roles?.upstreamUrl ?? '');
+  const [upstreamUrl, setUpstreamUrl] = useState(saved.roles?.upstreamUrl || saved.url);
   const [upstreamToken, setUpstreamToken] = useState('');
-  // Offer a single URL on first setup, but never silently redirect a configured sender.
-  const [useDisplayHub, setUseDisplayHub] = useState(preferSharedHub(saved));
-  const sameURL = !!url.trim() && hubURL(url) === hubURL(upstreamUrl);
-  // In Local mode keep the preference only for the saved pair, never a hidden display edit.
-  const shared = source === 'Hub' && useDisplayHub;
-  const sharePreference = shared || (useDisplayHub && !!saved.url && hubURL(upstreamUrl) === saved.url);
-  const destination = shared ? url : upstreamUrl;
-  const destinationChanged = hubURL(destination) !== (saved.roles?.upstreamUrl ?? '');
+  const destinationChanged = hubURL(upstreamUrl) !== hubURL(saved.roles?.upstreamUrl || saved.url);
+  const canReadUpstream = !!token.trim() || (saved.tokenSet && hubURL(upstreamUrl) === hubURL(saved.url));
+  // A saved read-only session can keep displaying until the user changes its roles.
+  const readOnly = saved.source === 'Hub' && !saved.roles?.upstreamEnabled && !upstreamEnabled &&
+    !hubEnabled && !collectorEnabled && displayRequested;
+  const upstreamDisplay = upstreamEnabled && canReadUpstream && (!hubEnabled || !preferLocal);
+  const displayEnabled = displayRequested && (readOnly || upstreamDisplay || hubEnabled || (!upstreamEnabled && collectorEnabled));
+  const source = displayEnabled && (readOnly || upstreamDisplay) ? 'Hub' : 'Local';
+  const url = upstreamUrl;
 
   const [pending, setPending] = useState<DisplayChange>({});
   const [done, setDone] = useState(false);
@@ -64,32 +60,34 @@ function useDraft(saved: View) {
 
   const rolesDirty =
     collectorEnabled !== (saved.roles?.collectorEnabled ?? true) ||
-    collectLimits !== (saved.roles?.collectLimits ?? true) ||
-    nodeId !== (saved.roles?.nodeId ?? '') ||
+    displayEnabled !== (saved.roles?.displayEnabled ?? true) ||
     nodeName !== (saved.roles?.nodeName ?? '') ||
     hubEnabled !== (saved.roles?.hubEnabled ?? false) ||
-    hubId !== (saved.roles?.hubId ?? '') ||
+    hubName !== (saved.roles?.hubName ?? '') ||
     hubListen !== (saved.roles?.hubListen || '0.0.0.0:17321') ||
     hubIngestToken !== '' ||
     hubReadToken !== '' ||
     upstreamEnabled !== (saved.roles?.upstreamEnabled ?? false) ||
-    (upstreamEnabled && (
-      sharePreference !== (saved.roles?.useDisplayHub ?? false) ||
-      destination !== (saved.roles?.upstreamUrl ?? '') ||
-      upstreamToken !== ''
-    ));
+    (upstreamEnabled && (destinationChanged || upstreamToken !== '' || token !== ''));
 
-  const connectionDirty = source !== (saved.source || 'Local') || (source === 'Hub' && (url !== saved.url || token !== '')) || rolesDirty;
+  const connectionDirty = source !== (saved.source || 'Local') || rolesDirty ||
+    (readOnly && (destinationChanged || token !== ''));
   useDraftDirty(connectionDirty);
   const edit = <T,>(set: (value: T) => void) => (value: T) => { set(value); setDone(false); };
-  function changeDestination(next: string) {
-    if (next !== destination) setUpstreamToken('');
+  function changeRoles(collect: boolean, host: boolean) {
+    setCollectorEnabled(collect);
+    setHubEnabled(host);
+    if (!collect && !host) {
+      setUpstreamEnabled(false);
+      setDisplayRequested(false);
+    }
   }
 
   async function submitConnection() {
     setDone(false);
     setFailed(null);
     const roles: RolesSave | undefined = rolesDirty || upstreamEnabled ? {
+      displayEnabled, hubName,
       collectorEnabled,
       collectLimits,
       nodeId,
@@ -100,8 +98,8 @@ function useDraft(saved: View) {
       hubIngestToken: hubEnabled ? hubIngestToken : '',
       hubReadToken: hubEnabled ? hubReadToken : '',
       upstreamEnabled,
-      useDisplayHub: sharePreference,
-      upstreamUrl: shared ? '' : upstreamUrl,
+      useDisplayHub: false,
+      upstreamUrl,
       upstreamToken: upstreamEnabled ? upstreamToken : '',
     } : undefined;
     try {
@@ -113,20 +111,17 @@ function useDraft(saved: View) {
         presentation: saved.presentation,
         roles,
       });
-      setSource(view.source || 'Local');
-      setURL(view.url);
+      setPreferLocal(view.source === 'Local' && !!view.roles?.hubEnabled);
       setToken('');
       if (view.roles) {
         setCollectorEnabled(view.roles.collectorEnabled);
-        setCollectLimits(view.roles.collectLimits);
-        setNodeId(view.roles.nodeId);
+        setDisplayRequested(view.roles.displayEnabled);
         setNodeName(view.roles.nodeName);
         setHubEnabled(view.roles.hubEnabled);
-        setHubId(view.roles.hubId);
+        setHubName(view.roles.hubName);
         setHubListen(view.roles.hubListen);
         setUpstreamEnabled(view.roles.upstreamEnabled);
-        setUpstreamUrl(view.roles.upstreamUrl);
-        setUseDisplayHub(preferSharedHub(view));
+        setUpstreamUrl(view.roles.upstreamUrl || view.url);
       }
       setHubIngestToken('');
       setHubReadToken('');
@@ -180,25 +175,30 @@ function useDraft(saved: View) {
     saved, source, url, token, connectionDirty, done,
     collectorEnabled, collectLimits, nodeId, nodeName,
     hubEnabled, hubId, hubListen, hubIngestToken, hubReadToken,
-    upstreamEnabled, upstreamUrl, upstreamToken, shared, destinationChanged,
-    sameHub: source === 'Hub' && (shared || sameURL),
-    setCollectorEnabled: edit(setCollectorEnabled),
-    setCollectLimits: edit(setCollectLimits),
-    setNodeId: edit(setNodeId),
+    upstreamEnabled, upstreamUrl, upstreamToken, destinationChanged, canReadUpstream, displayEnabled, hubName,
+    sameHub: source === 'Hub' && upstreamEnabled,
+    setCollectorEnabled: edit((value: boolean) => changeRoles(value, hubEnabled)),
     setNodeName: edit(setNodeName),
-    setHubEnabled: edit(setHubEnabled),
-    setHubId: edit(setHubId),
+    setHubEnabled: edit((value: boolean) => changeRoles(collectorEnabled, value)),
+    setHubName: edit(setHubName),
+    setDisplayEnabled: edit(setDisplayRequested),
     setHubListen: edit(setHubListen),
     setHubIngestToken: edit(setHubIngestToken),
     setHubReadToken: edit(setHubReadToken),
     setUpstreamEnabled: edit(setUpstreamEnabled),
-    setUseDisplayHub: edit((value: boolean) => {
-      changeDestination(value ? url : upstreamUrl);
-      setUseDisplayHub(value);
-    }),
     setUpstreamUrl: edit((value: string) => {
-      changeDestination(value);
+      if (hubURL(value) !== hubURL(upstreamUrl)) {
+        setUpstreamToken('');
+        setToken('');
+      }
       setUpstreamUrl(value);
+    }),
+    connectHub: edit((info: { address: string; send: string; read?: string }) => {
+      setUpstreamUrl(info.address);
+      setUpstreamToken(info.send);
+      setToken(info.read ?? '');
+      setDisplayRequested(!!info.read || hubEnabled);
+      setPreferLocal(!info.read);
     }),
     setUpstreamToken: edit(setUpstreamToken),
     display: pending.display ?? (saved.displayID || automatic),
@@ -209,19 +209,7 @@ function useDraft(saved: View) {
     awayMinutes: saved.awayMinutes,
     widget: currentWidget,
     notifications: currentNotifications,
-    setSource: edit((value: string) => {
-      if (source === 'Local' && value === 'Hub' && url && upstreamUrl && !sameURL) {
-        setUseDisplayHub(false);
-      } else if (upstreamEnabled && value === 'Local' && shared && !upstreamUrl) {
-        setUpstreamUrl(url);
-      } else if (upstreamEnabled && value === 'Hub' && useDisplayHub && !url) {
-        setURL(upstreamUrl);
-      } else {
-        changeDestination(value === 'Hub' && useDisplayHub ? url : upstreamUrl);
-      }
-      setSource(value);
-    }),
-    setURL: edit((value: string) => { if (shared) changeDestination(value); setURL(value); }),
+    setSource: edit((value: string) => setPreferLocal(value === 'Local')),
     setToken: edit(setToken),
     setDisplay: (display: string) => void applyDisplay({ display }),
     setStyle: (style: string) => void applyDisplay({ style }),

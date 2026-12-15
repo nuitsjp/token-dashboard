@@ -92,7 +92,7 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       await page.getByRole('textbox', { name: 'Display style' }).click();
       await page.getByRole('option', { name: 'Bars', exact: true }).click();
       await page.getByRole('link', { name: 'Connection' }).click();
-      await expect(page.getByRole('button', { name: 'This PC only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('switch', { name: 'Collector', exact: true })).toHaveAttribute('aria-checked', 'true');
       await page.getByRole('link', { name: 'Display' }).click();
       // Local data can arrive before navigation finishes. Inspect the actual
       // startup frame for the waiting state, then check the live preview below.
@@ -140,14 +140,20 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
 
     await test.step('手順6', async () => {
       await page.getByRole('link', { name: 'Connection' }).click();
-      await page.getByRole('button', { name: 'All devices', exact: true }).click();
+      await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
       await page.getByLabel('Hub URL').fill(hub.url);
+      await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill('e2e-hub-token');
+      await page.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByText('Saved.')).toBeVisible();
+      await expect.poll(() => hub.streams(), { timeout: 10_000 }).toBeGreaterThan(0);
+      // Uploading still needs local collection. Turn off the last producer to stop it.
+      await page.getByRole('switch', { name: 'Collector', exact: true }).click();
+      await expect(page.getByRole('switch', { name: 'Usage upload', exact: true })).toBeDisabled();
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await page.getByRole('link', { name: 'Display' }).click();
       await expect.poll(() => tokscale!.running(), { timeout: 5_000 }).toBe(false);
-      await expect.poll(() => hub.streams(), { timeout: 10_000 }).toBeGreaterThan(0);
       const stoppedAt = Date.now();
       await page.waitForTimeout(poll * 2);
       expect([...tokscale!.runs('graph --no-spinner'), ...tokscale!.runs('usage --json')].filter(run => run.end >= stoppedAt)).toEqual([]);

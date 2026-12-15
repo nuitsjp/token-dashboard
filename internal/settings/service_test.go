@@ -175,7 +175,7 @@ func TestSaveEncryptsAndKeepsTokenWhenBlank(t *testing.T) {
 	if _, err := s.Save(SaveRequest{Source: "Hub", URL: "https://hub.example.com", Token: "first-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Save(SaveRequest{Source: "Hub", URL: "https://other.example.com"}); err != nil {
+	if _, err := s.Save(SaveRequest{Source: "Hub", URL: "https://hub.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -188,7 +188,7 @@ func TestSaveEncryptsAndKeepsTokenWhenBlank(t *testing.T) {
 		}
 	}
 	_, conn, err := s.read()
-	if err != nil || conn != (connection{URL: "https://other.example.com", Token: "first-secret"}) {
+	if err != nil || conn != (connection{URL: "https://hub.example.com", Token: "first-secret"}) {
 		t.Fatalf("connection = %+v, %v", conn, err)
 	}
 	if view, _ := s.Get(); !view.TokenSet || view.DisplayID != "" {
@@ -198,7 +198,7 @@ func TestSaveEncryptsAndKeepsTokenWhenBlank(t *testing.T) {
 
 func TestSharedHubKeepsSeparateTokensAndPinsForwardingDestination(t *testing.T) {
 	s, path := newService(t, &[]turzx.Device{})
-	roles := &RolesSave{UpstreamEnabled: true, UseDisplayHub: true, UpstreamURL: "https://unused.example.com"}
+	roles := &RolesSave{CollectorEnabled: true, DisplayEnabled: true, UpstreamEnabled: true, UseDisplayHub: true, UpstreamURL: "https://unused.example.com"}
 	req := SaveRequest{Source: "Hub", URL: "https://one.example.com/", Token: "read-one", Roles: roles}
 	if fieldErrors(t, mustFail(t, s, req))["roles.upstreamToken"] == "" {
 		t.Fatal("a read token cannot replace the ingest token")
@@ -240,6 +240,7 @@ func TestSharedHubKeepsSeparateTokensAndPinsForwardingDestination(t *testing.T) 
 	if err != nil || independent.Roles.UseDisplayHub || independent.Roles.UpstreamURL != req.URL {
 		t.Fatalf("an explicitly separate URL must stay separate even when equal: %v", err)
 	}
+	roles.DisplayEnabled = false
 	if _, err := reopened.Save(SaveRequest{Source: "Local", Roles: roles}); err != nil {
 		t.Fatal(err)
 	}
@@ -252,10 +253,11 @@ func TestSharedHubKeepsSeparateTokensAndPinsForwardingDestination(t *testing.T) 
 func TestLocalForwardingRetainsSharingOnlyForTheSavedDisplayHub(t *testing.T) {
 	s, path := newService(t, &[]turzx.Device{})
 	const url = "https://one.example.com"
-	roles := &RolesSave{UpstreamEnabled: true, UseDisplayHub: true, UpstreamToken: "send"}
+	roles := &RolesSave{CollectorEnabled: true, DisplayEnabled: true, UpstreamEnabled: true, UseDisplayHub: true, UpstreamToken: "send"}
 	if _, err := s.Save(SaveRequest{Source: "Hub", URL: url, Token: "read", Roles: roles}); err != nil {
 		t.Fatal(err)
 	}
+	roles.DisplayEnabled = false
 	roles.UpstreamToken, roles.UpstreamURL = "", url+"/"
 	local := SaveRequest{Source: "Local", URL: "https://unsaved.example.com", Roles: roles}
 	if _, err := s.Save(local); err != nil {
@@ -297,7 +299,7 @@ func TestExistingForwardingPairSurvivesConnectionEdits(t *testing.T) {
 		t.Fatalf("matching destinations were not recognized: %v", err)
 	}
 	req.Token = ""
-	req.Roles = &RolesSave{UpstreamEnabled: true, UseDisplayHub: true}
+	req.Roles = &RolesSave{CollectorEnabled: true, DisplayEnabled: true, UpstreamEnabled: true, UseDisplayHub: true}
 	if _, err := s.Save(req); err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +437,7 @@ func TestOnlyANewSourceOrConnectionRestartsReading(t *testing.T) {
 	if sources != 1 || styles != 1 {
 		t.Fatalf("same style again: restarts = %d, style changes = %d", sources, styles)
 	}
-	hub.URL = "https://other.example.com"
+	hub.URL, hub.Token = "https://other.example.com", "new-secret"
 	save(hub)
 	if sources != 2 {
 		t.Fatalf("a new connection restarted reading %d times", sources)
