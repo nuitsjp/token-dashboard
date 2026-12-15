@@ -15,7 +15,6 @@ export type GraphNode = {
   title: string;
   status?: string;
   local?: boolean;
-  uploadControl?: { enabled: boolean; toggle: () => void };
   edit?: EditTarget;
   roles: Partial<Record<Role, number | null>>;
   children: GraphNode[];
@@ -35,14 +34,14 @@ export type Edge = {
 
 export const cardWidth = 206;
 const column = cardWidth + 86;
-export const cardHeight = (item: GraphNode) => 74 + 30 * Object.keys(item.roles).length + (item.uploadControl ? 40 : 0);
+export const cardHeight = (item: GraphNode) => 74 + 30 * Object.keys(item.roles).length;
 
 function node(id: string, title: string, edit?: EditTarget): GraphNode {
   return { id, title, edit, roles: {}, children: [], x: 0, y: 0 };
 }
 
 export function connectionGraph(draft: Draft, data: NetworkConnection | undefined, example: boolean,
-  uploadControl?: GraphNode['uploadControl'], participants: Participant[] = []) {
+  participants: Participant[] = []) {
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, sameHub } = draft;
   const remote = draft.source === 'Hub';
   const localOnly = !remote && !host;
@@ -51,7 +50,6 @@ export function connectionGraph(draft: Draft, data: NetworkConnection | undefine
   const devices = data?.devices ?? [];
   const pc = node('pc', draft.nodeName || (host && draft.hubId) || draft.nodeId || 'This PC', host ? 'server' : 'pc');
   pc.local = true;
-  pc.uploadControl = uploadControl;
   pc.roles.Display = total;
   if (host) pc.roles.Hub = remote ? null : total;
   if (localOnly || collect) pc.roles.Collector = localOnly ? total : example ? 120 : null;

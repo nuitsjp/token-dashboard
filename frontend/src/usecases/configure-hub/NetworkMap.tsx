@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatTokens } from '../../features/analytics/metrics';
-import { SwitchButton } from '../../shared/SwitchButton';
 import { cardHeight, cardWidth, type Edge, type EditTarget, type Role, type GraphNode, type connectionGraph } from './connectionGraph';
 import styles from './ConnectionFlow.module.css';
 
@@ -43,7 +42,7 @@ function Card({ item, onEdit, selected, onHub }: { item: GraphNode; onEdit: Edit
     {(edit || relay) && <Icon name="edit" size={13} />}
   </>;
   const content = <>
-    {edit === 'server' || item.uploadControl ? <button type="button" className={styles.identity} aria-label={actions.pc}
+    {edit === 'server' ? <button type="button" className={styles.identity} aria-label={actions.pc}
       onClick={() => onEdit('pc')}>{identity}</button> : <span className={styles.identity}>{identity}</span>}
     {active.map(role => {
       const value = item.roles[role];
@@ -56,15 +55,10 @@ function Card({ item, onEdit, selected, onHub }: { item: GraphNode; onEdit: Edit
           onClick={() => onEdit('server')}>{fields}</button>
         : <span key={role} className={styles.role} data-role={role}>{fields}</span>;
     })}
-    {item.uploadControl && <label className={styles.upload}>
-      Usage upload
-      <SwitchButton role="switch" label="Usage upload" checked={item.uploadControl.enabled ? 'true' : 'false'}
-        onClick={item.uploadControl.toggle} />
-    </label>}
   </>;
   if (relay) return <button type="button" {...props} aria-label={'Manage tokens for ' + title}
     aria-description={label} onClick={() => relay(item.id)}>{content}</button>;
-  return edit && edit !== 'server' && !item.uploadControl ? <button type="button" {...props} aria-label={actions[edit]} aria-description={label}
+  return edit && edit !== 'server' ? <button type="button" {...props} aria-label={actions[edit]} aria-description={label}
     onClick={() => onEdit(edit)}>{content}</button> : <div {...props}>{content}</div>;
 }
 
@@ -107,18 +101,20 @@ function Wire({ edge, preview, prefix }: { edge: Edge; preview: boolean; prefix:
   const py = parent.y + cardHeight(parent) / 2 + offset;
   const [y, bottom] = forward ? [cy, py] : [py, cy];
   let path = `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`;
-  if (child.uploadControl && down && !up && child.x - parent.x > 2 * cardWidth) {
+  let cut = { x: mid, y: (y + bottom) / 2, dx: end - x, dy: 2 * (bottom - y) };
+  if (child.local && child.x - parent.x > 2 * cardWidth) {
     const from = parent.x + cardWidth - 24;
     const to = child.x + cardWidth / 2;
-    const fromY = parent.y + cardHeight(parent) + 5;
-    const toY = child.y + cardHeight(child) + 17;
+    const fromY = parent.y + cardHeight(parent) + (start ? 17 : 5);
+    const toY = child.y + cardHeight(child) + (finish ? 17 : 5);
     const lane = Math.max(fromY + 14, toY + 12);
+    cut = { x: (from + 16 + to - 32) / 2, y: lane, dx: 1, dy: 0 };
     path = `M${from} ${fromY} Q${from} ${lane} ${from + 16} ${lane} H${to - 32} Q${to} ${lane} ${to} ${toY}`;
   }
   const colors = { upload: mint, stream: violet, error };
   const pending = !preview && (upload === null || stream === null);
   return <g className={styles.wire} opacity={pending ? .68 : 1}>
-    {start && finish && <Cut id={id} x={mid} y={(y+bottom)/2} dx={end-x} dy={2*(bottom-y)}
+    {start && finish && <Cut id={id} {...cut}
       start={colors[start]} end={colors[finish]} />}
     <path d={path} fill="none" strokeWidth="4.25" strokeLinecap="round" strokeDasharray={pending ? '5 7' : undefined}
       markerStart={start && `url(#${prefix}-${start})`} markerEnd={finish && `url(#${prefix}-${finish})`}

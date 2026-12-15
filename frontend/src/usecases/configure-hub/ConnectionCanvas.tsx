@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, NativeSelect, TextInput } from '@mantine/core';
+import { Button, NativeSelect, TextInput } from '@mantine/core';
 import { localHubId, remoteHubId, officeHubId, upstreamHubId, sampleHost } from './previewIdentity';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
@@ -45,10 +45,11 @@ function DisplaySource({ hubs, value, change }: {
 
 const sections = { pc: 'This PC', read: 'Hub connection', send: 'Upload destination', relay: 'Hub' };
 
-function Inspector({ draft, target, title, edit, hubs, activeId, join, hubName, setHubName, display, setDisplay }: {
+function Inspector({ draft, target, title, upload, setUpload, hubs, activeId, join, hubName, setHubName, display, setDisplay }: {
   hubName: string; setHubName: (name: string) => void;
   hubs: Hub[]; activeId: string; display: string; setDisplay: (id: string) => void;
-  join: () => void; draft: Draft; target: keyof typeof sections; title: string; edit: (target: EditTarget) => void;
+  join: () => void; draft: Draft; target: keyof typeof sections; title: string;
+  upload: string; setUpload: (id: string) => void;
 }) {
   const { hubEnabled: host, collectorEnabled: collect } = draft;
   const hub = hubs.find(item => item.id === activeId);
@@ -72,6 +73,17 @@ function Inspector({ draft, target, title, edit, hubs, activeId, join, hubName, 
             draft.setHubEnabled(!host);
           }} />
         </label>
+        <div className={styles.upload}>
+          <label className={styles.toggle}>
+            <span>Usage upload<small>Send usage to another Hub.</small></span>
+            <SwitchButton role="switch" label="Usage upload" checked={draft.upstreamEnabled ? 'true' : 'false'}
+              onClick={() => draft.setUpstreamEnabled(!draft.upstreamEnabled)} />
+          </label>
+          {draft.upstreamEnabled && <NativeSelect aria-label="Upload destination" value={upload}
+            data={[...hubs.filter(item => item.id !== 'pc' && item.id !== 'send')
+              .map(item => ({ value: item.id, label: item.name })), { value: 'send', label: 'backup-01' }]}
+            onChange={event => setUpload(event.currentTarget.value)} />}
+        </div>
         <DisplaySource hubs={hubs.filter(item => item.id !== 'send')} value={display} change={setDisplay} />
       </>}
       {hub && <Invite key={hub.address} hub={hub} join={join} />}
@@ -81,14 +93,7 @@ function Inspector({ draft, target, title, edit, hubs, activeId, join, hubName, 
           <TextInput label="Hub name" description="Leave blank to use the node name." value={hubName} placeholder={title}
             onChange={event => setHubName(event.currentTarget.value)} />
           <ServerFields draft={draft} />
-        </> : <>
-          <HubCredentials draft={draft} target={target} />
-          {draft.upstreamEnabled && <Checkbox label="Upload to ubuntu-01" checked={draft.shared}
-            onChange={event => {
-              draft.setUseDisplayHub(event.currentTarget.checked);
-              edit(event.currentTarget.checked ? 'read' : 'send');
-            }} />}
-        </>}
+        </> : <HubCredentials draft={draft} target={target} />}
       </details>}
     </div>
   </aside>;
@@ -100,6 +105,7 @@ export function ConnectionCanvas() {
   const { data } = useConnection(draft.saved.generation, false);
   const map = useRef<HTMLDivElement>(null);
   const [selected, select] = useState<Exclude<EditTarget, 'server'> | { relay: string }>('pc');
+  const [upload, setUpload] = useState('root');
   const [display, setDisplay] = useState(draft.hubEnabled ? 'pc' : 'root');
   const [joining, setJoining] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -112,7 +118,7 @@ export function ConnectionCanvas() {
     setJoining(false);
     select(target === 'server' ? 'pc' : target);
   }
-  const { upstreamEnabled: send, shared } = draft;
+  const { upstreamEnabled: send } = draft;
   const devices = data?.devices ?? [];
   const local = devices.find(device => device.nodeId === draft.saved.roles?.nodeId);
   const snapshot = data && {
@@ -120,14 +126,8 @@ export function ConnectionCanvas() {
     devices: devices.filter(device => device !== local),
     sendOK: send ? true : null,
   };
-  // Show the separate destination as soon as it is selected, before its URL is edited.
-  const graph = connectionGraph({ ...draft, nodeName: draft.nodeName.trim() || sampleHost, sameHub: shared }, snapshot, false, {
-    enabled: send,
-    toggle: () => {
-      if (selected === 'send') select('pc');
-      draft.setUpstreamEnabled(!send);
-    },
-  }, participants);
+  const graph = connectionGraph({ ...draft, nodeName: draft.nodeName.trim() || sampleHost, sameHub: upload !== 'send' },
+    snapshot, false, participants);
   const pc = graph.nodes.find(node => node.local)!;
   for (const node of graph.nodes) {
     if (node.edit === 'read') node.title = 'ubuntu-01';
@@ -139,13 +139,11 @@ export function ConnectionCanvas() {
   if (draft.hubEnabled) pc.roles.Hub = draft.collectorEnabled ? local?.todayTokens ?? null : 0;
   const source = graph.nodes.find(node => node.id === display)!;
   pc.roles.Display = source.roles.Hub;
-  if (display !== 'root') {
-    graph.edges = graph.edges.filter(edge => {
-      if (edge.child !== pc || edge.parent.id !== 'root') return true;
-      delete edge.stream;
-      return edge.upload !== undefined;
-    });
-    if (source !== pc) graph.edges.push({ child: pc, parent: source, stream: true, offset: 0 });
+  graph.edges = graph.edges.filter(edge => edge.child !== pc);
+  for (const parent of graph.nodes) {
+    const sends = send && parent.id === upload;
+    const reads = parent === source && parent !== pc;
+    if (sends || reads) graph.edges.push({ child: pc, parent, upload: sends || undefined, stream: reads || undefined, offset: 0 });
   }
   for (const edge of graph.edges) {
     if (edge.parent === pc && edge.stream) edge.child.roles.Display = pc.roles.Hub;
@@ -176,7 +174,12 @@ export function ConnectionCanvas() {
         setParticipants([...participants, device]);
         const hub = graph.nodes.find(node => node.id === device.hub)!;
         edit(hub.edit ?? { relay: hub.id });
-      }} /> : <Inspector key={active.id + target} draft={draft} target={target} edit={edit} title={active.title}
+      }} /> : <Inspector key={active.id + target} draft={draft} target={target} title={active.title}
+        upload={upload} setUpload={id => {
+          setUpload(id);
+          draft.setUseDisplayHub(id === 'root');
+          draft.setUpstreamUrl(id === 'send' ? 'https://backup-01.example.invalid' : hubs.find(item => item.id === id)!.address);
+        }}
         hubName={hubName} setHubName={setHubName}
         hubs={hubs} activeId={active.id} display={display} setDisplay={setDisplay} join={() => setJoining(true)} />}
     </div>

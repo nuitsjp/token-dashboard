@@ -124,23 +124,9 @@
 .node[data-status=offline] { background: #1c212b; border: 1px dashed #748096; color: #c7d0df; }
 button.node:hover { border-color: #d1d9ef; }
 :where(.node) button { background: transparent; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; }
-.node button:not([role=switch]):hover { background: #ffffff10; border-radius: 6px; }
+.node button:hover { background: #ffffff10; border-radius: 6px; }
 .node[data-selected] { outline: 2px solid #c8baff; outline-offset: 3px; }
-.upload {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-top: 1px solid var(--edge);
-  padding-top: 9px;
-  margin-top: 3px;
-  font-weight: 550;
-  font-size: 14px;
-  cursor: pointer;
-}
-.upload button[aria-checked=true] { background: var(--mint); }
-.upload button[aria-checked=true]::after { background: #132a26; }
 .identity { display: flex; align-items: center; gap: 9px; height: 46px; padding-bottom: 9px; border-bottom: 1px solid var(--edge); margin-bottom: 4px; }
-.node:has(.upload) .identity { gap: 6px; }
 .identity > svg:first-child { color: var(--mint); padding: 6px; border-radius: 9px; background: #ffffff0b; }
 .node[data-kind=hub] .identity > svg:first-child { color: #97c7ff; }
 .node[data-kind=pc] .identity > svg:first-child { color: var(--lilac); }
