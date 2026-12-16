@@ -329,8 +329,11 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 				}
 			}
 		}
-		if updatedSec.UpstreamUpdateToken != "" && (updatedSec.UpstreamUpdateToken == token || updatedSec.UpstreamUpdateToken == conn.Token) {
-			fields["roles.upstreamUpdateToken"] = "Use a separate token for network updates."
+	}
+	for field, t := range map[string]string{"roles.hubUpdateToken": nextRolesSec.HubUpdateToken, "roles.upstreamUpdateToken": nextRolesSec.UpstreamUpdateToken} {
+		if t != "" && (strings.ContainsFunc(t, unicode.IsControl) || t == token || t == conn.Token ||
+			t == nextRolesSec.HubIngestToken || t == nextRolesSec.HubReadToken || t == nextRolesSec.UpstreamToken) {
+			fields[field] = "Use a separate update token without control characters."
 		}
 	}
 	if req.Widget != nil {

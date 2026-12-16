@@ -248,6 +248,9 @@ func (m *Manager) start(ctx context.Context, version, plan string) error {
 	m.approvedVersion = version
 	if !m.cfg.Parent {
 		accepted := m.begin(id, req)
+		if !accepted {
+			m.consent = ""
+		}
 		m.mu.Unlock()
 		if !accepted {
 			return errRejected
@@ -262,14 +265,18 @@ func (m *Manager) start(ctx context.Context, version, plan string) error {
 	reply := make(chan bool, 1)
 	m.response = reply
 	m.mu.Unlock()
+	var accepted bool
 	defer func() {
 		m.mu.Lock()
 		m.response = nil
+		if !accepted && m.consent == id {
+			m.consent = ""
+		}
 		m.mu.Unlock()
 	}()
 	select {
-	case ok := <-reply:
-		if ok {
+	case accepted = <-reply:
+		if accepted {
 			return nil
 		}
 	case <-ctx.Done():
@@ -280,7 +287,13 @@ func (m *Manager) start(ctx context.Context, version, plan string) error {
 }
 
 func (m *Manager) answer(id string, ok bool) {
-	if m.response != nil && id == m.consent {
+	if id != m.consent {
+		return
+	}
+	if !ok {
+		m.consent = ""
+	}
+	if m.response != nil {
 		select {
 		case m.response <- ok:
 		default:

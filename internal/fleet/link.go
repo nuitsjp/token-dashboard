@@ -61,7 +61,6 @@ func (l *Link) Close() {
 		m.parent = nil
 		m.upstream = inventory{}
 		m.answer(m.consent, false)
-		m.consent = ""
 	} else {
 		delete(m.children, l)
 		if m.parent != nil {
@@ -174,6 +173,9 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			m.upstream = inv
 			if inv.Job != nil {
 				m.answer(inv.Job.ID, true)
+				if !inv.Job.Running && m.consent == inv.Job.ID {
+					m.consent = ""
+				}
 			}
 			m.publish()
 		case rejectType:

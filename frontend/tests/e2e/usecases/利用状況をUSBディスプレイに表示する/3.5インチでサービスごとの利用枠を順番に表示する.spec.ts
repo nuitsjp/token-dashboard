@@ -222,10 +222,15 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
         expect(readFileSync(settingsFile).equals(before)).toBe(true);
       }
       await setPageInterval(3600);
-      const held = frame!;
+      // The 5-second interval runs in 500 ms here. The frame watcher can
+      // still hold the preceding page when a settings write completes.
+      const beforeHold = frame!.id;
+      await expect.poll(() => completed?.request.id).toBeGreaterThan(beforeHold);
+      const held = completed!.request;
       await setPageInterval(50);
-      await expect.poll(() => frame?.id).toBeGreaterThan(held.id);
-      expect(frame!.data.service!.key).toBe(held.data.service!.key);
+      const afterSave = frame!.id;
+      await expect.poll(() => completed?.request.id).toBeGreaterThan(afterSave);
+      expect(completed!.request.data.service!.key).toBe(held.data.service!.key);
       expect(file().cycleSeconds).toBe(37);
 
       const before = readFileSync(settingsFile), view = await rpc<View>(page, settingsGet);

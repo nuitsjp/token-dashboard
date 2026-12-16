@@ -389,11 +389,6 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 	if t := strings.TrimSpace(req.UpstreamUpdateToken); t != "" {
 		sec.UpstreamUpdateToken = t
 	}
-	for field, t := range map[string]string{"roles.hubUpdateToken": sec.HubUpdateToken, "roles.upstreamUpdateToken": sec.UpstreamUpdateToken} {
-		if t != "" && (strings.ContainsFunc(t, unicode.IsControl) || t == sec.HubIngestToken || t == sec.HubReadToken || t == sec.UpstreamToken) {
-			fields[field] = "Use a separate update token without control characters."
-		}
-	}
 	sec.UpdateURL = ""
 	if target != "" && (req.AllowRemoteUpdate || sec.UpstreamUpdateToken != "") {
 		if !hubwire.SecureURL(target) {

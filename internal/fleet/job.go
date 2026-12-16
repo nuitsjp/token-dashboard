@@ -231,6 +231,8 @@ func (m *Manager) route(id string, cmd command) bool {
 	}
 	m.lastID = id
 	m.installing = true
+	// The apply command may arrive before the coalesced job state.
+	m.answer(id, true)
 	m.consent = ""
 	go func() {
 		ctx, cancel := context.WithDeadline(m.ctx, deadline)
