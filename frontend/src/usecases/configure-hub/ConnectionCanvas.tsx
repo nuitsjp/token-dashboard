@@ -49,7 +49,7 @@ function Invite({ draft, local = false }: { draft: Draft; local?: boolean }) {
     }
   }
   return <div className={styles.connection}>
-    <b>Invite a device</b>
+    <b>Invite another device</b>
     {hint ? <small>{hint}</small> : <>
       <small className={styles.destination}>{address}</small>
       {canRead ? <SegmentedControl fullWidth size="xs" aria-label="Device access" disabled={copying}
@@ -229,7 +229,8 @@ function Canvas({ draft }: { draft: Draft }) {
     <div className={styles.layout}>
       <div className={styles.diagram}>
         <div ref={map} className={flow.map + ' ' + styles.map}>
-          <NetworkMap graph={graph} onEdit={select} selected={active.id} header={header} preview={draft.connectionDirty} />
+          <NetworkMap key={draft.saved.source} graph={graph} onEdit={select} selected={active.id}
+            header={header} preview={draft.connectionDirty} />
         </div>
         <ConnectionStatus draft={draft} data={data} failed={query.isError} />
       </div>
@@ -240,7 +241,11 @@ function Canvas({ draft }: { draft: Draft }) {
         <fieldset disabled={draft.saving}>
           <div key={active.id} className={styles.fields}>
             {active.local ? <LocalSettings draft={draft} title={pc.title} upstream={graph.upstreamName} />
-              : <><Invite key={String(draft.connectionDirty)} draft={draft} />
+              : <>
+                {!draft.connectionDirty && draft.displayOffHint && !draft.hubEnabled && <Text size="sm">
+                  Display is off on this PC. The map only shows the upload route. {draft.displayOffHint}
+                </Text>}
+                <Invite key={String(draft.connectionDirty)} draft={draft} />
                 <details className={styles.advanced} open={!!error}>
                   <summary>Connection details</summary>
                   <Credentials draft={draft} />

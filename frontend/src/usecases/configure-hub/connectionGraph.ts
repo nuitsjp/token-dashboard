@@ -37,7 +37,7 @@ function node(id: string, title: string, edit?: EditTarget): GraphNode {
 export function connectionGraph(draft: Draft, data?: Connection) {
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, displayEnabled: display } = draft;
   const stream = display && draft.source === 'Hub';
-  const remote = data?.source === 'Hub' && !draft.destinationChanged ? data : undefined;
+  const remote = stream && data?.source === 'Hub' && !draft.destinationChanged ? data : undefined;
   const local = data?.source === 'Local' ? data : undefined;
   const localDevices = data?.localDevices ?? local?.devices ?? [];
   const localTotal = data?.localTodayTokens ?? local?.todayTokens ?? null;

@@ -38,6 +38,34 @@ it('keeps the collector stopped when forwarding is enabled again', async () => {
   expect(save.mock.calls[0][0].roles).toMatchObject({ collectorEnabled: false, upstreamEnabled: true });
 });
 
+it('keeps Display off after restarting collection and upload until the user turns it on', async () => {
+  const draft = connection({ upstreamUrl: displayURL, allowRemoteUpdate: true });
+  act(() => draft.current.setCollectorEnabled(false));
+  expect(draft.current.upstreamEnabled).toBe(false);
+  expect(draft.current.displayEnabled).toBe(false);
+  act(() => draft.current.setCollectorEnabled(true));
+  act(() => draft.current.setUpstreamEnabled(true));
+  expect(draft.current.displayEnabled).toBe(false);
+  expect(draft.current.displayOffHint).toBeUndefined();
+  const saved = draft.current.saved;
+  save.mockResolvedValueOnce({ ...saved, source: 'Local', roles: { ...saved.roles, displayEnabled: false } });
+  act(() => draft.current.submitConnection());
+  await waitFor(() => expect(draft.current.displayOffHint).toContain('turn on Display and save'));
+  expect(save.mock.calls[0][0].roles).toMatchObject({ upstreamEnabled: true, displayEnabled: false, allowRemoteUpdate: true });
+  act(() => draft.current.setDisplayEnabled(true));
+  expect(draft.current.source).toBe('Hub');
+  expect(draft.current.displayOffHint).toBeDefined();
+  act(() => draft.current.submitConnection());
+  await waitFor(() => expect(draft.current.displayOffHint).toBeUndefined());
+});
+
+it('explains the missing prerequisite when Display cannot be turned on', () => {
+  const upload = connection({ displayEnabled: false, upstreamUrl: displayURL }, 'Local', '');
+  expect(upload.current.displayOffHint).toContain('read token');
+  const stopped = connection({ collectorEnabled: false, upstreamEnabled: false, displayEnabled: false }, 'Local');
+  expect(stopped.current.displayOffHint).toContain('Collector or Hub');
+});
+
 it('keeps one destination through a saved pause and an upstream URL edit', async () => {
   const draft = connection({ upstreamUrl: displayURL });
   const saved = draft.current.saved;

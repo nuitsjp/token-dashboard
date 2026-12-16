@@ -7,6 +7,7 @@ import { DesktopWidget, normalizeWidgetView } from '../../src/usecases/desktop-w
 const mocks = vi.hoisted(() => {
   const settings = {
     widget: { enabled: true, mode: 'compact', view: 'usage' },
+    displayOffHint: undefined as string | undefined,
   };
   const draft = {
     widget: settings.widget,
@@ -61,7 +62,7 @@ vi.mock('../../src/usecases/configure-hub/SettingsDraft', async () => {
   return {
     useSettingsDraft() {
       const [widget, setWidget] = useState(mocks.settings.widget);
-      return { widget, setWidget(change: Partial<typeof widget>) {
+      return { widget, displayOffHint: mocks.settings.displayOffHint, setWidget(change: Partial<typeof widget>) {
         mocks.draft.setWidget(change);
         setWidget({ ...widget, ...change });
       } };
@@ -71,7 +72,9 @@ vi.mock('../../src/usecases/configure-hub/SettingsDraft', async () => {
 
 function renderWidget() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={queryClient}><MantineProvider><DesktopWidget /></MantineProvider></QueryClientProvider>);
+  return render(<DesktopWidget />, {
+    wrapper: ({ children }) => <QueryClientProvider client={queryClient}><MantineProvider>{children}</MantineProvider></QueryClientProvider>,
+  });
 }
 
 describe('DesktopWidget compact views', () => {
@@ -79,9 +82,23 @@ describe('DesktopWidget compact views', () => {
 
   beforeEach(() => {
     mocks.settings.widget = { enabled: true, mode: 'compact', view: 'usage' };
+    mocks.settings.displayOffHint = undefined;
     mocks.draft.widget = mocks.settings.widget;
     mocks.draft.setWidget.mockClear();
     mocks.emit.mockClear();
+  });
+
+  it.each(['compact', 'theme'])('replaces cached %s data with the saved Display off instructions', async mode => {
+    mocks.settings.widget.mode = mode;
+    const { rerender } = renderWidget();
+    if (mode === 'compact') await screen.findByText('$0.95');
+    else await screen.findByAltText('Desktop widget theme preview');
+    mocks.settings.displayOffHint = 'Turn on Display in Connection.';
+    rerender(<DesktopWidget />);
+    expect(screen.getByText('Display off')).toBeVisible();
+    expect(screen.getByText(mocks.settings.displayOffHint)).toBeVisible();
+    expect(screen.queryByText(/waiting|\$0\.95/i)).not.toBeInTheDocument();
+    expect(screen.queryByAltText('Desktop widget theme preview')).not.toBeInTheDocument();
   });
 
   it.each(['compact', 'theme'])('opens the dashboard from the arrow and background in %s mode', async mode => {
