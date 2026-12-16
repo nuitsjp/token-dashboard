@@ -110,7 +110,7 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
     });
 
     await test.step('手順2', async () => {
-      state.stream = subscribe(baseUrl, readToken);
+      state.stream = subscribe(baseUrl, readToken, ingestToken);
       const snapshot = await state.stream.nextEvent(0);
       expect(snapshot.type).toBe('usage.snapshot');
       expect(snapshot.payload.hubId).toBe('home-ubuntu');
@@ -183,7 +183,7 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
     });
 
     await test.step('手順4', async () => {
-      const res = await push(baseUrl, ingestToken, {
+      const res = await state.stream!.push('same-link', {
           nodes: [{
             nodeId: 'home-win-a',
             updatedAt: '2026-12-11T12:00:00Z',
@@ -233,6 +233,11 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
     await test.step('受け入れ条件', async () => {
       expect(await rejectedStatus(baseUrl, 'X-Ingest-Authorization')).toBe(401);
       expect(await rejectedStatus(baseUrl, 'Authorization')).toBe(401);
+
+      expect(await state.stream!.push('read-only', {
+        nodes: [{ nodeId: 'forbidden', updatedAt: '2026-12-11T13:00:00Z', days: {} }],
+      })).toBe('unauthorized');
+      expect(existsSync(join(dataDir, 'hub', 'nodes', 'forbidden.json'))).toBe(false);
 
       const cycle = await push(baseUrl, ingestToken, {
           nodes: [{

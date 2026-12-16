@@ -27,17 +27,27 @@ interface UsageEvent {
   };
 }
 
-export function subscribe(base: string, readToken: string) {
-  const socket = new WebSocket(base + '/api/v1/ws', { headers: { Authorization: 'Bearer ' + readToken } });
+export function subscribe(base: string, readToken: string, ingestToken?: string) {
+  const socket = new WebSocket(base + '/api/v1/ws', { headers: {
+    Authorization: 'Bearer ' + readToken,
+    ...(ingestToken && { 'X-Ingest-Authorization': 'Bearer ' + ingestToken }),
+  } });
+  const receipts = new Map<string, string>();
   const events: UsageEvent[] = [];
   let error: Error | undefined;
   socket.on('error', err => { error = err; });
   socket.on('message', data => {
     const m = JSON.parse(data.toString());
-    if (m.type.startsWith('usage.')) events.push(m);
+    if (m.type === 'usage.result') receipts.set(m.id, m.payload.code);
+    else if (m.type === 'usage.snapshot' || m.type === 'usage.update') events.push(m);
   });
   return {
     events: () => events,
+    async push(id: string, payload: unknown) {
+      socket.send(JSON.stringify({ type: 'usage.push', id, payload }));
+      await expect.poll(() => receipts.get(id)).toBeDefined();
+      return receipts.get(id);
+    },
     async nextEvent(index: number, timeout = 10_000) {
       await expect.poll(() => {
         if (error) throw error;

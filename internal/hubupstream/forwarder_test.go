@@ -95,7 +95,12 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 			}
 			mu.Lock()
 			received = append(received, req)
+			lostReply := len(received) == 1
 			mu.Unlock()
+			// Drop the connection just after storing the initial history.
+			if lostReply {
+				return
+			}
 			if hubwire.Write(r.Context(), c, hubwire.Result, m.ID, hubwire.Receipt{Code: "accepted"}) != nil {
 				return
 			}
@@ -155,6 +160,9 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 	<-done
 
 	mu.Lock()
+	if len(received) < 3 || received[0].Nodes[0].Days["2026-12-10"].Tokens.Input != 100 || received[1].Nodes[0].Days["2026-12-10"].Tokens.Input != 100 {
+		t.Fatal("unacknowledged day was not replayed before the new day")
+	}
 	var mergedDays = map[string]int64{}
 	var lastVia []string
 	for _, batch := range received {
