@@ -86,7 +86,10 @@ func run(args []string) error {
 			return fmt.Errorf("device name: %w", err)
 		}
 	}
-	store.SetHost(hubstore.Host{NodeID: cfg.NodeID, NodeName: cfg.NodeName, HubName: cfg.NodeName})
+	store.SetHost(hubstore.Host{
+		NodeID: cfg.NodeID, NodeName: cfg.NodeName, HubName: cfg.NodeName,
+		CollectorEnabled: cfg.Collector.Enabled,
+	})
 
 	var col *collector.Collector
 	if cfg.Collector.Enabled {

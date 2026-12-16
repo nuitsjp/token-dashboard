@@ -15,6 +15,7 @@ import (
 
 // RolesView exposes the independent Collector / Built-in Hub / Upstream Link settings without secrets.
 type RolesView struct {
+	HubAddress        string `json:"hubAddress,omitempty"`
 	DisplayEnabled    bool   `json:"displayEnabled"`
 	CollectorEnabled  bool   `json:"collectorEnabled"`
 	CollectLimits     bool   `json:"collectLimits"`
@@ -206,7 +207,19 @@ func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 	if hubListen == "" {
 		hubListen = "0.0.0.0:17321"
 	}
+	var address string
+	if r.HubEnabled {
+		host, port, _ := net.SplitHostPort(hubListen)
+		ip := net.ParseIP(host)
+		if host == "" || ip.IsUnspecified() {
+			host, _ = os.Hostname()
+		}
+		if host != "" && !ip.IsLoopback() && !strings.EqualFold(host, "localhost") && port != "0" {
+			address = "http://" + net.JoinHostPort(host, port)
+		}
+	}
 	return RolesView{
+		HubAddress:        address,
 		DisplayEnabled:    displayEnabled,
 		CollectorEnabled:  collectorEnabled,
 		CollectLimits:     collectLimits,

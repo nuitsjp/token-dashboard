@@ -3,6 +3,9 @@ import * as Settings from '@bindings/token-monitor-turzx/internal/settings/servi
 import type { SaveRequest } from '@bindings/token-monitor-turzx/internal/settings/models';
 
 export const settingsKey = ['settings'] as const;
+export function copyConnectionString(local: boolean, address: string, display: boolean) {
+  return Settings.CopyConnectionString(local, address, display);
+}
 export const getSettings = () => queryOptions({ queryKey: settingsKey, queryFn: () => Settings.Get() });
 export function useSaveSettings() {
   const client = useQueryClient();
