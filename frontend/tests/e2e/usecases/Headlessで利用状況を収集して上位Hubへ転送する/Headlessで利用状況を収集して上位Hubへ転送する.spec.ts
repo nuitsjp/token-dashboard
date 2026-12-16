@@ -6,33 +6,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { localHome } from '../../support/local';
 
-interface SSEMessage {
-  event: string;
-  data: {
-    hubId: string;
-    nodes: Array<{
-      nodeId: string;
-      via?: string[];
-      days: Record<string, {
-        tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number };
-        costUsd: number;
-        clients?: Record<string, { tokens: { input: number }; costUsd: number }>;
-        models?: Record<string, { tokens: { input: number }; costUsd: number }>;
-      }>;
-    }>;
-  };
-}
+import { subscribe, type Subscription } from '../../support/hub-link';
 
 interface AgentHandle {
   child: ChildProcess;
   stderr: () => string;
   stop: () => Promise<void>;
-}
-
-interface SSEClient {
-  events: () => SSEMessage[];
-  nextEvent: (index: number, timeoutMs?: number) => Promise<SSEMessage>;
-  close: () => Promise<void>;
 }
 
 function freePort(): Promise<number> {
@@ -62,64 +41,6 @@ async function waitHealthz(baseUrl: string, timeoutMs = 5000): Promise<{ status:
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error(`Timed out waiting for ${baseUrl}/healthz`);
-}
-
-function openSSE(url: string, token: string): SSEClient {
-  const ctrl = new AbortController();
-  const events: SSEMessage[] = [];
-  const waiters: Array<() => void> = [];
-  let buffer = '';
-  const done = (async () => {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
-      signal: ctrl.signal,
-    });
-    expect(res.status).toBe(200);
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    while (true) {
-      const { value, done: streamDone } = await reader.read();
-      if (streamDone) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buffer.indexOf('\n\n')) !== -1) {
-        const block = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        let event = '';
-        const dataLines: string[] = [];
-        for (const line of block.split('\n')) {
-          if (line.startsWith('event:')) event = line.slice(6).trim();
-          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-        }
-        if (event) {
-          events.push({ event, data: JSON.parse(dataLines.join('\n')) as SSEMessage['data'] });
-          while (waiters.length > 0) waiters.shift()!();
-        }
-      }
-    }
-  })().catch(() => undefined);
-
-  return {
-    events: () => events,
-    async nextEvent(index: number, timeoutMs = 10_000): Promise<SSEMessage> {
-      const deadline = Date.now() + timeoutMs;
-      while (events.length <= index) {
-        if (Date.now() > deadline) throw new Error(`Timed out waiting for SSE event #${index}`);
-        await new Promise<void>(resolveWait => {
-          const timer = setTimeout(resolveWait, 100);
-          waiters.push(() => {
-            clearTimeout(timer);
-            resolveWait();
-          });
-        });
-      }
-      return events[index];
-    },
-    close: async () => {
-      ctrl.abort();
-      await done;
-    },
-  };
 }
 
 function spawnAgent(exePath: string, configPath: string, env: NodeJS.ProcessEnv): AgentHandle {
@@ -165,8 +86,8 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
     hubUrl: string;
     hubProc: AgentHandle | null;
     agentProc: AgentHandle | null;
-    sse: SSEClient | null;
-  } = { hubUrl: '', hubProc: null, agentProc: null, sse: null };
+    stream: Subscription | null;
+  } = { hubUrl: '', hubProc: null, agentProc: null, stream: null };
 
   try {
     await test.step('開始条件', async () => {
@@ -211,9 +132,9 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
     });
 
     await test.step('手順1', async () => {
-      state.sse = openSSE(`${state.hubUrl}/api/v1/stream`, hubReadToken);
-      const initSnap = await state.sse.nextEvent(0);
-      expect(initSnap.event).toBe('snapshot');
+      state.stream = subscribe(state.hubUrl, hubReadToken);
+      const initSnap = await state.stream.nextEvent(0);
+      expect(initSnap.type).toBe('usage.snapshot');
 
       state.agentProc = spawnAgent(agentBin, agentCfg, {
         ...isolatedEnv,
@@ -231,7 +152,7 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
       expect(saved.limits).toBeUndefined();
 
       await expect.poll(() =>
-        state.sse!.events().some(e => e.event === 'update' && e.data.nodes.some(n => n.nodeId === 'work-win-b')),
+        state.stream!.events().some(e => e.type === 'usage.update' && e.payload.nodes.some(n => n.nodeId === 'work-win-b')),
       ).toBe(true);
     });
 
@@ -267,7 +188,7 @@ test('Headlessで利用状況を収集して上位Hubへ転送する', async () 
       expect(state.hubProc!.stderr()).not.toContain(hubReadToken);
     });
   } finally {
-    if (state.sse) await state.sse.close();
+    if (state.stream) await state.stream.close();
     if (state.agentProc) await state.agentProc.stop();
     if (state.hubProc) await state.hubProc.stop();
     rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

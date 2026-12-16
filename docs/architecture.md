@@ -17,7 +17,7 @@ flowchart LR
   user -->|"設定ファイル・サービス管理"| daemon
   local -->|"tokscaleによる日別利用量・モデル内訳・利用枠"| desktop
   local -->|"tokscaleによる日別利用量・モデル内訳・利用枠"| daemon
-  desktop -->|"ノード別スナップショットのPush／SSE購読"| daemon
+  desktop -->|"ノード別スナップショットのWebSocket（送信・購読）"| daemon
   daemon -->|"Nest Hub階層中継（ノード別スナップショットのPush）"| daemon
   desktop -->|"表示画像（WinUSB／USBシリアル）"| turzx
   releases -->|"更新情報とインストーラー"| desktop
@@ -25,20 +25,20 @@ flowchart LR
 
 ## 2. コンテナ
 
-各プロセスは4つの直交ロール――**Collector**（自端末収集）、**Hub**（配下ノードの受信・無期限日別保存・合算・SSE配信）、**Upstream Link**（上位HubへのPush転送）、**Presenter**（TURZX・ウィジェット・トレイ・分析画面・通知）――の組み合わせで動作します。
+各プロセスは4つの直交ロール――**Collector**（自端末収集）、**Hub**（配下ノードの受信・無期限日別保存・合算・WebSocket配信）、**Upstream Link**（上位HubへのPush転送）、**Presenter**（TURZX・ウィジェット・トレイ・分析画面・通知）――の組み合わせで動作します。
 
 | コンテナ | 技術 | 責務 | リポジトリ内パス |
 | --- | --- | --- | --- |
-| デスクトップアプリ本体 | Go・Wails v3、同梱した `resvg.dll`・`tokscale.exe` | タスクトレイ常駐と動的表示、内蔵の Collector／Hub／Upstream Link、表示購読元（自プロセスまたはリモートHub SSE）の受信、`resvg` による画像生成と TURZX 送信、常駐ウィジェット制御、Windows通知、設定保存、USB着脱監視、新版の確認・取得・検証 | `cmd/`、`main.go`、`internal/`、`native/resvg/`、`themes/` |
+| デスクトップアプリ本体 | Go・Wails v3、同梱した `resvg.dll`・`tokscale.exe` | タスクトレイ常駐と動的表示、内蔵の Collector／Hub／Upstream Link、表示購読元（自プロセスまたはリモートHub WebSocket）の受信、`resvg` による画像生成と TURZX 送信、常駐ウィジェット制御、Windows通知、設定保存、USB着脱監視、新版の確認・取得・検証 | `cmd/`、`main.go`、`internal/`、`native/resvg/`、`themes/` |
 | デスクトップ画面・ウィジェット | React・TypeScript（WebView2） | トレイから開いた時に起動するメインウィンドウ（分析ダッシュボード、ノード構成、TURZXプレビュー、Style管理、接続・ロール・通知設定、更新適用）と、有効時のみ常駐するデスクトップミニウィジェットを提供する。両方閉じている間は WebView2 を破棄する | `frontend/` |
 | Headless / Hub デーモン | Pure Go CLI（Linux・Windows、`CGO_ENABLED=0`）、Collector有効時のみ対象OS用 `tokscale` | GUI・`resvg`・USB非依存で動作するバックグラウンドプロセス。設定ファイルと環境変数に従い、Collector、Hub（収集なし純粋Hubを含む）、Upstream Link（Nest Hub中継を含む）を実行する | `cmd/`、`internal/` |
 | 更新インストーラー | NSIS | デスクトップアプリ本体の終了後にファイルと自動起動登録を更新し、再起動する | `build/windows/nsis/` |
 
-状態の所有者は各プロセスのバックエンド本体です。Collector は日別（`YYYY-MM-DD`）・ツール別・モデル別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）と推定コスト、利用枠、直近消費速度を収集します。Hub は配下の `nodeId` ごとのスナップショットをノード別 JSON ファイル（一時ファイルからの置換）へ累積マージして無期限保存し、表示クライアントへ SSE で配信します。
+状態の所有者は各プロセスのバックエンド本体です。Collector は日別（`YYYY-MM-DD`）・ツール別・モデル別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）と推定コスト、利用枠、直近消費速度を収集します。Hub は配下の `nodeId` ごとのスナップショットをノード別 JSON ファイル（一時ファイルからの置換）へ累積マージして無期限保存し、表示クライアントへ WebSocket で配信します。
 
 関係線ごとのモック切り替え境界は次のとおりです。
 
-- **Hub とクライアント／下位ノードの間**: モックの合成点は置きません。検証時は接続先 URL を制御可能な HTTP / SSE サーバーへ向けます。
+- **Hub とクライアント／下位ノードの間**: モックの合成点は置きません。検証時は接続先 URL を制御可能な WebSocket サーバーへ向けます。
 - **本体と TURZX の間**: モックの合成点は置きません。自動検証は機器未接続で行い、実表示は実機で確認します。
 - **本体と GitHub Releases の間**: 段階2・3に限り更新元を署名付きのローカルフォルダーへ向け、インストーラー起動を空処理に置き換えます。
 - **本体の状態と画面**: 段階2・3で新規UI（ダッシュボード・ウィジェット等）を確認する際は本番型を返すサービス境界1箇所で固定データを供給し、段階4で削除します。取得失敗時に固定値へフォールバックしません。
@@ -53,14 +53,14 @@ flowchart LR
 | [UCP-1. 受信した最新状態を表示画像にして出力する](design/UCP-1.md) | 保持・受信した最新状態と日別履歴から、TURZX用画像、プレビュー、分析ダッシュボード、トレイ表示、常駐ウィジェット、OS通知を生成して出力する。デスクトップアプリ本体、デスクトップ画面・ウィジェット、外部の Hub と TURZX |
 | [UCP-2. 入力した設定を検証・保存し、実行中の処理へ反映する](design/UCP-2.md) | 画面または設定ファイルで指定されたロール、接続先、表示先、スタイル、通知条件を検証して保存し、実行中の各処理へ反映する。デスクトップアプリ本体、デスクトップ画面 |
 | [UCP-3. 検証・引き渡し・外部プロセスによる確定](design/UCP-3.md) | 検証済みの更新を外部プロセスへ引き渡し、アプリの終了後に確定する。デスクトップアプリ本体、デスクトップ画面、更新インストーラー、外部の GitHub Releases |
-| [UCP-4. 利用状況を収集・永続化・階層中継して配信する](design/UCP-4.md) | 各ノードの利用状況を収集して上位 Hub へ Push し、Hub で `nodeId` 単位の日別全履歴を累積マージ永続化・重複排除して下流への SSE 配信と上位 Hub への Nest 中継を行う。Headless / Hub デーモン、デスクトップアプリ本体 |
+| [UCP-4. 利用状況を収集・永続化・階層中継して配信する](design/UCP-4.md) | 各ノードの利用状況を収集して上位 Hub へ Push し、Hub で `nodeId` 単位の日別全履歴を累積マージ永続化・重複排除して下流への WebSocket 配信と上位 Hub への Nest 中継を行う。Headless / Hub デーモン、デスクトップアプリ本体 |
 
 <a id="design-constraints"></a>
 ## 4. 設計上の制約
 
 - Collector、Upstream Link、Hub 受信・配信、表示購読元の受信、TURZX 送信、新版確認はそれぞれ独立した goroutine で動かし、いずれかの失敗や待機が他の処理や UI・トレイ応答を止めないようにします。
-- 「収集・上位転送」と「表示購読元」は独立して動作させます。リモート Hub を表示購読元に選んだ状態でも、自端末の Collector と Upstream Link を継続できます。
-- Nest Hub 間および Collector からのデータ送信は、下位から上位 Hub への Outbound Push（Bearer 認証）で行います。最小単位は合算値ではなく独立した `nodeId`（と表示名）ごとのスナップショットとし、経由 Hub ID の配列（`via`）に自身の ID が含まれる受信データは循環として拒否します。
+- 上位 Hub ごとに子から開いた WebSocket 1本を共有し、利用量の送信と表示購読を別々の権限で扱います。収集・上位転送と表示購読元の選択は独立しています。リモート Hub を表示購読元に選んだ状態でも、自端末の Collector と Upstream Link を継続できます。
+- Nest Hub 間および Collector からのデータ送信は、下位から上位 Hub への WebSocket 送信（Bearer 認証）で行います。最小単位は合算値ではなく独立した `nodeId`（と表示名）ごとのスナップショットとし、経由 Hub ID の配列（`via`）に自身の ID が含まれる受信データは循環として拒否します。
 - Hub の永続化はデータディレクトリ配下の `nodeId` ごとの JSON ファイル（一時ファイルからの置換）へ日別レコードを累積マージし、保管期限を設けず全日数分を保持します。端末側で古いローカルログが削除されても、Hub に保存済みの過去日レコードは削除しません。期間集計（Today・Month・AllTime 等）は表示側のタイムゾーン基準で日別レコードから算出します。
 - 複数ノードが同一プロバイダー・同一アカウント（`provider`＋`accountLabel`）の利用枠を報告した場合、Hub は最新の取得時刻の枠を採用して重複を排除します。各 Collector は利用枠取得の有効・無効を個別に設定できます。
 - 認証トークンは書き込み用（Ingest）と読み取り用（Read）を分離でき、画面表示やログには一切出力しません。Windows デスクトップの設定保存では DPAPI で暗号化し、Headless / Hub デーモンでは環境変数または所有者限定権限の設定ファイルから読み込みます。

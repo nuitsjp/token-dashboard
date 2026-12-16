@@ -1,0 +1,86 @@
+// Package hubwire defines the messages exchanged over one child-initiated Hub link.
+package hubwire
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const (
+	Path         = "/api/v1/ws"
+	IngestHeader = "X-Ingest-Authorization"
+	ReadHeader   = "Authorization"
+	Ready        = "session.ready"
+	Push         = "usage.push"
+	Result       = "usage.result"
+	Snapshot     = "usage.snapshot"
+	Update       = "usage.update"
+	Heartbeat    = 30 * time.Second
+	Timeout      = 15 * time.Second
+)
+
+// ID correlates a request with its reply, independently of interleaved events.
+type Message struct {
+	Type    string          `json:"type"`
+	ID      string          `json:"id,omitempty"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+type Permissions struct {
+	Send bool `json:"send"`
+	Read bool `json:"read"`
+}
+
+type Receipt struct {
+	Code string `json:"code"`
+}
+
+func Read(ctx context.Context, c *websocket.Conn) (Message, error) {
+	kind, data, err := c.Read(ctx)
+	if err != nil {
+		return Message{}, err
+	}
+	var m Message
+	if kind != websocket.MessageText || json.Unmarshal(data, &m) != nil || m.Type == "" {
+		return Message{}, errors.New("invalid message")
+	}
+	return m, nil
+}
+
+func Write(ctx context.Context, c *websocket.Conn, kind, id string, payload any) error {
+	data, err := json.Marshal(struct {
+		Type    string `json:"type"`
+		ID      string `json:"id,omitempty"`
+		Payload any    `json:"payload"`
+	}{kind, id, payload})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	return c.Write(ctx, websocket.MessageText, data)
+}
+
+// KeepAlive runs alongside the single reader that handles control frames.
+func KeepAlive(ctx context.Context, c *websocket.Conn, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, Timeout)
+			err := c.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				c.CloseNow()
+				return
+			}
+		}
+	}
+}

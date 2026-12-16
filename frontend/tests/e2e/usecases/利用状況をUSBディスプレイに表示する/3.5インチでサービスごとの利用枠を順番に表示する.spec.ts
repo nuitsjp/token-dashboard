@@ -432,8 +432,8 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       expect(prepared.serviceMessage).toBe('No services selected');
       expect(file().connection).not.toContain('service-e2e-token');
       await expect(page.getByText('service-e2e-token', { exact: true })).toHaveCount(0);
-      expect(hub.requests.every(r => r.headers.authorization ===
-        (r.path === '/api/v1/ingest' ? 'Bearer e2e-ingest' : 'Bearer service-e2e-token'))).toBe(true);
+      expect(hub.requests.every(r => r.headers.authorization === 'Bearer service-e2e-token' &&
+        r.headers['x-ingest-authorization'] === 'Bearer e2e-ingest')).toBe(true);
     });
   } finally {
     watcher.stop();

@@ -29,7 +29,7 @@ type Config struct {
 	Collector CollectorConfig `json:"collector"`
 }
 
-// HubConfig controls the Hub HTTP/SSE server role.
+// HubConfig controls the Hub WebSocket server role.
 type HubConfig struct {
 	Enabled     bool   `json:"enabled"`
 	Listen      string `json:"listen"`

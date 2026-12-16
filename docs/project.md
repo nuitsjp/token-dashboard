@@ -8,14 +8,14 @@
 | --- | --- |
 | 解決する問題・達成したい結果 | 自宅や会社など複数の Windows・Linux 端末における AI ツールのトークン利用量・推定コスト・モデル内訳と利用枠の残量を、`tokscale` を基盤として独自 Hub（階層的な Nest Hub を含む）へ集約・無期限保管し、TURZX USB ディスプレイおよび Windows デスクトップ（ウィジェット、トレイ、分析ダッシュボード、通知）で常時把握・分析できるようにする |
 | 利用者・利用場面 | 複数の Windows PC や Linux サーバー（Ubuntu、WSL2 等）を併用して開発し、拠点内の中継 Hub や Tailscale 越しの最終 Hub に利用状況を集約して、手元の Windows PC と TURZX で確認する |
-| 今回の対象 | `tokscale` を用いた独自収集（Collector）、収集を行わない純粋 Hub を含む独自 Hub（ノード別・日別全日数データの無期限 JSON 保存と SSE 配信）、上位 Hub への転送と階層中継（Upstream Link / Nest Hub）、描画を行わない Headless / Hub デーモン（`token-dashboard-agent`）の Linux・Windows 対応。Windows デスクトップアプリ（`token-dashboard.exe`、アプリ ID `io.github.nuitsjp.token-dashboard`）での内蔵ロール実行、リモート Hub 購読、TURZX 9.2インチ・3.5インチ表示（スタイル管理・焼き付き防止を含む）、分析ダッシュボード画面（日別ヒートマップ・推移、ノード別・モデル別・キャッシュ効率、消費速度）、デスクトップ常駐ウィジェット、タスクトレイの動的概要表示、利用枠・コスト・ノード途絶の Windows 通知、NSIS インストーラーと GitHub Releases による自動更新 |
+| 今回の対象 | `tokscale` を用いた独自収集（Collector）、収集を行わない純粋 Hub を含む独自 Hub（ノード別・日別全日数データの無期限 JSON 保存と WebSocket 配信）、上位 Hub への転送と階層中継（Upstream Link / Nest Hub）、描画を行わない Headless / Hub デーモン（`token-dashboard-agent`）の Linux・Windows 対応。Windows デスクトップアプリ（`token-dashboard.exe`、アプリ ID `io.github.nuitsjp.token-dashboard`）での内蔵ロール実行、リモート Hub 購読、TURZX 9.2インチ・3.5インチ表示（スタイル管理・焼き付き防止を含む）、分析ダッシュボード画面（日別ヒートマップ・推移、ノード別・モデル別・キャッシュ効率、消費速度）、デスクトップ常駐ウィジェット、タスクトレイの動的概要表示、利用枠・コスト・ノード途絶の Windows 通知、NSIS インストーラーと GitHub Releases による自動更新 |
 | 今回の対象外 | `Javis603/token-monitor` Hub との接続互換性（v1.0.0 で廃止）。プロンプト本文や会話生ログの収集・転送。対応する9.2インチ・3.5インチ以外の USB ディスプレイ機種と複数台への同時 USB 送信。Linux・macOS 向けの GUI デスクトップ画面。インストーラーの Authenticode コード署名 |
 
 ## 2. 制約・品質要求・受け入れ条件
 
 - **動作環境**: デスクトップアプリは Windows 11（x64）と WebView2 Runtime、TURZX 9.2インチ（USB `1CBE:0092`、WinUSB）または対応3.5インチ USB シリアル機種を対象とします。Headless / Hub デーモンは Linux（x64 / arm64）および Windows（x64 / arm64）を対象とし、GUI ランタイムや USB ドライバーを要求しません。
 - **独自収集（Collector）**: 対象 OS 用の `tokscale` 実行ファイルから日別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）、ツール別・モデル別のトークン数と推定コスト、および利用枠を取得します。利用枠ポーリングの有効・無効はノードごとに切り替えられます。
-- **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は SSE で行い、切断時は1秒から倍（上限60秒）で再接続します。
+- **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は WebSocket で行い、切断時は1秒から倍（上限60秒）で再接続します。
 - **秘密情報の保護**: 接続先の Hub URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
 - **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
 - **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
@@ -29,7 +29,7 @@
 
 | ユースケース | 主アクター | 目的 | 実装順序 | 実現パターン | モック適用 |
 | --- | --- | --- | --- | --- | --- |
-| [Hubで配下ノードの利用状況を集約して配信する](usecases/Hubで配下ノードの利用状況を集約して配信する/README.md) | 運用者 | 配下の Collector や下位 Hub から受けたノード別の利用状況を全日数保存・合算し、SSE 配信と上位 Hub への Nest 中継を行う | 1 | [UCP-4](design/UCP-4.md) | 対象外 |
+| [Hubで配下ノードの利用状況を集約して配信する](usecases/Hubで配下ノードの利用状況を集約して配信する/README.md) | 運用者 | 配下の Collector や下位 Hub から受けたノード別の利用状況を全日数保存・合算し、WebSocket 配信と上位 Hub への Nest 中継を行う | 1 | [UCP-4](design/UCP-4.md) | 対象外 |
 | [Headlessで利用状況を収集して上位Hubへ転送する](usecases/Headlessで利用状況を収集して上位Hubへ転送する/README.md) | 運用者 | Linux または Windows の Headless 環境で自端末の利用量・利用枠を収集し、上位 Hub へ送信し続ける | 2 | [UCP-4](design/UCP-4.md) | 対象外 |
 | [利用状況の取得元と表示先を設定する](usecases/利用状況の取得元と表示先を設定する/README.md) | 利用者 | デスクトップアプリのローカル収集・内蔵 Hub・上位転送・表示購読元と、表示先の TURZX を設定する | 3 | [UCP-2](design/UCP-2.md) | 対象 |
 | [利用状況をUSBディスプレイに表示する](usecases/利用状況をUSBディスプレイに表示する/README.md) | 利用者 | 表示購読元の最新のトークン数・推定コストと利用枠を、TURZX とプレビューに常時表示する | 4 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
@@ -210,11 +210,11 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 この例では Hub 自身は収集しません。同じ端末で収集する場合は実行ファイルと同じディレクトリに対象 OS 用の `tokscale` 4.25.0 を配置し、設定の最上位に `"nodeId": "home-pc"` と `"collector": { "enabled": true }` を追加します。Windows で Antigravity IDE と同期する場合はデスクトップ版に同梱した `tokscale.exe` または[同じソースからビルドしたもの](#commands)を使います。[デーモンの設定項目](design/data.md)も参照してください。
 
 1. `GET http://127.0.0.1:17321/healthz` が `200 OK` と `hubId` を返すことを確認します。
-2. `Authorization: Bearer <readToken>` で `GET /api/v1/stream` へ接続し、空の `snapshot` イベントを受信します。
-3. `Authorization: Bearer <ingestToken>` で `POST /api/v1/ingest` へ2ノード分の複数日データと同一アカウント利用枠を送信し、`202 Accepted`、`<dataDir>/hub/nodes/<nodeId>.json` の生成、最新取得時刻の利用枠統合、および `update` イベント配信を確認します。
-4. 過去日を省いた当日更新分を再送しても過去日レコードが維持されること、誤認証（`401`）と循環 `via`（`409`）が拒否されること、再起動後の `GET /api/v1/stream` の初回 `snapshot` で全ノードの全履歴が復元されることを確認します。Ctrl+C で終了します。
+2. `/api/v1/ws` に接続します。[接続時のヘッダー](design/UCP-4.md)に読み取りと送信のトークンを付けて、`session.ready` の権限と空の `usage.snapshot` を確認します。
+3. `{"type":"usage.push","id":"1","payload":{"nodes":[...]}}` の配列に2ノード分の複数日データと同一アカウントの利用枠を入れて送ります。同じ ID の `usage.result` が `accepted` となり、`<dataDir>/hub/nodes/<nodeId>.json` が生成され、`usage.update` に最新の枠が配信されます。
+4. 当日分を再送しても過去日が維持されること、両トークン不正（HTTP 401）と循環（`cycle`）を拒否すること、再起動後の初回配信で全履歴が復元されることを確認します。Ctrl+C で終了します。
 
-Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と SSE 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `409` で拒否されても後続の正常転送が継続することを確認します。
+Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と WebSocket 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `cycle` で拒否されても後続の正常転送が継続することを確認します。
 
 Headless 収集転送を確認する場合は、`hub.enabled: false`、`collector.enabled: true`、`nodeId`、`upstream.enabled: true` を設定した `token-dashboard-agent` を起動し、`tokscale` で収集した日別の5種トークン・クライアント別・モデル別内訳が上位 Hub へ転送・保存されることを確認します。
 

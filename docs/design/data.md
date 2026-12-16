@@ -127,13 +127,13 @@
 | `nodeId` | 文字列 | `collector.enabled` が `true` のとき必須 | 自端末のノード識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`） |
 | `nodeName` | 文字列 | 任意 | 自端末の表示名。省略時は OS のホスト名を使用する |
 | `dataDir` | 文字列 | 必須 | Hub のノード別利用状況ファイルや `tokscale` キャッシュを保存するディレクトリパス |
-| `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・SSE 配信の有効化。未設定は `false` |
+| `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・WebSocket 配信の有効化。未設定は `false` |
 | `hub.listen` | 文字列 | `hub.enabled` が `true` のとき必須 | HTTP サーバーの待ち受けアドレス（例: `127.0.0.1:17321`、`:17321`） |
-| `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `POST /api/v1/ingest` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
-| `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `GET /api/v1/stream` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
+| `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
+| `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
 | `upstream.enabled` | 真偽値 | 任意 | 上位 Hub への Push 転送の有効化。未設定は `false` |
 | `upstream.url` | 文字列 | `upstream.enabled` が `true` のとき必須 | 上位 Hub のベース URL（`http://` または `https://`、末尾 `/` は正規化して除く） |
-| `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の `POST /api/v1/ingest` へ送る Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
+| `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の WebSocket に使う Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
 | `collector.enabled` | 真偽値 | 任意 | ローカル収集の有効化。未設定は `false`。`false` のときは `tokscale` 実行ファイルを要求しない |
 | `collector.collectLimits` | 真偽値 | 任意 | `tokscale usage --json` による利用枠取得の有効化。未設定は `true` |
 | `collector.tokscalePath` | 文字列 | 任意 | `tokscale` 実行ファイルの明示パス。省略時はバイナリ同ディレクトリまたは `PATH` から探索する |
@@ -157,7 +157,7 @@
 | `timezone` | 文字列 | 任意 | ノードの IANA タイムゾーン名（例: `Asia/Tokyo`） |
 | `via` | 文字列の配列 | 任意 | このノードのデータを中継した下位 Hub の `hubId` をノードに近い順に並べた一覧 |
 | `displaySource` | 文字列 | 任意 | 端末の表示元。`local` は自端末、`parent` は直上の Hub を表す |
-| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は SSE の初回応答の `host` に同じ形式で載せる |
+| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は `usage.snapshot` の `host` に同じ形式で載せる |
 | `updatedAt` | 文字列 | 必須 | ノード側でスナップショットを生成した RFC3339 時刻 |
 | `lastSeenAt` | 文字列 | 必須 | この Hub が最後に受信・確定した RFC3339（UTC）時刻 |
 | `days` | オブジェクト | 必須 | 日付（`YYYY-MM-DD`）をキー、日別利用レコードを値とする辞書（空オブジェクト可） |
@@ -171,8 +171,8 @@
 
 ### Hub 保存と復元の規則
 
-- 書き込みは `<dataDir>/hub/nodes/` 配下の一時ファイルへ書いて同期（`Sync`）してから `<nodeId>.json` へ置き換えます。置き換え成功をもって確定とし、失敗時は既存ファイルとメモリ状態を変更せず `500` を返します。
-- `POST /api/v1/ingest` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。ただし、内訳不明分を含む移行日について、再収集した日別合計（推論を除く）が保存値以下の場合は、元の費用と内訳を含めてその日の履歴を保持します。合計が増えた場合は再収集した内訳に置き換えます。
+- 書き込みは `<dataDir>/hub/nodes/` 配下の一時ファイルへ書いて同期（`Sync`）してから `<nodeId>.json` へ置き換えます。置き換え成功をもって確定とし、失敗時は既存ファイルとメモリ状態を変更せず `storage` を返します。
+- `usage.push` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。ただし、内訳不明分を含む移行日について、再収集した日別合計（推論を除く）が保存値以下の場合は、元の費用と内訳を含めてその日の履歴を保持します。合計が増えた場合は再収集した内訳に置き換えます。
 - `limits` は、受信データに `limitsUpdatedAt` と `limits` が含まれ、かつ既存の `limitsUpdatedAt` 以上（または未保持）のときに更新します。受信で省略された場合は保存済みの `limits` と `limitsUpdatedAt` を保持します。
 - 全ノード横断の統合済み利用枠（`provider`＋`accountLabel` ごとに `limitsUpdatedAt` が最新のものを採用し、同時刻は `nodeId` 昇順で選択）は保存ファイルへ重複保存せず、読み込み・更新時にメモリ上で導出します。
 - Hub 起動時は `<dataDir>/hub/nodes/*.json` を全件読み込んでメモリ状態を復元します（一時ファイルの残骸は読み飛ばして削除します）。既存のノードファイルが破損して読めない場合は、履歴欠損を隠さず起動エラーで停止します。

@@ -648,7 +648,7 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 	}
 }
 
-// runUsageAndRoles runs the display data source (Local or Remote Hub SSE) independently from
+// runUsageAndRoles runs the display data source (Local or Remote Hub) independently from
 // the local Collector, Built-in Hub, and Upstream Link roles.
 func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string) {
 	for {
@@ -697,7 +697,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 			}
 
-			// 1. Built-in Hub HTTP/SSE server (independent of display source).
+			// 1. Built-in Hub WebSocket server (independent of display source).
 			if store != nil && roles.HubEnabled {
 				if srv, srvErr := hubserver.New(hubserver.Config{
 					IngestToken: roles.HubIngestToken,
@@ -730,20 +730,35 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 			}
 
-			// 2. Upstream Link forwarder (independent of display source).
+			// 2. Sending and subscribing share the single configured parent link.
+			link := hubupstream.Config{OnResult: state.SendResult}
 			if store != nil && roles.UpstreamEnabled {
-				fwdHubID := ""
+				link.BaseURL = roles.UpstreamURL
+				link.IngestToken = roles.UpstreamToken
 				if roles.HubEnabled {
-					fwdHubID = roles.HubID
+					link.HubID = roles.HubID
 				}
-				if fwd, fwdErr := hubupstream.New(hubupstream.Config{
-					BaseURL:     roles.UpstreamURL,
-					IngestToken: roles.UpstreamToken,
-					HubID:       fwdHubID,
-					OnResult:    state.SendResult,
-				}, store, logger); fwdErr != nil {
-					state.SendResult(false)
-					logger.Warn("upstream_forwarder_init_failed", "cause", fwdErr)
+			}
+			if roles.DisplayEnabled && source == "Hub" {
+				address, token, connErr := settings.Connection(service)
+				if connErr != nil || token == "" || (link.BaseURL != "" && address != link.BaseURL) {
+					state.ReadResult(false)
+					logger.Warn("hub_subscription_unavailable")
+				} else {
+					link.BaseURL = address
+					link.ReadToken = token
+					link.Receiver = hub.New(state)
+				}
+			}
+			if link.BaseURL != "" {
+				if fwd, fwdErr := hubupstream.New(link, store, logger); fwdErr != nil {
+					if link.IngestToken != "" {
+						state.SendResult(false)
+					}
+					if link.Receiver != nil {
+						state.ReadResult(false)
+					}
+					logger.Warn("upstream_link_init_failed", "cause", fwdErr)
 				} else {
 					wg.Go(func() { fwd.Run(child) })
 				}
@@ -807,12 +822,8 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				})
 			}
 			switch {
-			case !roles.DisplayEnabled:
-				// Display off does not start a local reader or remote subscription.
-			case source == "Hub":
-				wg.Go(func() {
-					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
-				})
+			case !roles.DisplayEnabled || source == "Hub":
+				// A remote display is served by the parent link above.
 			case roles.HubEnabled:
 				if store == nil {
 					state.ReadResult(false)

@@ -8,32 +8,31 @@
 | Hub の稼働確認 | `status` は自身の設定と `GET /healthz` の Hub ID を照合し、待受アドレスと Tailscale Serve の転送設定から接続先を表示する。保存済みのノードファイルを読み取り、Dashboard と同じオンライン判定を使う。デーモンの起動、ストアの初期化、トークンの送信は行わない | `cmd/token-dashboard-agent/status.go`、`cmd/token-dashboard-agent/serve.go`、`internal/hubstore/store.go` |
 | Collector 収集 | 自端末の `tokscale` から日別のトークン5種内訳、ツール別・モデル別内訳、推定コスト、利用枠（有効時）、直近消費速度を収集し、自ノードのスナップショットを生成する | `internal/collector/collector.go`、`internal/collector/tokscale.go`、`internal/collector/platform_windows.go`、`internal/collector/platform_other.go`、`cmd/token-dashboard-agent/main.go` |
 | Antigravity 同期 | 収集開始時と収集周期ごとに IDE の接続を確認し、同期されたキャッシュを次の集計で取り込む。利用枠の取得が無効でも動作する。デスクトップで Local 取得を併用するときは [Local 側](UCP-1.md) だけが同じキャッシュを同期する | `internal/antigravity/sync.go`、`internal/collector/collector.go`、`main.go` |
-| Hub 受信 API | `GET /healthz` と `POST /api/v1/ingest` を提供する。Ingest Bearer トークン、入力形式、`via` による循環有無を検査し、受理したノードスナップショット群を Hub ストアへ渡す | `internal/hubserver/server.go`、`internal/hubstore/model.go` |
-| Hub ストア | `nodeId` ごとの状態をメモリとデータディレクトリ配下のノード別 JSON ファイルで管理する。書き込みはロック下で日別レコードを累積マージ（[移行履歴と未送信日の保持規則](data.md#hub-保存と復元の規則)に従う）し、一時ファイルへの書き込みと置換成功をもって確定する。全ノードの利用枠から同一 `provider`＋`accountLabel` を最新取得時刻で統合し、確定差分を SSE 配信と Upstream Link へ通知する | `internal/hubstore/store.go`、`internal/hubstore/model.go` |
-| Hub SSE 配信 | `GET /api/v1/stream` で Read Bearer トークンを検証し、接続時に配信元の端末情報（`host`、初回収集前でも Collector の兼任を判別できるように `collectorEnabled` を含む）と Hub ストアの全ノード全履歴スナップショットを送る。以後、確定した更新差分と30秒ごとの `: hb` を各購読接続へ非ブロッキングで送出する | `internal/hubserver/server.go`、`internal/hubstore/store.go` |
-| Upstream Link 送信 | 自端末の収集結果に表示元を付ける。Hub が有効なら配下の端末も含め、`via` に自身の `hubId`、`viaHosts` に端末情報を追加する。無効なら自端末分だけを上位に送る。上位 Hub の `POST /api/v1/ingest` へ Outbound Push する。失敗時はローカル状態を保ち指数バックオフで再試行し、再接続時に未同期の日別履歴を含めて送信する | `internal/hubupstream/forwarder.go`、`cmd/token-dashboard-agent/main.go` |
+| Hub 受信・配信 | `GET /healthz` と `GET /api/v1/ws` を提供する。WebSocket の接続時に送信・購読権限をそれぞれ確認し、許可された操作を `session.ready` で返す。購読側はストアの購読を登録した時点の全履歴と配信元端末情報（初回収集前でも Collector 兼任を識別できる `collectorEnabled` を含む）を取得し、確定後の差分を受信する | `internal/hubserver/server.go`、`internal/hubwire/message.go` |
+| Hub ストア | 入力形式と `via` を検証して、[保存と復元の規則](data.md#hub-保存と復元の規則)に従い日別のレコードをマージする。保存が終わってからメモリを更新し、購読先と上位転送に差分を通知する。遅い購読者向けの待機分は日別の最新値にまとめる | `internal/hubstore/store.go`、`internal/hubstore/model.go` |
+| 上位 Hub への接続 | 上位 Hub へ子から接続する。送信時は自端末の表示元を付け、Hub なら配下の端末にも `via` と `viaHosts` を追加する。受理の確認前に切断した分は保持し、再接続後に再送する。拒否の原因となった端末を切り分け、正常な端末の転送を継続する。表示を購読するときは同じ接続の利用量を表示用にマージする | `internal/hubupstream/forwarder.go`、`internal/hub/receiver.go`、`main.go`、`cmd/token-dashboard-agent/main.go` |
 
 ```mermaid
 sequenceDiagram
-  participant Node as 配下ノード (Collector / 下位Hub)
-  participant API as Hub 受信 API
-  participant Store as Hub ストア
-  participant SSE as Hub SSE 配信
-  participant Client as 表示クライアント
-  Client->>SSE: GET /api/v1/stream (Bearer readToken)
-  SSE->>Store: 現在の全ノードスナップショットを取得
-  Store-->>SSE: 全ノード全履歴＋統合済み利用枠
-  SSE-->>Client: event: snapshot
-  Node->>API: POST /api/v1/ingest (Bearer ingestToken, nodes[])
-  API->>API: 認証・形式・循環(via)を検査
-  API->>Store: ノード別スナップショットをマージ保存
-  Store->>Store: 日別累積マージと一時ファイル置換で確定
-  Store-->>SSE: 更新ノード差分＋統合済み利用枠を通知
-  API-->>Node: 202 Accepted
-  SSE-->>Client: event: update
+  participant Child as 子ノード
+  participant Hub as 親Hub
+  participant Store as Hubストア
+  Child->>Hub: /api/v1/ws に接続
+  Hub-->>Child: session.ready（送信・購読権限）
+  Hub->>Store: 購読登録と初期状態の取得
+  Hub-->>Child: usage.snapshot（初回の全履歴）
+  Child->>Hub: usage.push（要求IDとノード別の利用状況）
+  Hub->>Store: 検証・保存
+  Store-->>Hub: 保存確定・購読者への差分
+  par 送信元への応答
+    Hub-->>Child: usage.result（同じ要求IDと受理結果）
+  and 購読先への配信
+    Hub-->>Child: usage.update（更新日・端末情報・統合した枠）
+  end
 ```
 
-- 整合性: 状態更新の主体は Hub ストア / 結果確定点はノード別一時ファイルの置換成功とメモリ状態の同時更新 / 障害時は、ファイル置換に失敗した場合メモリ状態と配信を更新せず `500` を返し既存ファイルを維持する。遅い SSE クライアントがあっても他のクライアントと Ingest 処理をブロックしない。上位 Hub への転送失敗は Hub ストアの保存と下流 SSE 配信を止めない / 境界は、同一 Hub ストアへのマージ更新をロックで直列化すること。
-- モックの境界: Hub の HTTP / SSE 境界とファイル保存に仕様合意用モックの合成点は置かず、実 HTTP リクエストと一時データディレクトリで検証する。Collector の検証時は `tokscale` 実行ファイル境界のみをテスト用バイナリへ差し替える。
+- 通信は JSON のテキストメッセージを使い、`type` に応じて `payload` を読み、要求と応答を `id` で対応付ける。送信用は `X-Ingest-Authorization`、読み取り用は `Authorization` にそれぞれ Bearer トークンを付ける。どちらも認証できなければ接続を拒否する。接続ごとに単一の読み手を置き、生存確認と書き込みを並行する。Hub の利用量受信は 16 MiB、購読側の受信は 32 MiB を上限とする。
+- 結果は保存確定時に `accepted`、入力不正なら `invalid`、循環は `cycle`、権限不足は `unauthorized`、書き込み失敗は `storage` を返す。書き込みが完了しない場合はメモリと配信内容を維持する。端末別ファイルの置換とメモリ更新はストアのロック下で行う。上位の切断中も手元への保存と配信は継続する。
+- モック境界は設けず、実際の WebSocket と一時データディレクトリで検証する。Collector の検証時は `tokscale` をテスト用バイナリへ差し替えられる。
 
-UC 固有の逸脱: 「Hubで配下ノードの利用状況を集約して配信する」の主成功シナリオでは Collector と Upstream Link を無効にした純粋 Hub 構成を扱い、階層中継は同 UC の拡張シナリオで Upstream Link を有効にする。「Headlessで利用状況を収集して上位Hubへ転送する」では Hub 受信 API と Hub SSE 配信を起動せず、Collector と Upstream Link のみを動かす。
+UC 固有の逸脱として、純粋 Hub は Collector と上位転送を起動せず、階層中継では上位転送を有効にする。Headless の送信専用端末は待受も表示用の購読も行わない。

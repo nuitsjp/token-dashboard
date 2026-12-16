@@ -1,7 +1,6 @@
 package hubserver
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/hubwire"
 )
 
 func TestServerAuthErrorsAndTokenNonDisclosure(t *testing.T) {
@@ -27,140 +28,108 @@ func TestServerAuthErrorsAndTokenNonDisclosure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Config{
-		IngestToken:  ingestSecret,
-		ReadToken:    readSecret,
-		MaxBodyBytes: 512,
-	}, store, logger)
+	srv, err := New(Config{IngestToken: ingestSecret, ReadToken: readSecret, MaxBodyBytes: 512}, store, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 
-	// 1. /healthz works without auth
 	res, err := http.Get(ts.URL + "/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("healthz status = %d", res.StatusCode)
-	}
 	res.Body.Close()
-
-	// 2. Missing / wrong bearer token -> 401
-	for _, tc := range []struct {
-		method, path, auth string
-	}{
-		{http.MethodPost, "/api/v1/ingest", ""},
-		{http.MethodPost, "/api/v1/ingest", "Bearer " + readSecret},
-		{http.MethodGet, "/api/v1/stream", ""},
-		{http.MethodGet, "/api/v1/stream", "Bearer " + ingestSecret},
+	if res.StatusCode != http.StatusOK {
+		t.Fatal(res.StatusCode)
+	}
+	for _, header := range []http.Header{
+		{}, {hubwire.IngestHeader: {"Bearer " + readSecret}}, {hubwire.ReadHeader: {"Bearer " + ingestSecret}},
 	} {
-		req, _ := http.NewRequest(tc.method, ts.URL+tc.path, strings.NewReader(`{"nodes":[]}`))
-		if tc.auth != "" {
-			req.Header.Set("Authorization", tc.auth)
+		_, resp, err := websocket.Dial(ctx, ts.URL+hubwire.Path, &websocket.DialOptions{HTTPHeader: header})
+		if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatal("expected unauthorized")
 		}
-		resp, err := http.DefaultClient.Do(req)
+		body, _ := io.ReadAll(resp.Body)
+		if bytes.Contains(body, []byte(ingestSecret)) || bytes.Contains(body, []byte(readSecret)) {
+			t.Fatal("secret in response")
+		}
+	}
+	dial := func() *websocket.Conn {
+		t.Helper()
+		c, _, err := websocket.Dial(ctx, ts.URL+hubwire.Path, &websocket.DialOptions{HTTPHeader: http.Header{hubwire.IngestHeader: {"Bearer " + ingestSecret}}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s %s expected 401, got %d", tc.method, tc.path, resp.StatusCode)
+		t.Cleanup(func() { c.CloseNow() })
+		if msg, err := hubwire.Read(ctx, c); err != nil || msg.Type != hubwire.Ready {
+			t.Fatalf("ready: %v", err)
 		}
-		if strings.Contains(string(body), ingestSecret) || strings.Contains(string(body), readSecret) {
-			t.Fatalf("response leaked secret token")
+		return c
+	}
+	for _, data := range []string{`{"type":"usage.push","payload":{}}{}`, strings.Repeat("a", 600)} {
+		c := dial()
+		if err := c.Write(ctx, websocket.MessageText, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.Read(ctx); err == nil {
+			t.Fatal("malformed or oversized message accepted")
 		}
 	}
-
-	// 3. Trailing JSON garbage -> 400
-	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/ingest", strings.NewReader(`{"nodes":[]}{"extra":1}`))
-	req.Header.Set("Authorization", "Bearer "+ingestSecret)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
+	c := dial()
+	req := hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{{NodeID: "loop-node", Via: []string{"home-ubuntu"}, UpdatedAt: time.Now().UTC()}}}
+	if err := hubwire.Write(ctx, c, hubwire.Push, "1", req); err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("trailing json expected 400, got %d", resp.StatusCode)
+	result, err := hubwire.Read(ctx, c)
+	var receipt hubwire.Receipt
+	if err != nil || json.Unmarshal(result.Payload, &receipt) != nil || receipt.Code != "cycle" {
+		t.Fatal("expected cycle rejection")
 	}
-
-	// 4. Oversized body -> 413
-	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/ingest", strings.NewReader(`{"nodes":[{"nodeId":"`+strings.Repeat("a", 600)+`"}]}`))
-	req.Header.Set("Authorization", "Bearer "+ingestSecret)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Fatalf("oversized body expected 413, got %d", resp.StatusCode)
-	}
-
-	// 5. Cycle in via -> 409
-	payload, _ := json.Marshal(hubstore.IngestRequest{
-		Nodes: []hubstore.NodeSnapshot{{
-			NodeID: "loop-node", Via: []string{"home-ubuntu"}, UpdatedAt: time.Now().UTC(), Days: map[string]hubstore.DailyUsage{},
-		}},
-	})
-	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/ingest", bytes.NewReader(payload))
-	req.Header.Set("Authorization", "Bearer "+ingestSecret)
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("via cycle expected 409, got %d", resp.StatusCode)
-	}
-
 	if strings.Contains(logBuf.String(), ingestSecret) || strings.Contains(logBuf.String(), readSecret) {
-		t.Fatalf("logs leaked secret token")
+		t.Fatal("secret in log")
 	}
 }
 
-func TestServerSSEHeartbeat(t *testing.T) {
+func TestServerWebSocketHeartbeat(t *testing.T) {
 	store, err := hubstore.Open(t.TempDir(), "home-ubuntu")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Config{
-		IngestToken:       "ingest-tok",
-		ReadToken:         "read-tok",
-		HeartbeatInterval: 30 * time.Millisecond,
-	}, store, nil)
+	srv, err := New(Config{IngestToken: "ingest-tok", ReadToken: "read-tok", HeartbeatInterval: 30 * time.Millisecond}, store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/stream", nil)
-	req.Header.Set("Authorization", "Bearer read-tok")
-	resp, err := http.DefaultClient.Do(req)
+	ping := make(chan struct{}, 1)
+	c, _, err := websocket.Dial(ctx, ts.URL+hubwire.Path, &websocket.DialOptions{
+		HTTPHeader: http.Header{hubwire.ReadHeader: {"Bearer read-tok"}},
+		OnPingReceived: func(context.Context, []byte) bool {
+			select {
+			case ping <- struct{}{}:
+			default:
+			}
+			return true
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-
-	scanner := bufio.NewScanner(resp.Body)
-	sawSnapshot := false
-	sawHeartbeat := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "event: snapshot" {
-			sawSnapshot = true
-		}
-		if line == ": hb" {
-			sawHeartbeat = true
-			break
+	defer c.CloseNow()
+	for _, kind := range []string{hubwire.Ready, hubwire.Snapshot} {
+		if m, err := hubwire.Read(ctx, c); err != nil || m.Type != kind {
+			t.Fatalf("want %s: %v", kind, err)
 		}
 	}
-	if !sawSnapshot || !sawHeartbeat {
-		t.Fatalf("expected snapshot and heartbeat, got snapshot=%v heartbeat=%v", sawSnapshot, sawHeartbeat)
+	closed := c.CloseRead(ctx)
+	select {
+	case <-closed.Done():
+		t.Fatal("no heartbeat")
+	case <-ping:
 	}
 }

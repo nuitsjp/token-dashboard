@@ -1,4 +1,5 @@
-import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';
 
 interface LegacyPeriod {
@@ -108,42 +109,48 @@ function toV1Snapshot(stats: LegacyStats) {
   };
 }
 
-// A controllable stand-in for the Token Dashboard Hub SSE endpoint (/api/v1/stream).
+// A controllable parent for the desktop's shared upload and display connection.
 export async function startHub() {
-  const streams = new Set<ServerResponse>();
+  const streams = new Set<WebSocket>();
   const requests: { path: string; headers: IncomingHttpHeaders }[] = [];
   const server = createServer((req, res) => {
-    requests.push({ path: req.url ?? '', headers: req.headers });
-    if (req.method === 'POST' && req.url === '/api/v1/ingest') {
-      req.resume();
-      res.writeHead(204).end();
-      return;
-    }
     if (req.url === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: 'ok', hubId: 'test-hub' }));
-      return;
-    }
-    if (req.url !== '/api/v1/stream') { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    res.write(': connected\n\n');
-    streams.add(res);
-    req.on('close', () => streams.delete(res));
+    } else res.writeHead(404).end();
+  });
+  const sockets = new WebSocketServer({ server, path: '/api/v1/ws' });
+  sockets.on('connection', (socket, req) => {
+    requests.push({ path: req.url ?? '', headers: req.headers });
+    const read = !!req.headers.authorization;
+    const send = !!req.headers['x-ingest-authorization'];
+    socket.send(JSON.stringify({ type: 'session.ready', payload: { read, send } }));
+    if (read) streams.add(socket);
+    socket.on('close', () => streams.delete(socket));
+    socket.on('message', data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.type === 'usage.push' && send) {
+        socket.send(JSON.stringify({ type: 'usage.result', id: msg.id, payload: { code: 'accepted' } }));
+      }
+    });
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  function emit(event: string, payload: unknown) {
+    const data = JSON.stringify({ type: 'usage.' + event, payload });
+    for (const socket of streams) socket.send(data);
+  }
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     requests,
-    get readRequests() { return requests.filter(r => r.path !== '/api/v1/ingest'); },
+    get readRequests() { return requests.filter(r => r.headers.authorization); },
     streams: () => streams.size,
     send(_type: 'snapshot' | 'stats', stats: unknown) {
-      const payload = toV1Snapshot((stats ?? {}) as LegacyStats);
-      const data = JSON.stringify(payload);
-      for (const res of streams) res.write(`event: snapshot\ndata: ${data}\n\n`);
+      emit('snapshot', toV1Snapshot((stats ?? {}) as LegacyStats));
     },
-    sendV1(event: 'snapshot' | 'update', payload: unknown) {
-      const data = JSON.stringify(payload);
-      for (const res of streams) res.write(`event: ${event}\ndata: ${data}\n\n`);
-    },
-    close: () => new Promise<void>(done => { for (const res of streams) res.destroy(); server.close(() => done()); }),
+    sendV1(event: 'snapshot' | 'update', payload: unknown) { emit(event, payload); },
+    close: () => new Promise<void>(done => {
+      for (const socket of sockets.clients) socket.terminate();
+      sockets.close();
+      server.close(() => done());
+    }),
   };
 }

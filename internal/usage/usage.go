@@ -360,7 +360,7 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 		},
 	}
 	if hubID != "" {
-		// The SSE receiver replaces whole days but reuses its map for later deltas.
+		// The WebSocket receiver replaces whole days but reuses its map for later deltas.
 		// Keep this snapshot stable while the UI is reading an earlier generation.
 		for i := range sortedNodes {
 			sortedNodes[i].Days = maps.Clone(sortedNodes[i].Days)
