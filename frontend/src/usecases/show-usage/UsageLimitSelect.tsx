@@ -13,7 +13,8 @@ const level = (percent: number) => percent < 25 ? 'bad' : percent <= 40 ? 'warn'
 // Chooses which contracts and windows are drawn. A choice applies at once, so the preview above shows
 // the result. A contract is on when all its windows are, and its switch changes all of them.
 export function UsageLimitSelect() {
-  const serviceLayout = useSettingsDraft()?.serviceLayout ?? false;
+  const draft = useSettingsDraft();
+  const serviceLayout = draft?.serviceLayout ?? false;
   const client = useQueryClient();
   const limits = useQuery(getLimits());
   const setShown = useSetShown();
@@ -22,7 +23,8 @@ export function UsageLimitSelect() {
   return <Card withBorder padding="md" className={styles.panel} data-service-layout={serviceLayout}>
     <Title order={4} mb="sm">Usage Limits</Title>
     <ErrorNotice error={limits.error ?? setShown.error} />
-    {contracts.length === 0
+    {draft?.displayOffHint ? <Text size="sm" c="dimmed">Display is off on this PC. {draft.displayOffHint}</Text>
+      : contracts.length === 0
       ? !limits.error && <Text size="sm" c="dimmed">Waiting for usage.</Text>
       : <div className={styles.scroll}><div className={styles.grid}>
         {contracts.map(contract => {

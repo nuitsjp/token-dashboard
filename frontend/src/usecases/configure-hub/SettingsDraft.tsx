@@ -25,6 +25,20 @@ function hubURL(value: string) {
   return value.trim().replace(/\/$/, '');
 }
 
+// All windows show the saved state until the Connection preview is applied.
+function displayOffHint(saved: View) {
+  const roles = saved.roles;
+  if (!roles || roles.displayEnabled) return;
+  if (!roles.collectorEnabled && !roles.hubEnabled) {
+    return 'In Connection → This PC, enable Collector or Hub, then turn on Display and save.';
+  }
+  if (!roles.hubEnabled && roles.upstreamEnabled &&
+    (!saved.tokenSet || hubURL(roles.upstreamUrl) !== hubURL(saved.url))) {
+    return 'In Connection → This PC, add a read token, turn on Display and save.';
+  }
+  return 'In Connection → This PC, turn on Display and save.';
+}
+
 function useDraft(saved: View) {
   const save = useSaveSettings();
   const [preferLocal, setPreferLocal] = useState(saved.source === 'Local' && !!saved.roles?.hubEnabled);
@@ -188,7 +202,7 @@ function useDraft(saved: View) {
   };
 
   return {
-    saved, source, url, token, connectionDirty, done,
+    saved, source, url, token, connectionDirty, done, displayOffHint: displayOffHint(saved),
     collectorEnabled, collectLimits, nodeId, nodeName,
     hubEnabled, hubId, hubListen, hubIngestToken, hubReadToken,
     upstreamEnabled, upstreamUrl, upstreamToken, destinationChanged, canReadUpstream, displayEnabled, hubName,

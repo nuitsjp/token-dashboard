@@ -34,7 +34,8 @@ export function ServiceContent() {
       <ErrorNotice error={services.error} />
       <details>
         <summary className={styles.summary}>Service content</summary>
-        {services.data?.length ? <div className={styles.grid}>{services.data.map(service => <article key={service.id} className={styles.card} data-enabled={service.enabled} aria-label={`${service.id} content`}>
+        {draft.displayOffHint ? <Text size="sm" c="dimmed" mt="sm">Display is off on this PC.</Text>
+          : services.data?.length ? <div className={styles.grid}>{services.data.map(service => <article key={service.id} className={styles.card} data-enabled={service.enabled} aria-label={`${service.id} content`}>
           <Group justify="space-between" wrap="nowrap" gap="md">
             <Text fw={600} className={styles.name}>{service.id}</Text>
             <SwitchButton role="switch" label={`Show ${service.id}`} checked={service.enabled ? 'true' : 'false'} disabled={draft.saving} onClick={() => draft.setService(service.id, { enabled: !service.enabled })} />

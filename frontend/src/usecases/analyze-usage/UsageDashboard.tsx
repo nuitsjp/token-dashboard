@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Select, Title } from '@mantine/core';
 import { analyticsKey, getDashboard, subscribeAnalytics } from '../../features/analytics/queries';
 import { ErrorNotice } from '../../shared/ErrorNotice';
+import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import { Activity } from './Activity';
 import { Comparison } from './Comparison';
 import { belongsTo, cacheHit, formatCost, formatTokens } from '../../features/analytics/metrics';
@@ -142,6 +143,15 @@ function Breakdown({ tokens }: { tokens: TokenBreakdown }) {
 }
 
 export function UsageDashboard() {
+  const hint = useSettingsDraft()?.displayOffHint;
+  if (hint) return <div className={styles.dashboard}>
+    <Title order={2}>Dashboard</Title>
+    <p role="status" className={styles.empty}>Display is off on this PC. {hint}</p>
+  </div>;
+  return <DashboardData />;
+}
+
+function DashboardData() {
   const queryClient = useQueryClient();
   const [hub, setHub] = useState('');
   const [device, setDevice] = useState('');

@@ -82,9 +82,9 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-function DragHeader({ tray }: { tray?: TraySummary }) {
+function DragHeader({ tray, displayOff }: { tray?: TraySummary; displayOff: boolean }) {
   const severity = tray?.severity;
-  const status = tray?.ready ? `${tray.onlineNodes}/${tray.totalNodes} online` : 'waiting';
+  const status = displayOff ? 'Display off' : tray?.ready ? `${tray.onlineNodes}/${tray.totalNodes} online` : 'waiting';
   return (
     <div className={styles.dragHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
       <div className={styles.brand}>
@@ -282,13 +282,16 @@ function DevicesView({ analytics }: { analytics?: AnalyticsView }) {
   );
 }
 
-function CompactWidget({ analytics, view, onViewChange }: { analytics?: AnalyticsView; view: WidgetView; onViewChange: (view: WidgetView) => void }) {
-  const tray = analytics?.tray;
+function CompactWidget({ analytics, view, onViewChange, hint }: {
+  analytics?: AnalyticsView; view: WidgetView; onViewChange: (view: WidgetView) => void; hint?: string;
+}) {
+  const tray = hint ? undefined : analytics?.tray;
   return (
     <div className={styles.widget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
-      <DragHeader tray={tray} />
+      <DragHeader tray={tray} displayOff={!!hint} />
       <main className={styles.content}>
-        {view === 'usage' ? <UsageView analytics={analytics} /> : view === 'limits' ? <LimitsView analytics={analytics} /> : <DevicesView analytics={analytics} />}
+        {hint ? <EmptyState>{hint}</EmptyState> : view === 'usage' ? <UsageView analytics={analytics} />
+          : view === 'limits' ? <LimitsView analytics={analytics} /> : <DevicesView analytics={analytics} />}
       </main>
       <footer className={styles.footer}>
         <div className={styles.viewPicker}>
@@ -310,10 +313,11 @@ function CompactWidget({ analytics, view, onViewChange }: { analytics?: Analytic
 export function DesktopWidget() {
   const queryClient = useQueryClient();
   const draft = useSettingsDraft();
+  const hint = draft?.displayOffHint;
   const mode = draft?.widget.mode ?? 'compact';
   const view = normalizeWidgetView(draft?.widget.view);
-  const { data: analytics } = useQuery({ ...getWidget(), enabled: mode === 'compact' });
-  const { data: preview } = useQuery({ ...getPreview(), enabled: mode === 'theme' });
+  const { data: analytics } = useQuery({ ...getWidget(), enabled: !hint && mode === 'compact' });
+  const { data: preview } = useQuery({ ...getPreview(), enabled: !hint && mode === 'theme' });
 
   useEffect(() => {
     const offA = subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey }));
@@ -328,10 +332,10 @@ export function DesktopWidget() {
     return <Card withBorder padding="xs" className={styles.themeWidget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
       <Group justify="space-between" mb={4} className={styles.themeHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
         <Text size="xs" fw={600}>Token Dashboard</Text>
-        <Badge size="xs" color="gray" variant="light" ml="auto">Theme</Badge>
+        <Badge size="xs" color="gray" variant="light" ml="auto">{hint ? 'Display off' : 'Theme'}</Badge>
         <OpenDashboard />
       </Group>
-      {preview ? (
+      {hint ? <EmptyState>{hint}</EmptyState> : preview ? (
         <img className={styles.themePreview} src={preview} alt="Desktop widget theme preview" />
       ) : (
         <Text size="xs" c="dimmed">Waiting for preview...</Text>
@@ -343,5 +347,5 @@ export function DesktopWidget() {
     if (next !== view) draft?.setWidget({ view: next });
   }
 
-  return <CompactWidget analytics={analytics} view={view} onViewChange={changeView} />;
+  return <CompactWidget analytics={analytics} view={view} onViewChange={changeView} hint={hint} />;
 }

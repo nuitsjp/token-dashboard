@@ -42,9 +42,12 @@ export function ConnectionStatus({ draft, data, failed }: {
   const { hubEnabled: host, upstreamEnabled: send, collectorEnabled: collect } = draft;
   const remote = draft.source === 'Hub';
   return <div className={styles.results} role="status">
-    {draft.connectionDirty ? <span>Preview only. Save to apply these changes.</span>
+    {draft.connectionDirty ? <span>{!draft.displayEnabled && draft.saved.roles?.displayEnabled
+      ? 'Saving will turn off Display. Dashboard and Mini mode will stop showing usage.'
+      : 'Preview only. Save to apply these changes.'}</span>
       : failed ? <span className={styles.error}>Connection status unavailable</span>
       : <>
+        {!draft.displayEnabled && (collect || host) && <span>Display off</span>}
         {draft.displayEnabled && <Status ok={data?.readOK}
           success={remote ? 'Receiving from Hub' : host ? 'Showing Hub data' : 'Reading this PC'}
           failure={remote || host ? 'Hub read failed' : 'Local read failed'}
