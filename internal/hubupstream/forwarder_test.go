@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"token-monitor-turzx/internal/hubserver"
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/hubwire"
 )
 
 func waitCondition(t *testing.T, timeout time.Duration, check func() bool, msg string) {
@@ -58,7 +60,7 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 	var mu sync.Mutex
 	var received []hubstore.IngestRequest
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+upstreamToken {
+		if r.URL.Path != hubwire.Path || r.Header.Get(hubwire.IngestHeader) != "Bearer "+upstreamToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -73,15 +75,36 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		var req hubstore.IngestRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
 			return
 		}
-		mu.Lock()
-		received = append(received, req)
-		mu.Unlock()
-		w.WriteHeader(http.StatusAccepted)
+		defer c.CloseNow()
+		if hubwire.Write(r.Context(), c, hubwire.Ready, "", hubwire.Permissions{Send: true}) != nil {
+			return
+		}
+		for {
+			m, err := hubwire.Read(r.Context(), c)
+			if err != nil {
+				return
+			}
+			var req hubstore.IngestRequest
+			if m.Type != hubwire.Push || json.Unmarshal(m.Payload, &req) != nil {
+				t.Error("invalid usage push")
+				return
+			}
+			mu.Lock()
+			received = append(received, req)
+			lostReply := len(received) == 1
+			mu.Unlock()
+			// Drop the connection just after storing the initial history.
+			if lostReply {
+				return
+			}
+			if hubwire.Write(r.Context(), c, hubwire.Result, m.ID, hubwire.Receipt{Code: "accepted"}) != nil {
+				return
+			}
+		}
 	}))
 	defer ts.Close()
 
@@ -137,6 +160,9 @@ func TestForwarderInitialSyncRetryAndTokenNonDisclosure(t *testing.T) {
 	<-done
 
 	mu.Lock()
+	if len(received) < 3 || received[0].Nodes[0].Days["2026-12-10"].Tokens.Input != 100 || received[1].Nodes[0].Days["2026-12-10"].Tokens.Input != 100 {
+		t.Fatal("unacknowledged day was not replayed before the new day")
+	}
 	var mergedDays = map[string]int64{}
 	var lastVia []string
 	for _, batch := range received {

@@ -129,7 +129,7 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
     await test.step('手順1', async () => {
       await expect.poll(() => hub.streams()).toBe(1);
       const request = hub.readRequests.at(-1)!;
-      expect(request.path).toBe('/api/v1/stream');
+      expect(request.path).toBe('/api/v1/ws');
       expect(request.headers.authorization).toBe(`Bearer ${token}`);
       expect(request.headers['x-token-monitor-stream']).toBeUndefined();
       await openApp(page, server.url);

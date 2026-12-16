@@ -5,35 +5,12 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-interface SSEMessage {
-  event: string;
-  data: {
-    hubId: string;
-    nodes: Array<{
-      nodeId: string;
-      via?: string[];
-      days: Record<string, { tokens: { input: number }; costUsd: number }>;
-    }>;
-    limits: {
-      providers: Array<{
-        provider: string;
-        accountLabel: string;
-        windows: Array<{ remainingPercent?: number }>;
-      }>;
-    };
-  };
-}
+import { subscribe, type Subscription, push } from '../../support/hub-link';
 
 interface AgentHandle {
   child: ChildProcess;
   stderr: () => string;
   stop: () => Promise<void>;
-}
-
-interface SSEClient {
-  events: () => SSEMessage[];
-  nextEvent: (index: number, timeoutMs?: number) => Promise<SSEMessage>;
-  close: () => Promise<void>;
 }
 
 function freePort(): Promise<number> {
@@ -63,65 +40,6 @@ async function waitHealthz(baseUrl: string, timeoutMs = 5000): Promise<{ status:
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error(`Timed out waiting for ${baseUrl}/healthz`);
-}
-
-function openSSE(url: string, token: string): SSEClient {
-  const ctrl = new AbortController();
-  const events: SSEMessage[] = [];
-  const waiters: Array<() => void> = [];
-  let buffer = '';
-
-  const done = (async () => {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
-      signal: ctrl.signal,
-    });
-    expect(res.status).toBe(200);
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    while (true) {
-      const { value, done: streamDone } = await reader.read();
-      if (streamDone) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buffer.indexOf('\n\n')) !== -1) {
-        const block = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        let event = '';
-        const dataLines: string[] = [];
-        for (const line of block.split('\n')) {
-          if (line.startsWith('event:')) event = line.slice(6).trim();
-          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-        }
-        if (event) {
-          events.push({ event, data: JSON.parse(dataLines.join('\n')) as SSEMessage['data'] });
-          while (waiters.length > 0) waiters.shift()!();
-        }
-      }
-    }
-  })().catch(() => undefined);
-
-  return {
-    events: () => events,
-    async nextEvent(index: number, timeoutMs = 6000): Promise<SSEMessage> {
-      const deadline = Date.now() + timeoutMs;
-      while (events.length <= index) {
-        if (Date.now() > deadline) throw new Error(`Timed out waiting for SSE event #${index}`);
-        await new Promise<void>(resolveWait => {
-          const timer = setTimeout(resolveWait, 100);
-          waiters.push(() => {
-            clearTimeout(timer);
-            resolveWait();
-          });
-        });
-      }
-      return events[index];
-    },
-    close: async () => {
-      ctrl.abort();
-      await done;
-    },
-  };
 }
 
 function spawnAgent(exePath: string, configPath: string, envExtra: Record<string, string>): AgentHandle {
@@ -167,15 +85,15 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
     lowerUrl: string;
     upperProc: AgentHandle | null;
     lowerProc: AgentHandle | null;
-    upperSSE: SSEClient | null;
-    lowerSSE: SSEClient | null;
+    upperStream: Subscription | null;
+    lowerStream: Subscription | null;
   } = {
     upperUrl: '',
     lowerUrl: '',
     upperProc: null,
     lowerProc: null,
-    upperSSE: null,
-    lowerSSE: null,
+    upperStream: null,
+    lowerStream: null,
   };
 
   try {
@@ -213,17 +131,14 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
       });
       expect(await waitHealthz(state.upperUrl)).toEqual({ status: 'ok', hubId: 'home-ubuntu' });
       expect(await waitHealthz(state.lowerUrl)).toEqual({ status: 'ok', hubId: 'work-hub' });
-      state.upperSSE = openSSE(`${state.upperUrl}/api/v1/stream`, upperReadToken);
-      const snap = await state.upperSSE.nextEvent(0);
-      expect(snap.event).toBe('snapshot');
-      expect(snap.data.nodes).toEqual([]);
+      state.upperStream = subscribe(state.upperUrl, upperReadToken);
+      const snap = await state.upperStream.nextEvent(0);
+      expect(snap.type).toBe('usage.snapshot');
+      expect(snap.payload.nodes).toEqual([]);
     });
 
     await test.step('手順2', async () => {
-      const res = await fetch(`${state.lowerUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${lowerIngestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const res = await push(state.lowerUrl, lowerIngestToken, {
           nodes: [
             {
               nodeId: 'work-win-b',
@@ -254,9 +169,8 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
               },
             },
           ],
-        }),
-      });
-      expect(res.status).toBe(202);
+        });
+      expect(res).toBe('accepted');
       await expect.poll(() => existsSync(join(upperData, 'hub', 'nodes', 'work-win-b.json'))).toBe(true);
       await expect.poll(() => existsSync(join(upperData, 'hub', 'nodes', 'work-win-c.json'))).toBe(true);
       const upperB = JSON.parse(readFileSync(join(upperData, 'hub', 'nodes', 'work-win-b.json'), 'utf8'));
@@ -264,23 +178,20 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
       expect(upperB.days['2026-12-10'].tokens.input).toBe(1000);
       expect(upperB.days['2026-12-11'].tokens.input).toBe(400);
       await expect.poll(() =>
-        state.upperSSE!.events().some(e => e.event === 'update' && e.data.nodes.some(n => n.nodeId === 'work-win-b' && n.via?.[0] === 'work-hub')),
+        state.upperStream!.events().some(e => e.type === 'usage.update' && e.payload.nodes.some(n => n.nodeId === 'work-win-b' && n.via?.[0] === 'work-hub')),
       ).toBe(true);
     });
 
     await test.step('手順3', async () => {
-      await state.upperSSE!.close();
-      state.upperSSE = null;
+      await state.upperStream!.close();
+      state.upperStream = null;
       await state.upperProc!.stop();
       state.upperProc = null;
 
-      state.lowerSSE = openSSE(`${state.lowerUrl}/api/v1/stream`, lowerReadToken);
-      await state.lowerSSE.nextEvent(0);
+      state.lowerStream = subscribe(state.lowerUrl, lowerReadToken);
+      await state.lowerStream.nextEvent(0);
 
-      const res = await fetch(`${state.lowerUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${lowerIngestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const res = await push(state.lowerUrl, lowerIngestToken, {
           nodes: [{
             nodeId: 'work-win-b',
             updatedAt: '2026-12-11T12:00:00Z',
@@ -288,11 +199,10 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
               '2026-12-11': { tokens: { input: 2222, output: 333, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, costUsd: 0.77 },
             },
           }],
-        }),
-      });
-      expect(res.status).toBe(202);
-      const localUpd = await state.lowerSSE.nextEvent(1);
-      expect(localUpd.data.nodes[0].days['2026-12-11'].tokens.input).toBe(2222);
+        });
+      expect(res).toBe('accepted');
+      const localUpd = await state.lowerStream.nextEvent(1);
+      expect(localUpd.payload.nodes[0].days['2026-12-11'].tokens.input).toBe(2222);
     });
 
     await test.step('手順4', async () => {
@@ -301,8 +211,8 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
         TOKEN_DASHBOARD_READ_TOKEN: upperReadToken,
       });
       await waitHealthz(state.upperUrl);
-      state.upperSSE = openSSE(`${state.upperUrl}/api/v1/stream`, upperReadToken);
-      await state.upperSSE.nextEvent(0);
+      state.upperStream = subscribe(state.upperUrl, upperReadToken);
+      await state.upperStream.nextEvent(0);
 
       await expect.poll(() => {
         const bFile = join(upperData, 'hub', 'nodes', 'work-win-b.json');
@@ -316,32 +226,24 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
     });
 
     await test.step('手順5', async () => {
-      const rCycle = await fetch(`${state.lowerUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${lowerIngestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const rCycle = await push(state.lowerUrl, lowerIngestToken, {
           nodes: [{
             nodeId: 'loop-node',
             via: ['home-ubuntu'],
             updatedAt: '2026-12-11T13:00:00Z',
             days: { '2026-12-11': { tokens: { input: 999 }, costUsd: 0.99 } },
           }],
-        }),
-      });
-      expect(rCycle.status).toBe(202);
+        });
+      expect(rCycle).toBe('accepted');
 
-      const rHealthy = await fetch(`${state.lowerUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${lowerIngestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const rHealthy = await push(state.lowerUrl, lowerIngestToken, {
           nodes: [{
             nodeId: 'work-win-c',
             updatedAt: '2026-12-11T13:05:00Z',
             days: { '2026-12-11': { tokens: { input: 3456, output: 100 }, costUsd: 0.88 } },
           }],
-        }),
-      });
-      expect(rHealthy.status).toBe(202);
+        });
+      expect(rHealthy).toBe('accepted');
 
       await expect.poll(() => {
         const cFile = join(upperData, 'hub', 'nodes', 'work-win-c.json');
@@ -353,10 +255,10 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
     });
 
     await test.step('受け入れ条件', async () => {
-      await state.upperSSE!.close();
-      state.upperSSE = null;
-      await state.lowerSSE!.close();
-      state.lowerSSE = null;
+      await state.upperStream!.close();
+      state.upperStream = null;
+      await state.lowerStream!.close();
+      state.lowerStream = null;
       await state.upperProc!.stop();
       state.upperProc = null;
       await state.lowerProc!.stop();
@@ -390,8 +292,8 @@ test('配下ノードの利用状況を上位Hubへ階層中継する', async ()
       }
     });
   } finally {
-    if (state.upperSSE) await state.upperSSE.close();
-    if (state.lowerSSE) await state.lowerSSE.close();
+    if (state.upperStream) await state.upperStream.close();
+    if (state.lowerStream) await state.lowerStream.close();
     if (state.upperProc) await state.upperProc.stop();
     if (state.lowerProc) await state.lowerProc.stop();
     rmSync(workDir, { recursive: true, force: true });

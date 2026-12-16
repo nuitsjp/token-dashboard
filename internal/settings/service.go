@@ -330,6 +330,12 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 			}
 		}
 	}
+	for field, t := range map[string]string{"roles.hubUpdateToken": nextRolesSec.HubUpdateToken, "roles.upstreamUpdateToken": nextRolesSec.UpstreamUpdateToken} {
+		if t != "" && (strings.ContainsFunc(t, unicode.IsControl) || t == token || t == conn.Token ||
+			t == nextRolesSec.HubIngestToken || t == nextRolesSec.HubReadToken || t == nextRolesSec.UpstreamToken) {
+			fields[field] = "Use a separate update token without control characters."
+		}
+	}
 	if req.Widget != nil {
 		w := *req.Widget
 		// The native window owns its position. A WebView may still have the

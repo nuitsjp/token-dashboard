@@ -104,11 +104,11 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       const window = windowState(oldPid);
       expect(window.title).toBe('Token Dashboard v0.1.0');
       expect(window.text).toContain('Version 0.2.0 is ready to install.');
-      expect(window.names).toContain('Update and restart');
-      expect(window.names.indexOf('Update and restart')).toBeLessThan(window.names.lastIndexOf('Dashboard'));
+      expect(window.names).toContain('Update this PC');
+      expect(window.names.indexOf('Update this PC')).toBeLessThan(window.names.lastIndexOf('Dashboard'));
     });
     await test.step('手順4', async () => {
-      pressButton(oldPid, 'Update and restart');
+      pressButton(oldPid, 'Update this PC');
       await waitFor('the old version to exit', () => !appProcesses(installedExe).includes(oldPid));
     });
     await test.step('手順5', async () => {
@@ -122,7 +122,7 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       const window = windowState(appProcesses(installedExe)[0]);
       expect(window.title).toBe('Token Dashboard v0.2.0');
       expect(window.names.filter(name => name === 'Dashboard').length).toBeGreaterThanOrEqual(2);
-      expect(window.names).not.toContain('Update and restart');
+      expect(window.names).not.toContain('Update this PC');
     });
     await test.step('受け入れ条件', async () => {
       // The update kept the saved connection, and the same version is not staged again.

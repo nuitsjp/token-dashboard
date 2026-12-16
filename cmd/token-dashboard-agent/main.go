@@ -16,6 +16,7 @@ import (
 
 	"token-monitor-turzx/internal/agentconfig"
 	"token-monitor-turzx/internal/collector"
+	"token-monitor-turzx/internal/fleet"
 	"token-monitor-turzx/internal/hubserver"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubupstream"
@@ -110,10 +111,19 @@ func run(args []string) error {
 		}
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	restart := make(chan string, 1)
+	manager := fleet.New(ctx, fleet.Config{
+		NodeID: cfg.NodeID, HubID: storeHubID, Name: cfg.NodeName, Version: buildVersion,
+		Dir: cfg.DataDir, Agent: true, Parent: cfg.Upstream.Enabled, Allow: cfg.AllowRemoteUpdate,
+		Store: store, Logger: logger, Install: agentUpdater(cfg.DataDir, logger, stop, restart),
+	})
 	var forwarder *hubupstream.Forwarder
 	if cfg.Upstream.Enabled {
 		forwarder, err = hubupstream.New(hubupstream.Config{
-			BaseURL:     cfg.Upstream.URL,
+			BaseURL: cfg.Upstream.URL,
+			Fleet:   manager, UpdateToken: cfg.Upstream.UpdateToken, AllowRemoteUpdate: cfg.AllowRemoteUpdate,
 			IngestToken: cfg.Upstream.IngestToken,
 			HubID:       storeHubID,
 		}, store, logger)
@@ -128,6 +138,7 @@ func run(args []string) error {
 		hubSrv, err = hubserver.New(hubserver.Config{
 			IngestToken: cfg.Hub.IngestToken,
 			ReadToken:   cfg.Hub.ReadToken,
+			Fleet:       manager, UpdateToken: cfg.Hub.UpdateToken,
 		}, store, logger)
 		if err != nil {
 			return err
@@ -137,9 +148,6 @@ func run(args []string) error {
 			return fmt.Errorf("listen %s: %w", cfg.Hub.Listen, err)
 		}
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	var forwarderDone chan struct{}
 	if forwarder != nil {
@@ -200,5 +208,10 @@ func run(args []string) error {
 	if forwarderDone != nil {
 		<-forwarderDone
 	}
-	return runErr
+	select {
+	case exe := <-restart:
+		return restartAgent(exe)
+	default:
+		return runErr
+	}
 }

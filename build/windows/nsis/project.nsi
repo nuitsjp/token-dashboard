@@ -151,6 +151,10 @@ Section "Application"
   ${If} $1 != 0
     Goto failed
   ${EndIf}
+  ; Only open the update choices. The protocol never supplies arguments to the installer.
+  WriteRegStr HKCU "Software\Classes\${APP_ID}.updates" "" "URL:${APP_NAME} updates"
+  WriteRegStr HKCU "Software\Classes\${APP_ID}.updates" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\${APP_ID}.updates\shell\open\command" "" '$\"$INSTDIR\${APP_EXE}$\" --show'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}" '$\"$INSTDIR\${APP_EXE}$\"'
   IfErrors failed
   Goto done
@@ -191,6 +195,7 @@ Section "Uninstall"
   Delete "$INSTDIR\resvg-LICENSE.txt"
   Delete "$INSTDIR\tokscale.exe"
   Delete "$INSTDIR\tokscale-LICENSE.txt"
+  DeleteRegKey HKCU "Software\Classes\${APP_ID}.updates"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

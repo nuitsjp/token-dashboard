@@ -119,6 +119,9 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       const changed = await inspect(page);
       expect(changed.month).toBeGreaterThan(shown.month);
       shown = changed;
+      // Wait for a fresh process sample before timing the next interval.
+      // PowerShell and the first CIM query may still be starting on CI.
+      await tokscale!.running();
       idleFrom = Date.now();
     });
 

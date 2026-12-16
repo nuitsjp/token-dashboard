@@ -69,7 +69,11 @@ try {
     const goos = process.env.GOOS || (windows ? 'windows' : process.platform);
     const ext = goos === 'windows' ? '.exe' : '';
     const agentTarget = resolve('bin', `token-dashboard-agent${ext}`);
-    const ldflags = [`-X 'main.buildVersion=${app.version}'`].join(' ');
+    const ldflags = [
+      ['buildVersion', app.version],
+      ['buildUpdateSource', process.env.BUILD_UPDATE_SOURCE || app.updateSource],
+      ['buildUpdatePublicKey', process.env.BUILD_UPDATE_PUBLIC_KEY || app.updatePublicKey],
+    ].map(([name, value]) => `-X 'main.${name}=${value}'`).join(' ');
     run('go', ['build', '-trimpath', '-ldflags', ldflags, '-o', agentTarget, './cmd/token-dashboard-agent'], {
       env: { ...process.env, GOOS: goos, GOARCH: arch, CGO_ENABLED: '0' },
     });

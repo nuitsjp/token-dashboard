@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -136,7 +137,12 @@ func (s *Service) Check(ctx context.Context) (status Status, err error) {
 	if err != nil || len(key) != ed25519.PublicKeySize {
 		return status, fault.New("UPDATE_CONFIGURATION", "更新用公開鍵が不正です。")
 	}
-	reader, err := openSource(ctx, s.client, s.cfg.Source, ManifestName)
+	filename, targetOS := ManifestName, "windows"
+	if s.cfg.AppID == AgentID {
+		targetOS = runtime.GOOS
+		filename = AgentManifestName(targetOS, s.cfg.Arch)
+	}
+	reader, err := openSource(ctx, s.client, s.cfg.Source, filename)
 	if err != nil {
 		return status, err
 	}
@@ -150,7 +156,7 @@ func (s *Service) Check(ctx context.Context) (status Status, err error) {
 		s.logger.Warn("update_verification_failed", "cause", err)
 		return status, fault.New("UPDATE_UNTRUSTED", "更新情報の署名を確認できませんでした。")
 	}
-	if m.AppID != s.cfg.AppID || m.Arch != s.cfg.Arch {
+	if m.AppID != s.cfg.AppID || m.Arch != s.cfg.Arch || m.OS != targetOS {
 		return status, fault.New("UPDATE_TARGET", "更新ファイルの対象アプリまたはCPUが一致しません。")
 	}
 	cmp, err := CompareVersion(m.Version, s.cfg.Version)
@@ -347,7 +353,32 @@ func Run(ctx context.Context, s *Service, onReady func(version string)) {
 	defer ticker.Stop()
 	runWithTicker(ctx, s, onReady, ticker.C)
 }
-func (s *Service) Apply() (err error) {
+
+// ApplyVersion accepts only a version from a Hub. The update source, public
+// key, product and launch method are always local. This is not a Wails method.
+func ApplyVersion(ctx context.Context, s *Service, version string) error {
+	status := s.GetStatus()
+	if status.Phase != "ready" || status.Version != version {
+		status, err := s.Check(ctx)
+		if err != nil {
+			return err
+		}
+		if !status.Available || status.Version != version {
+			return errors.New("requested version is not available")
+		}
+		if _, err := s.Download(ctx); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.apply(version)
+}
+
+func (s *Service) Apply() error { return s.apply("") }
+
+func (s *Service) apply(version string) (err error) {
 	defer func() { err = fault.Boundary(s.logger, "updates.apply", err) }()
 	release, err := s.acquire()
 	if err != nil {
@@ -360,7 +391,7 @@ func (s *Service) Apply() (err error) {
 	s.mu.Lock()
 	path, m := s.staged, s.manifest
 	s.mu.Unlock()
-	if path == "" || m == nil {
+	if path == "" || m == nil || (version != "" && m.Version != version) {
 		return fault.New("UPDATE_NOT_READY", "更新ファイルを先に取得してください。")
 	}
 	if err = s.state.PrepareExit(); err != nil {

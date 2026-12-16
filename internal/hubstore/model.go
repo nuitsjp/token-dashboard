@@ -14,9 +14,9 @@ import (
 const SchemaVersion = 1
 
 var (
-	// ErrInvalidInput indicates a malformed request or invalid field value (HTTP 400).
+	// ErrInvalidInput indicates a malformed request or invalid field value.
 	ErrInvalidInput = errors.New("invalid input")
-	// ErrCycleDetected indicates that the Hub's own hubId appears in a node's via path (HTTP 409).
+	// ErrCycleDetected indicates that the Hub's own hubId appears in a node's via path.
 	ErrCycleDetected = errors.New("cycle detected in via path")
 )
 
@@ -284,12 +284,12 @@ func (n NodeSnapshot) clone() NodeSnapshot {
 	return out
 }
 
-// IngestRequest is the POST /api/v1/ingest payload.
+// IngestRequest is the usage.push payload.
 type IngestRequest struct {
 	Nodes []NodeSnapshot `json:"nodes"`
 }
 
-// StreamSnapshot is the initial SSE event payload containing all nodes and all stored days.
+// StreamSnapshot is the initial WebSocket message payload containing all nodes and all stored days.
 type StreamSnapshot struct {
 	Host        Host           `json:"host,omitzero"`
 	HubID       string         `json:"hubId"`
@@ -298,7 +298,7 @@ type StreamSnapshot struct {
 	Limits      Limits         `json:"limits"`
 }
 
-// StreamUpdate is the incremental SSE event payload containing updated nodes with only their updated day entries.
+// StreamUpdate is the incremental WebSocket message payload containing updated nodes with only their updated day entries.
 type StreamUpdate struct {
 	HubID       string         `json:"hubId"`
 	GeneratedAt time.Time      `json:"generatedAt"`

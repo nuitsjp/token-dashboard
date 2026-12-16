@@ -5,43 +5,13 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-interface SSEMessage {
-  event: string;
-  data: {
-    hubId: string;
-    nodes: Array<{
-      nodeId: string;
-      nodeName?: string;
-      via?: string[];
-      days: Record<string, {
-        tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number };
-        costUsd: number;
-        clients?: Record<string, { tokens: { input: number }; costUsd: number }>;
-        models?: Record<string, { tokens: { input: number }; costUsd: number }>;
-      }>;
-      limits?: { providers: Array<{ provider: string; accountLabel: string; windows: Array<{ remainingPercent?: number }> }> };
-    }>;
-    limits: {
-      providers: Array<{
-        provider: string;
-        accountLabel: string;
-        windows: Array<{ remainingPercent?: number }>;
-      }>;
-    };
-  };
-}
+import { subscribe, type Subscription, push, rejectedStatus } from '../../support/hub-link';
 
 interface AgentHandle {
   child: ChildProcess;
   stderr: () => string;
   stop: () => Promise<void>;
   waitExit: () => Promise<number | null>;
-}
-
-interface SSEClient {
-  nextEvent: (index: number, timeoutMs?: number) => Promise<SSEMessage>;
-  count: () => number;
-  close: () => Promise<void>;
 }
 
 function freePort(): Promise<number> {
@@ -71,65 +41,6 @@ async function waitHealthz(baseUrl: string, timeoutMs = 5000): Promise<{ status:
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error('Timed out waiting for /healthz');
-}
-
-function openSSE(url: string, token: string): SSEClient {
-  const ctrl = new AbortController();
-  const events: SSEMessage[] = [];
-  const waiters: Array<() => void> = [];
-  let buffer = '';
-
-  const done = (async () => {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
-      signal: ctrl.signal,
-    });
-    expect(res.status).toBe(200);
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    while (true) {
-      const { value, done: streamDone } = await reader.read();
-      if (streamDone) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buffer.indexOf('\n\n')) !== -1) {
-        const block = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        let event = '';
-        const dataLines: string[] = [];
-        for (const line of block.split('\n')) {
-          if (line.startsWith('event:')) event = line.slice(6).trim();
-          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-        }
-        if (event) {
-          events.push({ event, data: JSON.parse(dataLines.join('\n')) as SSEMessage['data'] });
-          while (waiters.length > 0) waiters.shift()!();
-        }
-      }
-    }
-  })().catch(() => undefined);
-
-  return {
-    async nextEvent(index: number, timeoutMs = 5000): Promise<SSEMessage> {
-      const deadline = Date.now() + timeoutMs;
-      while (events.length <= index) {
-        if (Date.now() > deadline) throw new Error(`Timed out waiting for SSE event #${index}`);
-        await new Promise<void>(resolveWait => {
-          const timer = setTimeout(resolveWait, 100);
-          waiters.push(() => {
-            clearTimeout(timer);
-            resolveWait();
-          });
-        });
-      }
-      return events[index];
-    },
-    count: () => events.length,
-    close: async () => {
-      ctrl.abort();
-      await done;
-    },
-  };
 }
 
 function spawnAgent(exePath: string, configPath: string, envExtra: Record<string, string>): AgentHandle {
@@ -172,7 +83,7 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
 
   let port = 0;
   let baseUrl = '';
-  const state: { proc: AgentHandle | null; sse: SSEClient | null } = { proc: null, sse: null };
+  const state: { proc: AgentHandle | null; stream: Subscription | null } = { proc: null, stream: null };
 
   try {
     await test.step('開始条件', async () => {
@@ -199,19 +110,16 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
     });
 
     await test.step('手順2', async () => {
-      state.sse = openSSE(`${baseUrl}/api/v1/stream`, readToken);
-      const snapshot = await state.sse.nextEvent(0);
-      expect(snapshot.event).toBe('snapshot');
-      expect(snapshot.data.hubId).toBe('home-ubuntu');
-      expect(snapshot.data.nodes).toEqual([]);
-      expect(snapshot.data.limits.providers).toEqual([]);
+      state.stream = subscribe(baseUrl, readToken, ingestToken);
+      const snapshot = await state.stream.nextEvent(0);
+      expect(snapshot.type).toBe('usage.snapshot');
+      expect(snapshot.payload.hubId).toBe('home-ubuntu');
+      expect(snapshot.payload.nodes).toEqual([]);
+      expect(snapshot.payload.limits.providers).toEqual([]);
     });
 
     await test.step('手順3', async () => {
-      const res = await fetch(`${baseUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const res = await push(baseUrl, ingestToken, {
           nodes: [
             {
               nodeId: 'home-win-a',
@@ -263,23 +171,19 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
               },
             },
           ],
-        }),
-      });
-      expect(res.status).toBe(202);
-      const upd = await state.sse!.nextEvent(1);
-      expect(upd.event).toBe('update');
-      expect(upd.data.nodes).toHaveLength(2);
-      expect(upd.data.limits.providers).toHaveLength(1);
-      expect(upd.data.limits.providers[0].windows[0].remainingPercent).toBe(62);
+        });
+      expect(res).toBe('accepted');
+      const upd = await state.stream!.nextEvent(1);
+      expect(upd.type).toBe('usage.update');
+      expect(upd.payload.nodes).toHaveLength(2);
+      expect(upd.payload.limits.providers).toHaveLength(1);
+      expect(upd.payload.limits.providers[0].windows[0].remainingPercent).toBe(62);
       expect(existsSync(join(dataDir, 'hub', 'nodes', 'home-win-a.json'))).toBe(true);
       expect(existsSync(join(dataDir, 'hub', 'nodes', 'work-win-a.json'))).toBe(true);
     });
 
     await test.step('手順4', async () => {
-      const res = await fetch(`${baseUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const res = await state.stream!.push('same-link', {
           nodes: [{
             nodeId: 'home-win-a',
             updatedAt: '2026-12-11T12:00:00Z',
@@ -290,12 +194,11 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
               },
             },
           }],
-        }),
-      });
-      expect(res.status).toBe(202);
-      const upd = await state.sse!.nextEvent(2);
-      expect(upd.event).toBe('update');
-      expect(Object.keys(upd.data.nodes[0].days)).toEqual(['2026-12-11']);
+        });
+      expect(res).toBe('accepted');
+      const upd = await state.stream!.nextEvent(2);
+      expect(upd.type).toBe('usage.update');
+      expect(Object.keys(upd.payload.nodes[0].days)).toEqual(['2026-12-11']);
       const savedA = JSON.parse(readFileSync(join(dataDir, 'hub', 'nodes', 'home-win-a.json'), 'utf8'));
       expect(savedA.days['2026-12-10'].tokens.input).toBe(1000);
       expect(savedA.days['2026-12-11'].tokens.input).toBe(900);
@@ -303,65 +206,57 @@ test('配下ノードの利用状況を保存して購読先へ配信する', as
     });
 
     await test.step('手順5', async () => {
-      await state.sse!.close();
-      state.sse = null;
+      await state.stream!.close();
+      state.stream = null;
       await state.proc!.stop();
       state.proc = spawnAgent(isolatedBin, cfgPath, {
         TOKEN_DASHBOARD_INGEST_TOKEN: ingestToken,
         TOKEN_DASHBOARD_READ_TOKEN: readToken,
       });
       await waitHealthz(baseUrl);
-      state.sse = openSSE(`${baseUrl}/api/v1/stream`, readToken);
-      const restored = await state.sse.nextEvent(0);
-      expect(restored.event).toBe('snapshot');
-      expect(restored.data.nodes).toHaveLength(2);
-      const nodeA = restored.data.nodes.find(n => n.nodeId === 'home-win-a');
-      const nodeB = restored.data.nodes.find(n => n.nodeId === 'work-win-a');
+      state.stream = subscribe(baseUrl, readToken);
+      const restored = await state.stream.nextEvent(0);
+      expect(restored.type).toBe('usage.snapshot');
+      expect(restored.payload.nodes).toHaveLength(2);
+      const nodeA = restored.payload.nodes.find(n => n.nodeId === 'home-win-a');
+      const nodeB = restored.payload.nodes.find(n => n.nodeId === 'work-win-a');
       expect(nodeA?.days['2026-12-10'].tokens.input).toBe(1000);
       expect(nodeA?.days['2026-12-10'].clients?.['claude-code']?.tokens.input).toBe(1000);
       expect(nodeA?.days['2026-12-10'].models?.['claude-sonnet-4-5']?.tokens.input).toBe(1000);
       expect(nodeA?.days['2026-12-11'].tokens.input).toBe(900);
       expect(nodeB?.days['2026-12-11'].tokens.input).toBe(5000);
       expect(nodeB?.via).toEqual(['work-hub']);
-      expect(restored.data.limits.providers).toHaveLength(1);
-      expect(restored.data.limits.providers[0].windows[0].remainingPercent).toBe(62);
+      expect(restored.payload.limits.providers).toHaveLength(1);
+      expect(restored.payload.limits.providers[0].windows[0].remainingPercent).toBe(62);
     });
 
     await test.step('受け入れ条件', async () => {
-      const badIngest = await fetch(`${baseUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer wrong-token', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nodes: [] }),
-      });
-      expect(badIngest.status).toBe(401);
+      expect(await rejectedStatus(baseUrl, 'X-Ingest-Authorization')).toBe(401);
+      expect(await rejectedStatus(baseUrl, 'Authorization')).toBe(401);
 
-      const badStream = await fetch(`${baseUrl}/api/v1/stream`, {
-        headers: { Authorization: 'Bearer wrong-token' },
-      });
-      expect(badStream.status).toBe(401);
+      expect(await state.stream!.push('read-only', {
+        nodes: [{ nodeId: 'forbidden', updatedAt: '2026-12-11T13:00:00Z', days: {} }],
+      })).toBe('unauthorized');
+      expect(existsSync(join(dataDir, 'hub', 'nodes', 'forbidden.json'))).toBe(false);
 
-      const cycle = await fetch(`${baseUrl}/api/v1/ingest`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${ingestToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const cycle = await push(baseUrl, ingestToken, {
           nodes: [{
             nodeId: 'cycle-node',
             via: ['work-hub', 'home-ubuntu'],
             updatedAt: '2026-12-11T13:00:00Z',
             days: {},
           }],
-        }),
-      });
-      expect(cycle.status).toBe(409);
+        });
+      expect(cycle).toBe('cycle');
       expect(existsSync(join(dataDir, 'hub', 'nodes', 'cycle-node.json'))).toBe(false);
-      expect(state.sse!.count()).toBe(1);
+      expect(state.stream!.events().length).toBe(1);
 
       const stderr = state.proc!.stderr();
       expect(stderr).not.toContain(ingestToken);
       expect(stderr).not.toContain(readToken);
     });
   } finally {
-    if (state.sse) await state.sse.close();
+    if (state.stream) await state.stream.close();
     if (state.proc) await state.proc.stop();
     rmSync(workDir, { recursive: true, force: true });
   }

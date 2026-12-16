@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Badge, Button, Group, SegmentedControl, TextInput } from '@mantine/core';
+import { Badge, Button, Group, SegmentedControl, Text, TextInput } from '@mantine/core';
 import { copyConnectionString } from '../../features/settings/queries';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
@@ -114,6 +114,39 @@ function Upstream({ draft, name }: { draft: Draft; name: string }) {
   </>;
 }
 
+function UpdateSettings({ draft }: { draft: Draft }) {
+  const { fields, saved } = draft;
+  const parent = draft.upstreamEnabled || draft.source === 'Hub';
+  if (!parent && !draft.hubEnabled) return null;
+  return <details className={styles.advanced} open={!!(fields['roles.hubUpdateToken'] || fields['roles.upstreamUpdateToken'])}>
+    <summary>Remote updates</summary>
+    <label className={styles.toggle}>
+      <span>Allow remote updates<small>Allow a Hub administrator to update and restart this app.</small></span>
+      <SwitchButton role="switch" label="Allow remote updates" checked={draft.allowRemoteUpdate ? 'true' : 'false'}
+        onClick={() => draft.setAllowRemoteUpdate(!draft.allowRemoteUpdate)} />
+    </label>
+    {parent && <div>
+      <Text size="xs" c="dimmed" mb="xs">To manage all devices from this PC, enter the update token from your Hub. Use HTTPS or loopback.</Text>
+      {!draft.clearUpstreamUpdateToken && <TokenField label="Upstream update token"
+        isSet={saved.roles?.upstreamUpdateTokenSet && !draft.destinationChanged}
+        value={draft.upstreamUpdateToken} error={fields['roles.upstreamUpdateToken']} onChange={draft.setUpstreamUpdateToken} />}
+      {saved.roles?.upstreamUpdateTokenSet && !draft.destinationChanged &&
+        <Button size="compact-xs" variant="subtle" onClick={() => {
+          draft.setUpstreamUpdateToken(''); draft.setClearUpstreamUpdateToken(!draft.clearUpstreamUpdateToken);
+        }}>{draft.clearUpstreamUpdateToken ? 'Undo removal' : 'Remove upstream update token'}</Button>}
+    </div>}
+    {draft.hubEnabled && <div>
+      <Text size="xs" c="dimmed" mb="xs">Set a separate token for devices allowed to start network updates through this Hub.</Text>
+      {!draft.clearHubUpdateToken && <TokenField label="Hub update token" isSet={saved.roles?.hubUpdateTokenSet}
+        value={draft.hubUpdateToken} error={fields['roles.hubUpdateToken']} onChange={draft.setHubUpdateToken} />}
+      {saved.roles?.hubUpdateTokenSet &&
+        <Button size="compact-xs" variant="subtle" onClick={() => {
+          draft.setHubUpdateToken(''); draft.setClearHubUpdateToken(!draft.clearHubUpdateToken);
+        }}>{draft.clearHubUpdateToken ? 'Undo removal' : 'Remove Hub update token'}</Button>}
+    </div>}
+  </details>;
+}
+
 function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string; upstream: string }) {
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, displayEnabled: display,
     canReadUpstream: canRead, fields, saved } = draft;
@@ -156,6 +189,7 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
           onChange={value => draft.setSource(value === 'Local' ? 'Local' : 'Hub')} />
       </div>}
     </div>
+    <UpdateSettings draft={draft} />
     {host && <Invite key={String(draft.connectionDirty)} draft={draft} local />}
     {host && <details className={styles.advanced} open={hubError}>
       <summary>Advanced settings</summary>

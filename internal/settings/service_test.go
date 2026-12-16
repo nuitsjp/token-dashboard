@@ -274,6 +274,46 @@ func TestLocalForwardingRetainsSharingOnlyForTheSavedDisplayHub(t *testing.T) {
 	}
 }
 
+func TestUpdateTokenIsSeparateAndBoundToOneHub(t *testing.T) {
+	s, _ := newService(t, &[]turzx.Device{})
+	roles := &RolesSave{DisplayEnabled: true, CollectorEnabled: true, UpstreamEnabled: true, UseDisplayHub: true, UpstreamToken: "send"}
+	req := SaveRequest{Source: "Hub", URL: "https://one.example.com", Token: "read", Roles: roles}
+	for _, token := range []string{"read", "send"} {
+		roles.UpstreamUpdateToken = token
+		if fieldErrors(t, mustFail(t, s, req))["roles.upstreamUpdateToken"] == "" {
+			t.Fatal("reused a usage token")
+		}
+	}
+	roles.UpstreamUpdateToken = "manage"
+	roles.HubUpdateToken = "read"
+	if fieldErrors(t, mustFail(t, s, req))["roles.hubUpdateToken"] == "" {
+		t.Fatal("reused the display credential for Hub management")
+	}
+	roles.HubUpdateToken = ""
+	req.URL = "http://one.example.com"
+	if fieldErrors(t, mustFail(t, s, req))["roles.upstreamUpdateToken"] == "" {
+		t.Fatal("cleartext management allowed")
+	}
+	req.URL = "https://one.example.com"
+	if _, err := s.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	roles.UpstreamUpdateToken = ""
+	if _, err := s.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	if runtime, err := Roles(s); err != nil || runtime.UpdateURL != req.URL || runtime.UpstreamUpdateToken != "manage" || runtime.AllowRemoteUpdate {
+		t.Fatalf("saved management credentials or permission changed: %v", err)
+	}
+	req.URL = "https://two.example.com"
+	if _, err := s.Save(req); err != nil {
+		t.Fatal(err)
+	}
+	if runtime, err := Roles(s); err != nil || runtime.UpstreamUpdateToken != "" || runtime.UpdateURL != "" {
+		t.Fatalf("credential carried to another Hub: %v", err)
+	}
+}
+
 func TestExistingForwardingPairSurvivesConnectionEdits(t *testing.T) {
 	s, path := newService(t, &[]turzx.Device{})
 	const url = "https://shared.example.com"

@@ -21,8 +21,8 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
-| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`）。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
-| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
+| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`・`allowRemoteUpdate`）。他の端末による更新の許可は既定で無効。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
+| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken`、管理用の `hubUpdateToken`・`upstreamUpdateToken` と許可先の `updateUrl` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
 | `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とコンパクト表示の幅 `width`・高さ `height`（未設定時は296×432）） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`soundEnabled`（既定オフ）・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
@@ -68,6 +68,15 @@
 - 起動後に新版の確認を始める前に、`updates` を中身ごと削除します。前回の起動で残ったファイルは使いません。
 - インストーラーは新しく作ったフォルダーへ書き込み、サイズと SHA-256 のハッシュが更新情報と一致した時点で取得済みとします。失敗したときや途中で止まったときは、そのフォルダーを削除します。
 - 適用の直前に、置いたファイルのサイズとハッシュをもう一度確かめます。一致しなければ適用しません。
+
+Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み情報と照合した ZIP から実行ファイルだけを展開し、引き渡し後に ZIP とその一時フォルダーを削除します。実行ファイルのあるフォルダーで置き換え、直前の版を `.td-previous` 付きで1世代残します。
+
+## 全体更新の結果
+
+最上位 Hub はデータディレクトリの `hub/last-update.json` に、直近1回の要求 ID、対象版、実行中かどうか、同じ深さの端末の期限、確認時の端末一覧と端末別の結果を保存します。一覧には Hub またはノードの ID、接続ごとに変わる識別子、表示名、役割、現在の版、階層の深さ、対応・許可の有無を含みます。トークン、URL、配布物は含めません。
+
+- 一時ファイルに書き込み、同期・置換してから指示を送ります。保存に失敗したら追加の指示を止めます。次の全体更新を受理したときだけ前回の結果を置き換えます。
+- 起動時は保存した指示を再送しません。最上位 Hub が更新中なら自身の版を確認し、確定できないものは未確認、未送信は中断として表示します。接続中の端末は毎回 WebSocket から取得します。前回の一覧または利用履歴にだけ残る端末はオフラインとします。
 
 ## tokscale のディレクトリ
 
@@ -127,13 +136,16 @@
 | `nodeId` | 文字列 | `collector.enabled` が `true` のとき必須 | 自端末のノード識別子（`^[a-z0-9][a-z0-9._-]{0,63}$`） |
 | `nodeName` | 文字列 | 任意 | 自端末の表示名。省略時は OS のホスト名を使用する |
 | `dataDir` | 文字列 | 必須 | Hub のノード別利用状況ファイルや `tokscale` キャッシュを保存するディレクトリパス |
-| `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・SSE 配信の有効化。未設定は `false` |
+| `hub.enabled` | 真偽値 | 任意 | Hub 受信・保存・WebSocket 配信の有効化。未設定は `false` |
 | `hub.listen` | 文字列 | `hub.enabled` が `true` のとき必須 | HTTP サーバーの待ち受けアドレス（例: `127.0.0.1:17321`、`:17321`） |
-| `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `POST /api/v1/ingest` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
-| `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | `GET /api/v1/stream` の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
+| `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
+| `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
+| `allowRemoteUpdate` | 真偽値 | 任意 | 自分の Agent の更新を許可する。未設定は `false` |
+| `hub.updateToken` | 文字列 | 任意 | 配下からの全体更新要求を認証する。`TOKEN_DASHBOARD_UPDATE_TOKEN` を優先する |
+| `upstream.updateToken` | 文字列 | 任意 | 上位 Hub へ管理要求を中継するときに使う。`TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN` を優先する |
 | `upstream.enabled` | 真偽値 | 任意 | 上位 Hub への Push 転送の有効化。未設定は `false` |
 | `upstream.url` | 文字列 | `upstream.enabled` が `true` のとき必須 | 上位 Hub のベース URL（`http://` または `https://`、末尾 `/` は正規化して除く） |
-| `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の `POST /api/v1/ingest` へ送る Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
+| `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の WebSocket に使う Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
 | `collector.enabled` | 真偽値 | 任意 | ローカル収集の有効化。未設定は `false`。`false` のときは `tokscale` 実行ファイルを要求しない |
 | `collector.collectLimits` | 真偽値 | 任意 | `tokscale usage --json` による利用枠取得の有効化。未設定は `true` |
 | `collector.tokscalePath` | 文字列 | 任意 | `tokscale` 実行ファイルの明示パス。省略時はバイナリ同ディレクトリまたは `PATH` から探索する |
@@ -142,7 +154,8 @@
 
 - `hub.enabled` が `true` で `ingestToken` または `readToken` が空の場合は起動を拒否します。同一値・別値のいずれも許容します。
 - `upstream.enabled` が `true` で `upstream.url` が空または `http://`・`https://` 以外の URL、あるいは `upstream.ingestToken` が空の場合は起動を拒否します。
-- Linux では、設定ファイル内に `hub.ingestToken`・`hub.readToken`・`upstream.ingestToken` のいずれかが空以外で記載されている場合、ファイル権限が所有者のみ（`mode & 0o077 == 0`、`0600` 等）でなければ起動を拒否します。
+- Linux では、設定ファイル内に `hub.ingestToken`・`hub.readToken`・`upstream.ingestToken`・`hub.updateToken`・`upstream.updateToken` のいずれかが空以外で記載されている場合、ファイル権限が所有者のみ（`mode & 0o077 == 0`、`0600` 等）でなければ起動を拒否します。
+- 更新用トークンは利用量のトークンと区別し、同じ値なら設定を拒否します。上流への管理権限または更新許可を設定する場合は HTTPS またはループバックを使用します。
 - いずれのトークンも応答本文・エラー・診断ログに出力しません。
 
 ## Hub のノード別利用状況ファイル
@@ -157,7 +170,7 @@
 | `timezone` | 文字列 | 任意 | ノードの IANA タイムゾーン名（例: `Asia/Tokyo`） |
 | `via` | 文字列の配列 | 任意 | このノードのデータを中継した下位 Hub の `hubId` をノードに近い順に並べた一覧 |
 | `displaySource` | 文字列 | 任意 | 端末の表示元。`local` は自端末、`parent` は直上の Hub を表す |
-| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は SSE の初回応答の `host` に同じ形式で載せる |
+| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は `usage.snapshot` の `host` に同じ形式で載せる |
 | `updatedAt` | 文字列 | 必須 | ノード側でスナップショットを生成した RFC3339 時刻 |
 | `lastSeenAt` | 文字列 | 必須 | この Hub が最後に受信・確定した RFC3339（UTC）時刻 |
 | `days` | オブジェクト | 必須 | 日付（`YYYY-MM-DD`）をキー、日別利用レコードを値とする辞書（空オブジェクト可） |
@@ -171,8 +184,8 @@
 
 ### Hub 保存と復元の規則
 
-- 書き込みは `<dataDir>/hub/nodes/` 配下の一時ファイルへ書いて同期（`Sync`）してから `<nodeId>.json` へ置き換えます。置き換え成功をもって確定とし、失敗時は既存ファイルとメモリ状態を変更せず `500` を返します。
-- `POST /api/v1/ingest` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。ただし、内訳不明分を含む移行日について、再収集した日別合計（推論を除く）が保存値以下の場合は、元の費用と内訳を含めてその日の履歴を保持します。合計が増えた場合は再収集した内訳に置き換えます。
+- 書き込みは `<dataDir>/hub/nodes/` 配下の一時ファイルへ書いて同期（`Sync`）してから `<nodeId>.json` へ置き換えます。置き換え成功をもって確定とし、失敗時は既存ファイルとメモリ状態を変更せず `storage` を返します。
+- `usage.push` で受信した `days` は既存ファイルの `days` へ累積マージします。今回含まれる日付は受信値で置き換え、今回含まれない保存済みの過去日レコードは削除せず保持します。ただし、内訳不明分を含む移行日について、再収集した日別合計（推論を除く）が保存値以下の場合は、元の費用と内訳を含めてその日の履歴を保持します。合計が増えた場合は再収集した内訳に置き換えます。
 - `limits` は、受信データに `limitsUpdatedAt` と `limits` が含まれ、かつ既存の `limitsUpdatedAt` 以上（または未保持）のときに更新します。受信で省略された場合は保存済みの `limits` と `limitsUpdatedAt` を保持します。
 - 全ノード横断の統合済み利用枠（`provider`＋`accountLabel` ごとに `limitsUpdatedAt` が最新のものを採用し、同時刻は `nodeId` 昇順で選択）は保存ファイルへ重複保存せず、読み込み・更新時にメモリ上で導出します。
 - Hub 起動時は `<dataDir>/hub/nodes/*.json` を全件読み込んでメモリ状態を復元します（一時ファイルの残骸は読み飛ばして削除します）。既存のノードファイルが破損して読めない場合は、履歴欠損を隠さず起動エラーで停止します。

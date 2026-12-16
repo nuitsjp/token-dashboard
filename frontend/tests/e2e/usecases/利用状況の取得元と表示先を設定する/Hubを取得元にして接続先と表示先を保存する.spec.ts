@@ -11,6 +11,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
   let server = await startServer(dataDir, 34116);
   const hubURL = page.getByLabel('Hub URL');
   const token = page.getByLabel('Read token', { exact: true });
+  const usageTokens = page.locator('label').filter({ hasText: /^(Read|Send) token/ });
   const send = page.getByLabel('Send token', { exact: true });
   const details = page.getByText('Connection details', { exact: true });
   const device = page.getByRole('textbox', { name: 'Output device' });
@@ -24,7 +25,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
     await test.step('手順1', async () => {
       await expect(page.getByRole('heading', { name: 'Connection settings' })).toBeVisible();
       await expect(hubURL).toHaveValue('');
-      await expect(page.getByText('Not set', { exact: true })).toHaveCount(2);
+      await expect(usageTokens.getByText('Not set', { exact: true })).toHaveCount(2);
       await expect(token).toHaveValue('');
       await open('Display');
       await expect(page.getByRole('heading', { name: 'Display settings' })).toBeVisible();
@@ -41,7 +42,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect(token).toHaveValue('');
-      await expect(page.getByText('Set', { exact: true })).toHaveCount(2);
+      await expect(usageTokens.getByText('Set', { exact: true })).toHaveCount(2);
       await details.click();
       await expect(hubURL).toHaveValue('https://hub.example.com');
     });
@@ -61,7 +62,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       await open('Connection');
       await details.click();
       await expect(hubURL).toHaveValue('https://hub.example.com');
-      await expect(page.getByText('Set', { exact: true })).toHaveCount(2);
+      await expect(usageTokens.getByText('Set', { exact: true })).toHaveCount(2);
       await open('Display');
       await expect(device).toHaveValue('Automatic');
     });
@@ -92,7 +93,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       await send.fill('new-send');
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
-      await expect(page.getByText('Set', { exact: true })).toHaveCount(2);
+      await expect(usageTokens.getByText('Set', { exact: true })).toHaveCount(2);
       // Only http(s)://host[:port] is accepted.
       await hubURL.fill('https://hub.example.com/api');
       await page.getByRole('button', { name: 'Save' }).click();

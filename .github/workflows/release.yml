@@ -1,6 +1,6 @@
 name: Release
 # Started by the tag that `mise run release:tag` pushes. Builds the installer with the
-# tag's version, signs update.json and publishes both alongside the agent archives.
+# tag's version, signs each update manifest and publishes it with its package.
 # It then starts the Pages workflow so the product site links to the new installer.
 on:
   push:
@@ -75,10 +75,19 @@ jobs:
           $key = Join-Path $env:RUNNER_TEMP 'release-signing.key'
           Set-Content -Path $key -Value $env:UPDATE_SIGNING_KEY -NoNewline
           $app = Get-Content build/app.json -Raw | ConvertFrom-Json
-          node scripts/run.mjs release manifest -key $key -installer $env:INSTALLER -app-id $app.id -version $env:VERSION -out bin
-          $code = $LASTEXITCODE
-          Remove-Item $key
-          if ($code -ne 0) { exit $code }
+          try {
+            node scripts/run.mjs release manifest -key $key -installer $env:INSTALLER -app-id $app.id -version $env:VERSION -out bin
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop signing failed.' }
+            foreach ($os in 'linux', 'windows') {
+              foreach ($arch in 'amd64', 'arm64') {
+                $zip = "bin/token-dashboard-agent-$env:VERSION-$os-$arch.zip"
+                node scripts/run.mjs release manifest -key $key -installer $zip -app-id $app.id -version $env:VERSION -agent-os $os -arch $arch -out bin
+                if ($LASTEXITCODE -ne 0) { throw 'Agent signing failed.' }
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath $key
+          }
       - name: GitHub release
         shell: pwsh
         env:
@@ -86,14 +95,18 @@ jobs:
         run: |
           $agents = (Get-ChildItem "bin/token-dashboard-agent-$env:VERSION-*.zip").FullName
           if ($agents.Count -ne 4) { throw 'Expected four Agent archives.' }
+          $manifests = (Get-ChildItem 'bin/update-agent-*.json').FullName
+          if ($manifests.Count -ne 4) { throw 'Expected four signed Agent manifests.' }
           $notes = @"
+          **v2 への移行**　利用量通信を WebSocket に統一しました。v1 の Hub と v2 の端末は相互接続できません。最上位 Hub、中継 Hub、各端末の順で v2 を導入してください。初回の Agent 更新は ZIP を使います。次回から全体更新を利用できます。
+
           Windows 11 x64 のデスクトップ版は **token-dashboard-$env:VERSION-amd64-setup.exe** で導入します。v0.2.x からは設定を控え、旧版を終了してアンインストール後に手動で導入してください。旧 Token Monitor Hub には接続できません。
 
           [導入手順と画面の使い方](https://github.com/nuitsjp/token-dashboard/blob/$env:GITHUB_REF_NAME/README.md) で、Dashboard の Hub・端末別集計と常駐する Mini mode を紹介しています。
 
           画面のない端末では Windows または Linux 用の Agent ZIP を選んでください。設定例と起動手順を同梱しています。利用量の収集には別途 tokscale 4.25.0 が必要です。
           "@
-          gh release create $env:GITHUB_REF_NAME $env:INSTALLER bin/update.json @agents --title $env:GITHUB_REF_NAME --notes $notes --generate-notes --verify-tag
+          gh release create $env:GITHUB_REF_NAME $env:INSTALLER bin/update.json @agents @manifests --title $env:GITHUB_REF_NAME --notes $notes --generate-notes --verify-tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # A release made with github.token starts no workflow, but a workflow_dispatch does.
       - name: Product site

@@ -41,6 +41,11 @@ function useDraft(saved: View) {
   const [hubListen, setHubListen] = useState(saved.roles?.hubListen || '0.0.0.0:17321');
   const [hubIngestToken, setHubIngestToken] = useState('');
   const [hubReadToken, setHubReadToken] = useState('');
+  const [allowRemoteUpdate, setAllowRemoteUpdate] = useState(saved.roles?.allowRemoteUpdate ?? false);
+  const [hubUpdateToken, setHubUpdateToken] = useState('');
+  const [upstreamUpdateToken, setUpstreamUpdateToken] = useState('');
+  const [clearHubUpdateToken, setClearHubUpdateToken] = useState(false);
+  const [clearUpstreamUpdateToken, setClearUpstreamUpdateToken] = useState(false);
   const [upstreamEnabled, setUpstreamEnabled] = useState(saved.roles?.upstreamEnabled ?? false);
   const [upstreamUrl, setUpstreamUrl] = useState(saved.roles?.upstreamUrl || saved.url);
   const [upstreamToken, setUpstreamToken] = useState('');
@@ -66,7 +71,9 @@ function useDraft(saved: View) {
     hubName !== (saved.roles?.hubName ?? '') ||
     hubListen !== (saved.roles?.hubListen || '0.0.0.0:17321') ||
     hubIngestToken !== '' ||
-    hubReadToken !== '' ||
+    hubReadToken !== '' || hubUpdateToken !== '' || upstreamUpdateToken !== '' ||
+    clearHubUpdateToken || clearUpstreamUpdateToken ||
+    allowRemoteUpdate !== (saved.roles?.allowRemoteUpdate ?? false) ||
     upstreamEnabled !== (saved.roles?.upstreamEnabled ?? false) ||
     (upstreamEnabled && (destinationChanged || upstreamToken !== '' || token !== ''));
 
@@ -101,6 +108,10 @@ function useDraft(saved: View) {
       useDisplayHub: false,
       upstreamUrl,
       upstreamToken: upstreamEnabled ? upstreamToken : '',
+      allowRemoteUpdate: (hubEnabled || upstreamEnabled || readOnly) && allowRemoteUpdate,
+      hubUpdateToken: hubEnabled ? hubUpdateToken : '',
+      upstreamUpdateToken: upstreamEnabled || readOnly ? upstreamUpdateToken : '',
+      clearHubUpdateToken, clearUpstreamUpdateToken,
     } : undefined;
     try {
       const view = await save.mutateAsync({
@@ -120,11 +131,16 @@ function useDraft(saved: View) {
         setHubEnabled(view.roles.hubEnabled);
         setHubName(view.roles.hubName);
         setHubListen(view.roles.hubListen);
+        setAllowRemoteUpdate(view.roles.allowRemoteUpdate);
         setUpstreamEnabled(view.roles.upstreamEnabled);
         setUpstreamUrl(view.roles.upstreamUrl || view.url);
       }
       setHubIngestToken('');
       setHubReadToken('');
+      setHubUpdateToken('');
+      setUpstreamUpdateToken('');
+      setClearHubUpdateToken(false);
+      setClearUpstreamUpdateToken(false);
       setUpstreamToken('');
       setDone(true);
     } catch { setFailed('connection'); }
@@ -185,15 +201,26 @@ function useDraft(saved: View) {
     setHubListen: edit(setHubListen),
     setHubIngestToken: edit(setHubIngestToken),
     setHubReadToken: edit(setHubReadToken),
+    allowRemoteUpdate, setAllowRemoteUpdate: edit(setAllowRemoteUpdate),
+    hubUpdateToken, setHubUpdateToken: edit(setHubUpdateToken),
+    upstreamUpdateToken, setUpstreamUpdateToken: edit(setUpstreamUpdateToken),
+    clearHubUpdateToken, setClearHubUpdateToken: edit(setClearHubUpdateToken),
+    clearUpstreamUpdateToken, setClearUpstreamUpdateToken: edit(setClearUpstreamUpdateToken),
     setUpstreamEnabled: edit(setUpstreamEnabled),
     setUpstreamUrl: edit((value: string) => {
       if (hubURL(value) !== hubURL(upstreamUrl)) {
         setUpstreamToken('');
+        setUpstreamUpdateToken('');
+        setAllowRemoteUpdate(false);
         setToken('');
       }
       setUpstreamUrl(value);
     }),
     connectHub: edit((info: { address: string; send: string; read?: string }) => {
+      if (hubURL(info.address) !== hubURL(upstreamUrl)) {
+        setUpstreamUpdateToken('');
+        setAllowRemoteUpdate(false);
+      }
       setUpstreamUrl(info.address);
       setUpstreamToken(info.send);
       setToken(info.read ?? '');

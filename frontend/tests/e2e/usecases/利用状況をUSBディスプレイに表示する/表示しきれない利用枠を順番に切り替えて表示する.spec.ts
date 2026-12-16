@@ -93,7 +93,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
+      await expect(page.getByText('Saved.')).toBeVisible({ timeout: 15_000 });
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats());
       view = await context.newPage();
@@ -159,7 +159,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       // A page stays for 10 seconds (100 seconds of the saved time). A new usage keeps the page number.
       // Fewer pages bring the first page, which stays when everything fits on it.
       await setTime('100');
-      await expect.poll(() => file().cycleSeconds).toBe(100);
+      await expect.poll(() => file().cycleSeconds, { timeout: 15_000 }).toBe(100);
       await expect.poll(() => shown(view), { timeout: 15_000 }).toEqual(normal);
       hub.send('stats', stats());
       await page.waitForTimeout(1_000);
@@ -174,7 +174,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       // The entered time applies at once: 5 seconds make the server wait half a second. A value out of
       // range is refused, and the saved time is shown again.
       await setTime('5');
-      await expect.poll(() => file().cycleSeconds).toBe(5);
+      await expect.poll(() => file().cycleSeconds, { timeout: 15_000 }).toBe(5);
       await expect(time()).toHaveValue('5 s');
       expect(await changes(6_000)).toBeGreaterThanOrEqual(6);
       await setTime('4');

@@ -13,9 +13,9 @@ const release = JSON.parse(execFileSync('gh', ['release', 'view', '--json', 'tag
 const repository = 'https://github.com/nuitsjp/token-dashboard';
 const releaseVersion = release.tagName.slice(1);
 const releasesURL = `${repository}/releases`;
-// Keep the published v0 site intact until the first Dashboard release is available.
-if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_OUTPUT && releaseVersion.startsWith('0.')) {
-  console.log('v1 公開後に Release ワークフローからサイトを更新します。');
+// Publish network update instructions only once v2 is available.
+if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_OUTPUT && Number(releaseVersion.split('.')[0]) < 2) {
+  console.log('v2 公開後に Release ワークフローからサイトを更新します。');
   appendFileSync(process.env.GITHUB_OUTPUT, 'defer=true\n');
   process.exit(0);
 }

@@ -31,6 +31,7 @@ import (
 	"token-monitor-turzx/internal/diagnostics"
 	"token-monitor-turzx/internal/display"
 	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/fleet"
 	"token-monitor-turzx/internal/hub"
 	"token-monitor-turzx/internal/hubserver"
 	"token-monitor-turzx/internal/hubstore"
@@ -168,6 +169,11 @@ func run() error {
 			refreshUpdateMenu(status)
 		}
 	}, updates.LaunchInstaller, controls.ApproveQuit)
+	var quitAfterUpdate func()
+	if updateConfig.Enabled {
+		quitAfterUpdate = func() { app.Quit() }
+	}
+	networkUpdates := fleet.NewService(updateService, cfg.Version, quitAfterUpdate)
 	usageState := usage.NewState()
 
 	alertEngine := notifications.Open(filepath.Join(dir, "notification-state.json"), func(ev notifications.Event) {
@@ -417,6 +423,7 @@ func run() error {
 			application.NewService(appService),
 			application.NewService(styleService),
 			application.NewService(updateService),
+			application.NewService(networkUpdates),
 			application.NewService(displayService),
 			application.NewService(analyticsService),
 		},
@@ -504,7 +511,7 @@ func run() error {
 	}
 
 	go display.RunPresentation(ctx, displayService, renderer, redrawInterval(), sink, emit)
-	go runUsageAndRoles(ctx, settingsService, usageState, logger, sourceChanged, dir)
+	go runUsageAndRoles(ctx, settingsService, usageState, logger, sourceChanged, dir, networkUpdates)
 	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit)
 
 	updateReady := func(string) {}
@@ -586,21 +593,18 @@ func run() error {
 				return
 			}
 			application.InvokeSync(func() {
-				update.SetLabel("Update and restart (v" + status.Version + ")").SetHidden(status.Phase != "ready")
+				update.SetLabel("Review updates (v" + status.Version + ")").SetHidden(status.Phase != "ready")
 				sysTray.SetMenu(menu)
 			})
 		}
 		update.OnClick(func(*application.Context) {
-			if err := updateService.Apply(); err != nil {
-				application.InvokeSync(openWindow)
-				return
-			}
-			app.Quit()
+			application.InvokeSync(openWindow)
 		})
 		updateReady = func(version string) {
 			notifications.SendWindowsToast(cfg.ID, notifications.Event{
+				Kind:  "update_ready",
 				Title: "Token Dashboard v" + version + " is ready",
-				Body:  "Choose Update and restart in the app or the tray menu to install it.",
+				Body:  "Open Token Dashboard to update this PC or review all devices.",
 			})
 		}
 	}
@@ -648,9 +652,9 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 	}
 }
 
-// runUsageAndRoles runs the display data source (Local or Remote Hub SSE) independently from
+// runUsageAndRoles runs the display data source (Local or Remote Hub) independently from
 // the local Collector, Built-in Hub, and Upstream Link roles.
-func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string) {
+func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string, networkUpdates *fleet.Service) {
 	for {
 		source, err := settings.Source(service)
 		roles, rolesErr := settings.Roles(service)
@@ -697,9 +701,42 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 			}
 
-			// 1. Built-in Hub HTTP/SSE server (independent of display source).
+			// Sending, subscribing and deployment management use one parent.
+			link := hubupstream.Config{OnResult: state.SendResult}
+			if store != nil && roles.UpstreamEnabled {
+				link.BaseURL = roles.UpstreamURL
+				link.IngestToken = roles.UpstreamToken
+			}
+			if roles.HubEnabled {
+				link.HubID = roles.HubID
+			}
+			if roles.DisplayEnabled && source == "Hub" {
+				address, token, connErr := settings.Connection(service)
+				if connErr != nil || token == "" || (link.BaseURL != "" && address != link.BaseURL) {
+					state.ReadResult(false)
+					logger.Warn("hub_subscription_unavailable")
+				} else {
+					link.BaseURL = address
+					link.ReadToken = token
+					link.Receiver = hub.New(state)
+				}
+			}
+			if link.BaseURL != "" && link.BaseURL == roles.UpdateURL {
+				link.UpdateToken = roles.UpstreamUpdateToken
+				link.AllowRemoteUpdate = roles.AllowRemoteUpdate
+			}
+			manager := fleet.Attach(networkUpdates, child, fleet.Config{
+				NodeID: roles.NodeID, HubID: link.HubID, Name: roles.NodeName, Dir: dataDir,
+				Parent: roles.UpstreamEnabled || (roles.DisplayEnabled && source == "Hub"),
+				Allow:  link.AllowRemoteUpdate || (roles.HubEnabled && !roles.UpstreamEnabled && source != "Hub" && roles.AllowRemoteUpdate),
+				Store:  store, Logger: logger,
+			})
+			link.Fleet = manager
+
+			// 1. Built-in Hub WebSocket server (independent of display source).
 			if store != nil && roles.HubEnabled {
 				if srv, srvErr := hubserver.New(hubserver.Config{
+					Fleet: manager, UpdateToken: roles.HubUpdateToken,
 					IngestToken: roles.HubIngestToken,
 					ReadToken:   roles.HubReadToken,
 				}, store, logger); srvErr != nil {
@@ -730,20 +767,16 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				}
 			}
 
-			// 2. Upstream Link forwarder (independent of display source).
-			if store != nil && roles.UpstreamEnabled {
-				fwdHubID := ""
-				if roles.HubEnabled {
-					fwdHubID = roles.HubID
-				}
-				if fwd, fwdErr := hubupstream.New(hubupstream.Config{
-					BaseURL:     roles.UpstreamURL,
-					IngestToken: roles.UpstreamToken,
-					HubID:       fwdHubID,
-					OnResult:    state.SendResult,
-				}, store, logger); fwdErr != nil {
-					state.SendResult(false)
-					logger.Warn("upstream_forwarder_init_failed", "cause", fwdErr)
+			// 2. Maintain the parent session independently of local Hub clients.
+			if link.BaseURL != "" {
+				if fwd, fwdErr := hubupstream.New(link, store, logger); fwdErr != nil {
+					if link.IngestToken != "" {
+						state.SendResult(false)
+					}
+					if link.Receiver != nil {
+						state.ReadResult(false)
+					}
+					logger.Warn("upstream_link_init_failed", "cause", fwdErr)
 				} else {
 					wg.Go(func() { fwd.Run(child) })
 				}
@@ -807,12 +840,8 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 				})
 			}
 			switch {
-			case !roles.DisplayEnabled:
-				// Display off does not start a local reader or remote subscription.
-			case source == "Hub":
-				wg.Go(func() {
-					hub.New(func() (string, string, error) { return settings.Connection(service) }, state, logger).Run(child)
-				})
+			case !roles.DisplayEnabled || source == "Hub":
+				// A remote display is served by the parent link above.
 			case roles.HubEnabled:
 				if store == nil {
 					state.ReadResult(false)

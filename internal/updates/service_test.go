@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 	"token-monitor-turzx/internal/appstate"
@@ -76,6 +77,53 @@ func TestVerifiedFolderUpdate(t *testing.T) {
 	}
 	if _, err := state.Begin(); err == nil {
 		t.Fatal("work accepted after update exit")
+	}
+}
+
+func TestRemoteAgentOnlyHandsOffRequestedSignedArchive(t *testing.T) {
+	for _, scenario := range []string{"ok", "wrong-os", "wrong-arch", "wrong-version", "older", "tamper"} {
+		t.Run(scenario, func(t *testing.T) {
+			cfg, key, m := fixture(t, "2.0.0")
+			cfg.AppID, m.AppID, m.OS = AgentID, AgentID, runtime.GOOS
+			version := m.Version
+			switch scenario {
+			case "wrong-os":
+				m.OS = "linux"
+				if runtime.GOOS == "linux" {
+					m.OS = "windows"
+				}
+			case "wrong-arch":
+				m.Arch = "arm64"
+			case "wrong-version":
+				version = "2.0.1"
+			case "older":
+				cfg.Version = "2.1.0"
+			}
+			archive := "token-dashboard-agent-" + m.Version + "-" + m.OS + "-" + m.Arch + ".zip"
+			path := filepath.Join(cfg.Source, archive)
+			if err := os.Rename(filepath.Join(cfg.Source, m.Filename), path); err != nil {
+				t.Fatal(err)
+			}
+			m.Filename = archive
+			envelope, err := Sign(m, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cfg.Source, AgentManifestName(runtime.GOOS, cfg.Arch)), envelope, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "tamper" {
+				if err := os.WriteFile(path, make([]byte, m.Size), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			started, quit := false, false
+			s := testUpdater(cfg, &appstate.State{}, func(string) error { started = true; return nil }, func() { quit = true })
+			err = ApplyVersion(t.Context(), s, version)
+			if ok := scenario == "ok"; (err == nil) != ok || started != ok || quit != ok {
+				t.Fatalf("started=%t quit=%t err=%v", started, quit, err)
+			}
+		})
 	}
 }
 func TestTamperingAndWrongKey(t *testing.T) {

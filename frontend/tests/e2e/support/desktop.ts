@@ -44,6 +44,19 @@ $url = ''
 if (${readConnection ? '$true' : '$false'}) {
   $link = $win.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Connection')))
   $link.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  function Wait-ConnectionControl([string]$label) {
+    $match = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $label)
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+      $control = $win.FindFirst('Descendants', $match)
+      if ($control) { return $control }
+      Start-Sleep -Milliseconds 250
+    }
+    throw "Missing connection control: $label"
+  }
+  $hub = Wait-ConnectionControl 'Edit Hub connection'
+  $hub.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $details = Wait-ConnectionControl 'Connection details'
+  $details.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
   $condition = New-Object System.Windows.Automation.AndCondition(
     (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Hub URL')),
     (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
