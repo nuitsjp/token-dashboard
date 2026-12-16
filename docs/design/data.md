@@ -21,8 +21,8 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
-| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`）。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
-| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
+| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`・`allowRemoteUpdate`）。他の端末による更新の許可は既定で無効。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
+| `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken`、管理用の `hubUpdateToken`・`upstreamUpdateToken` と許可先の `updateUrl` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
 | `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とコンパクト表示の幅 `width`・高さ `height`（未設定時は296×432）） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`soundEnabled`（既定オフ）・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
@@ -68,6 +68,15 @@
 - 起動後に新版の確認を始める前に、`updates` を中身ごと削除します。前回の起動で残ったファイルは使いません。
 - インストーラーは新しく作ったフォルダーへ書き込み、サイズと SHA-256 のハッシュが更新情報と一致した時点で取得済みとします。失敗したときや途中で止まったときは、そのフォルダーを削除します。
 - 適用の直前に、置いたファイルのサイズとハッシュをもう一度確かめます。一致しなければ適用しません。
+
+Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み情報と照合した ZIP から実行ファイルだけを展開し、引き渡し後に ZIP とその一時フォルダーを削除します。実行ファイルのあるフォルダーで置き換え、直前の版を `.td-previous` 付きで1世代残します。
+
+## 全体更新の結果
+
+最上位 Hub はデータディレクトリの `hub/last-update.json` に、直近1回の要求 ID、対象版、実行中かどうか、同じ深さの端末の期限、確認時の端末一覧と端末別の結果を保存します。一覧には Hub またはノードの ID、接続ごとに変わる識別子、表示名、役割、現在の版、階層の深さ、対応・許可の有無を含みます。トークン、URL、配布物は含めません。
+
+- 一時ファイルに書き込み、同期・置換してから指示を送ります。保存に失敗したら追加の指示を止めます。次の全体更新を受理したときだけ前回の結果を置き換えます。
+- 起動時は保存した指示を再送しません。最上位 Hub が更新中なら自身の版を確認し、確定できないものは未確認、未送信は中断として表示します。接続中の端末は毎回 WebSocket から取得します。前回の一覧または利用履歴にだけ残る端末はオフラインとします。
 
 ## tokscale のディレクトリ
 
@@ -131,6 +140,9 @@
 | `hub.listen` | 文字列 | `hub.enabled` が `true` のとき必須 | HTTP サーバーの待ち受けアドレス（例: `127.0.0.1:17321`、`:17321`） |
 | `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
 | `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
+| `allowRemoteUpdate` | 真偽値 | 任意 | 自分の Agent の更新を許可する。未設定は `false` |
+| `hub.updateToken` | 文字列 | 任意 | 配下からの全体更新要求を認証する。`TOKEN_DASHBOARD_UPDATE_TOKEN` を優先する |
+| `upstream.updateToken` | 文字列 | 任意 | 上位 Hub へ管理要求を中継するときに使う。`TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN` を優先する |
 | `upstream.enabled` | 真偽値 | 任意 | 上位 Hub への Push 転送の有効化。未設定は `false` |
 | `upstream.url` | 文字列 | `upstream.enabled` が `true` のとき必須 | 上位 Hub のベース URL（`http://` または `https://`、末尾 `/` は正規化して除く） |
 | `upstream.ingestToken` | 文字列 | `upstream.enabled` が `true` のとき必須（環境変数で代替可） | 上位 Hub の WebSocket に使う Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
@@ -142,7 +154,8 @@
 
 - `hub.enabled` が `true` で `ingestToken` または `readToken` が空の場合は起動を拒否します。同一値・別値のいずれも許容します。
 - `upstream.enabled` が `true` で `upstream.url` が空または `http://`・`https://` 以外の URL、あるいは `upstream.ingestToken` が空の場合は起動を拒否します。
-- Linux では、設定ファイル内に `hub.ingestToken`・`hub.readToken`・`upstream.ingestToken` のいずれかが空以外で記載されている場合、ファイル権限が所有者のみ（`mode & 0o077 == 0`、`0600` 等）でなければ起動を拒否します。
+- Linux では、設定ファイル内に `hub.ingestToken`・`hub.readToken`・`upstream.ingestToken`・`hub.updateToken`・`upstream.updateToken` のいずれかが空以外で記載されている場合、ファイル権限が所有者のみ（`mode & 0o077 == 0`、`0600` 等）でなければ起動を拒否します。
+- 更新用トークンは利用量のトークンと区別し、同じ値なら設定を拒否します。上流への管理権限または更新許可を設定する場合は HTTPS またはループバックを使用します。
 - いずれのトークンも応答本文・エラー・診断ログに出力しません。
 
 ## Hub のノード別利用状況ファイル

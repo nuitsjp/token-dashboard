@@ -329,6 +329,9 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 				}
 			}
 		}
+		if updatedSec.UpstreamUpdateToken != "" && (updatedSec.UpstreamUpdateToken == token || updatedSec.UpstreamUpdateToken == conn.Token) {
+			fields["roles.upstreamUpdateToken"] = "Use a separate token for network updates."
+		}
 	}
 	if req.Widget != nil {
 		w := *req.Widget

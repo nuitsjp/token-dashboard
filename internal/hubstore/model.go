@@ -14,9 +14,9 @@ import (
 const SchemaVersion = 1
 
 var (
-	// ErrInvalidInput indicates a malformed request or invalid field value (HTTP 400).
+	// ErrInvalidInput indicates a malformed request or invalid field value.
 	ErrInvalidInput = errors.New("invalid input")
-	// ErrCycleDetected indicates that the Hub's own hubId appears in a node's via path (HTTP 409).
+	// ErrCycleDetected indicates that the Hub's own hubId appears in a node's via path.
 	ErrCycleDetected = errors.New("cycle detected in via path")
 )
 

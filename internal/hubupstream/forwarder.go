@@ -15,20 +15,24 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"token-monitor-turzx/internal/fleet"
 	"token-monitor-turzx/internal/hub"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
 )
 
 type Config struct {
-	BaseURL     string
-	IngestToken string
-	ReadToken   string
-	Receiver    *hub.Receiver
-	HubID       string
-	FirstDelay  time.Duration
-	MaxDelay    time.Duration
-	OnResult    func(bool)
+	Fleet             *fleet.Manager
+	UpdateToken       string
+	AllowRemoteUpdate bool
+	BaseURL           string
+	IngestToken       string
+	ReadToken         string
+	Receiver          *hub.Receiver
+	HubID             string
+	FirstDelay        time.Duration
+	MaxDelay          time.Duration
+	OnResult          func(bool)
 }
 
 type Forwarder struct {
@@ -95,6 +99,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 		delay = min(delay*2, f.cfg.MaxDelay)
 	}
 }
+
 func (f *Forwarder) report(ok bool) {
 	if f.cfg.OnResult != nil && f.cfg.IngestToken != "" {
 		f.cfg.OnResult(ok)
@@ -110,6 +115,10 @@ func (f *Forwarder) session(parent context.Context) bool {
 	}
 	if f.cfg.ReadToken != "" {
 		headers.Set(hubwire.ReadHeader, "Bearer "+f.cfg.ReadToken)
+	}
+	secure := hubwire.SecureURL(f.cfg.BaseURL)
+	if secure && f.cfg.UpdateToken != "" {
+		headers.Set(hubwire.UpdateHeader, "Bearer "+f.cfg.UpdateToken)
 	}
 	// A redirect must never send credentials to another host.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -132,6 +141,12 @@ func (f *Forwarder) session(parent context.Context) bool {
 	acks := make(chan hubwire.Message, 1)
 	send := allowed.Send && f.cfg.IngestToken != ""
 	read := allowed.Read && f.cfg.Receiver != nil
+	var peer *fleet.Link
+	if secure && allowed.Devices && f.cfg.Fleet != nil && (send || allowed.Manage || f.cfg.AllowRemoteUpdate) {
+		peer = f.cfg.Fleet.Connect(true, allowed.Manage && f.cfg.UpdateToken != "")
+		defer peer.Close()
+		wg.Go(func() { peer.Write(ctx, conn) })
+	}
 	if send {
 		wg.Go(func() { defer cancel(); f.send(ctx, conn, acks) })
 	} else {
@@ -160,7 +175,9 @@ func (f *Forwarder) session(parent context.Context) bool {
 				return false
 			}
 		default:
-			return false
+			if !peer.Handle(m) {
+				return false
+			}
 		}
 	}
 }

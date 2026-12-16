@@ -32,6 +32,7 @@ sequenceDiagram
 ```
 
 - 通信は JSON のテキストメッセージを使い、`type` に応じて `payload` を読み、要求と応答を `id` で対応付ける。送信用は `X-Ingest-Authorization`、読み取り用は `Authorization` にそれぞれ Bearer トークンを付ける。どちらも認証できなければ接続を拒否する。接続ごとに単一の読み手を置き、生存確認と書き込みを並行する。Hub の利用量受信は 16 MiB、購読側の受信は 32 MiB を上限とする。
+- 更新用の `X-Update-Authorization` と管理メッセージは[UCP-3](UCP-3.md)で扱う。利用量の送受信権限は変更しない。
 - 結果は保存確定時に `accepted`、入力不正なら `invalid`、循環は `cycle`、権限不足は `unauthorized`、書き込み失敗は `storage` を返す。書き込みが完了しない場合はメモリと配信内容を維持する。端末別ファイルの置換とメモリ更新はストアのロック下で行う。上位の切断中も手元への保存と配信は継続する。
 - モック境界は設けず、実際の WebSocket と一時データディレクトリで検証する。Collector の検証時は `tokscale` をテスト用バイナリへ差し替えられる。
 

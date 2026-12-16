@@ -1,4 +1,4 @@
-// Package updates verifies signed release metadata and stages an NSIS installer.
+// Package updates verifies signed release metadata and stages desktop installers and Agent archives.
 package updates
 
 import (
@@ -13,6 +13,12 @@ import (
 )
 
 const ManifestName = "update.json"
+const AgentID = "io.github.nuitsjp.token-dashboard.agent"
+
+func AgentManifestName(osName, arch string) string {
+	return "update-agent-" + osName + "-" + arch + ".json"
+}
+
 const maxManifestSize = 128 * 1024
 const maxInstallerSize = 512 * 1024 * 1024
 
@@ -75,13 +81,17 @@ func Verify(data []byte, key ed25519.PublicKey) (Manifest, error) {
 	return m, nil
 }
 func validateManifest(m Manifest) error {
-	if m.AppID == "" || m.OS != "windows" || (m.Arch != "amd64" && m.Arch != "arm64") {
+	if m.AppID == "" || (m.OS != "windows" && !(m.AppID == AgentID && m.OS == "linux")) || (m.Arch != "amd64" && m.Arch != "arm64") {
 		return errors.New("invalid release target")
 	}
 	if _, err := versionParts(m.Version); err != nil {
 		return err
 	}
-	if m.Filename == "" || len(m.Filename) > 200 || strings.ContainsAny(m.Filename, "/\\:\x00") || !strings.HasSuffix(strings.ToLower(m.Filename), ".exe") {
+	if m.AppID == AgentID {
+		if m.Filename != "token-dashboard-agent-"+m.Version+"-"+m.OS+"-"+m.Arch+".zip" {
+			return errors.New("invalid Agent archive")
+		}
+	} else if m.Filename == "" || len(m.Filename) > 200 || strings.ContainsAny(m.Filename, "/\\:\x00") || !strings.HasSuffix(strings.ToLower(m.Filename), ".exe") {
 		return errors.New("installer must be a bare .exe filename")
 	}
 	if m.Size <= 0 || m.Size > maxInstallerSize {

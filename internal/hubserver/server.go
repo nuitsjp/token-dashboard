@@ -7,17 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"token-monitor-turzx/internal/fleet"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
 )
 
 type Config struct {
+	Fleet             *fleet.Manager
+	UpdateToken       string
 	IngestToken       string
 	ReadToken         string
 	HeartbeatInterval time.Duration
@@ -38,6 +42,9 @@ func New(cfg Config, store *hubstore.Store, logger *slog.Logger) (*Server, error
 	if cfg.IngestToken == "" || cfg.ReadToken == "" {
 		return nil, errors.New("ingestToken and readToken are required")
 	}
+	if cfg.UpdateToken != "" && (cfg.UpdateToken == cfg.IngestToken || cfg.UpdateToken == cfg.ReadToken) {
+		return nil, errors.New("the update token must be separate from usage tokens")
+	}
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -55,6 +62,7 @@ func New(cfg Config, store *hubstore.Store, logger *slog.Logger) (*Server, error
 	s.mux.HandleFunc("GET "+hubwire.Path, s.connect)
 	return s, nil
 }
+
 func (s *Server) Handler() http.Handler { return s.mux }
 
 func authorizeBearer(header, expected string) bool {
@@ -71,6 +79,9 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	permissions.Devices = s.cfg.Fleet != nil && (r.TLS != nil || net.ParseIP(host).IsLoopback())
+	permissions.Manage = permissions.Devices && authorizeBearer(r.Header.Get(hubwire.UpdateHeader), s.cfg.UpdateToken)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	conn, err := websocket.Accept(w, r, nil)
@@ -84,6 +95,12 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wg.Go(func() { hubwire.KeepAlive(ctx, conn, s.cfg.HeartbeatInterval) })
+	var peer *fleet.Link
+	if permissions.Devices {
+		peer = s.cfg.Fleet.Connect(false, permissions.Manage)
+		defer peer.Close()
+		wg.Go(func() { peer.Write(ctx, conn) })
+	}
 	if permissions.Read {
 		snap, updates, stop := s.store.Subscribe()
 		defer stop()
@@ -122,6 +139,9 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		default:
+			if peer.Handle(m) {
+				continue
+			}
 			_ = conn.Close(websocket.StatusPolicyViolation, "unsupported message")
 			return
 		}

@@ -2,6 +2,8 @@
   max-height: min(58vh, 460px);
   overflow: auto;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: #868c9e #292c34;
 }
 .list {
   list-style: none;

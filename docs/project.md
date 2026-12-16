@@ -19,7 +19,7 @@
 - **秘密情報の保護**: 接続先の Hub URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
 - **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
 - **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
-- **配布と更新**: デスクトップ版は NSIS インストーラーと Ed25519 署名付き `update.json` による GitHub Releases 自動確認・手動適用を維持します。Headless / Hub デーモンは Linux・Windows 向けの単体アーカイブとして GitHub Releases に公開します。
+- **配布と更新**: デスクトップ版は NSIS インストーラー、Agent は Linux・Windows の OS・CPU 別 ZIP を公開し、各配布物の情報に Ed25519 で署名します。Windows の更新通知からこの PC だけ、または最上位 Hub の配下を含む全体を選べます。更新する端末の事前確認、専用の管理権限、各端末の許可と検証が必要です。
 - **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とし、USB 実機表示や実 Hub 接続は実環境で確認します。
 
 <a id="usecases"></a>
@@ -37,7 +37,7 @@
 | [タスクトレイで利用状況の概要を確認する](usecases/タスクトレイで利用状況の概要を確認する/README.md) | 利用者 | メインウィンドウを開かずにタスクトレイのアイコン状態・ツールチップ・ポップオーバーで主要指標を確認する | 6 | [UCP-1](design/UCP-1.md) | 対象 |
 | [デスクトップウィジェットで利用状況を常時表示する](usecases/デスクトップウィジェットで利用状況を常時表示する/README.md) | 利用者 | デスクトップ上の常駐ミニウィジェットで最新の利用状況・消費速度・利用枠残量を常時確認する | 7 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [利用枠とコストの通知を受け取る](usecases/利用枠とコストの通知を受け取る/README.md) | 利用者 | 利用枠の残量低下・100%リセット回復・コスト上限超過・ノード途絶を Windows 通知で受け取る | 8 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、利用者の確認後にアプリを更新する | 9 | [UCP-3](design/UCP-3.md) | 対象 |
+| [新版を確認してアプリを更新する](usecases/新版を確認してアプリを更新する/README.md) | 利用者 | 起動時にバックグラウンドで GitHub Releases の新版を検出し、この PC または接続中の端末を確認して更新する | 9 | [UCP-3](design/UCP-3.md) | 対象 |
 | [Style一覧を閲覧する](usecases/Style一覧を閲覧する/README.md) | 利用者 | アプリに定義された表示スタイルを、現在の表示を変えずに見比べる | 10 | [UCP-1](design/UCP-1.md) | 対象 |
 | [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 11 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 12 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
@@ -98,12 +98,12 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 | 更新の E2E | `node scripts/run.mjs test:desktop` | 「起動時に取得した新版で更新して再起動する」の E2E が合格します。v0.1.0 と v0.2.0 のインストーラーを作り、実際にインストールして更新し、最後にアンインストールします。動いている Token Dashboard をすべて止め、インストールしていない状態で、手元で実行します。`verify` には含めません |
 | Styleを追加する E2E | `node scripts/run.mjs test:styles` | Windows上でサーバー版・開発版をビルドし、ネイティブのフォルダー選択、4サンプルと9.2インチ旧形式の取り込み・適用・再起動を検証します。一時データフォルダーと切断済みの機器識別子を使います。動いている Token Dashboard を止めてから実行します。`verify`には含めません |
 | インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-dashboard-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
-| リリース | `mise run release:tag`（版を指定するときは `mise run release:tag 1.2.0`） | 最新のタグ（タグがなければ `build/app.json` の `version`）の patch を1つ上げた `v<版>` のタグを、指定したときはその版のタグを push します。コミットしていない変更がない状態で、`origin/main` に含まれるコミットで実行します。push したタグで CI が検証、インストーラーの作成、`update.json` の署名、GitHub Releases の最新リリースへの公開を行い、各 PC の Windows デスクトップ版が起動時と6時間ごとに新版を確認します |
+| リリース | `mise run release:tag`（版を指定するときは `mise run release:tag 1.2.0`） | 最新のタグ（タグがなければ `build/app.json` の `version`）の patch を1つ上げた `v<版>` のタグを、指定したときはその版のタグを push します。コミットしていない変更がない状態で、`origin/main` に含まれるコミットで実行します。push したタグで CI が検証、インストーラーの作成、デスクトップと Agent 用の更新情報5件の署名、GitHub Releases の最新リリースへの公開を行い、各 PC の Windows デスクトップ版が起動時と6時間ごとに新版を確認します |
 | デーモンビルド | `node scripts/build.mjs agent`（Linux 向けは `GOOS=linux GOARCH=amd64` を指定） | `bin/token-dashboard-agent`（Windows は `.exe`）を `CGO_ENABLED=0` の Pure Go 単体バイナリとしてビルドします。リリース時は Linux・Windows の amd64・arm64 向けにそれぞれ `token-dashboard-agent-<版>-<OS>-<アーキテクチャ>.zip` を公開します。[配布スクリプト](../scripts/package-agent.py) が実行ファイル、ローカル専用 Hub の設定例、OS 別の導入手順、Linux では systemd ユーザーユニットも同梱します |
 
 3.5インチの実処理確認では、保存済みの実Hub接続設定を監査用ディレクトリへ複製し、`WAILS_DATA_DIR`に指定してデスクトップアプリを起動します。`Output`で対応機器を、`Style`で4種類の3.5インチ標準スタイルを手動で選択します。反転、Service content、個別枠、Page intervalを操作し、実機と正立したプレビューを比較します。再起動後は設定が復元され、先頭ページから再開することを確認します。監査の自動操作は前述のPlaywright CLIでWebView2へ接続して行います。接続失敗でも実データ取得を維持し、固定データへの切り替えは行いません。通常起動では設定のファイル保存と実取得元を使います。
 
-デスクトップ版のビルドとインストーラーの作成では、環境変数 `BUILD_APP_VERSION`・`BUILD_UPDATE_SOURCE`・`BUILD_UPDATE_PUBLIC_KEY` を指定すると、版番号・更新元・公開鍵を、`build/app.json` の代わりにその値にします（指定しない項目は `build/app.json` の値のまま）。値はビルド時に実行ファイルへ埋め込み、実行時の環境変数では変わりません。リリースの CI は `BUILD_APP_VERSION` だけをタグの版にし、更新の E2E は3つとも指定して、手元の更新元を使う版を作ります。
+デスクトップ版と Agent のビルドでは、環境変数 `BUILD_APP_VERSION`・`BUILD_UPDATE_SOURCE`・`BUILD_UPDATE_PUBLIC_KEY` を指定すると、版番号・更新元・公開鍵を、`build/app.json` の代わりにその値にします（指定しない項目は `build/app.json` の値のまま）。値はビルド時に実行ファイルへ埋め込み、実行時の環境変数では変わりません。リリースの CI は `BUILD_APP_VERSION` だけをタグの版にし、更新の E2E は3つとも指定して、手元の更新元を使う版を作ります。
 
 接続設定は `%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
 
@@ -213,6 +213,8 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 2. `/api/v1/ws` に接続します。[接続時のヘッダー](design/UCP-4.md)に読み取りと送信のトークンを付けて、`session.ready` の権限と空の `usage.snapshot` を確認します。
 3. `{"type":"usage.push","id":"1","payload":{"nodes":[...]}}` の配列に2ノード分の複数日データと同一アカウントの利用枠を入れて送ります。同じ ID の `usage.result` が `accepted` となり、`<dataDir>/hub/nodes/<nodeId>.json` が生成され、`usage.update` に最新の枠が配信されます。
 4. 当日分を再送しても過去日が維持されること、両トークン不正（HTTP 401）と循環（`cycle`）を拒否すること、再起動後の初回配信で全履歴が復元されることを確認します。Ctrl+C で終了します。
+
+全体更新の設定と操作は [アプリの更新](../README.md#アプリの更新)、通信と確定条件は [UCP-3](design/UCP-3.md) を参照してください。外部の Hub では WebSocket の Upgrade と `Authorization`・`X-Ingest-Authorization`・`X-Update-Authorization` を転送し、リバースプロキシのアクセスログに値を記録しません。
 
 Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と WebSocket 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `cycle` で拒否されても後続の正常転送が継続することを確認します。
 

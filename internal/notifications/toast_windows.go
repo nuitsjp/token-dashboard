@@ -20,10 +20,10 @@ func SendWindowsToast(appID string, ev Event) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		payload := toastXML(ev)
 		if appID == "" {
 			appID = "io.github.nuitsjp.token-dashboard"
 		}
+		payload := toastXML(appID, ev)
 		script := fmt.Sprintf(`
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
@@ -49,12 +49,19 @@ func encodeUTF16LEBase64(s string) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-func toastXML(ev Event) string {
+func toastXML(appID string, ev Event) string {
 	audio := ""
 	if ev.Silent {
 		audio = "<audio silent=\"true\"/>"
 	}
-	return fmt.Sprintf("<toast><visual><binding template=\"ToastGeneric\"><text>%s</text><text>%s</text></binding></visual>%s</toast>", xmlEscape(ev.Title), xmlEscape(ev.Body), audio)
+	var activate, actions string
+	if ev.Kind == "update_ready" {
+		// Windows opens the installed app with --show. No URI can apply an update.
+		uri := xmlEscape(appID) + ".updates:review"
+		activate = ` activationType="protocol" launch="` + uri + `"`
+		actions = `<actions><action content="Review updates" activationType="protocol" arguments="` + uri + `"/></actions>`
+	}
+	return fmt.Sprintf(`<toast%s><visual><binding template="ToastGeneric"><text>%s</text><text>%s</text></binding></visual>%s%s</toast>`, activate, xmlEscape(ev.Title), xmlEscape(ev.Body), actions, audio)
 }
 
 func xmlEscape(s string) string {

@@ -61,6 +61,7 @@ func run(args []string) error {
 		installer := fs.String("installer", "", "installer file")
 		id := fs.String("app-id", "", "application identifier")
 		ver := fs.String("version", "", "major.minor.patch")
+		agentOS := fs.String("agent-os", "", "sign a linux or windows Agent archive")
 		arch := fs.String("arch", "amd64", "amd64 or arm64")
 		notes := fs.String("notes", "", "release notes")
 		out := fs.String("out", "", "output directory; installer must be in it when distributed")
@@ -88,17 +89,22 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		data, err := updates.Sign(updates.Manifest{AppID: *id, Version: *ver, OS: "windows", Arch: *arch, Filename: filepath.Base(*installer), Size: size, SHA256: hex.EncodeToString(h.Sum(nil)), Notes: *notes}, ed25519.PrivateKey(key))
+		targetID, targetOS, manifest := *id, "windows", updates.ManifestName
+		if *agentOS != "" {
+			targetID, targetOS = updates.AgentID, *agentOS
+			manifest = updates.AgentManifestName(targetOS, *arch)
+		}
+		data, err := updates.Sign(updates.Manifest{AppID: targetID, Version: *ver, OS: targetOS, Arch: *arch, Filename: filepath.Base(*installer), Size: size, SHA256: hex.EncodeToString(h.Sum(nil)), Notes: *notes}, ed25519.PrivateKey(key))
 		if err != nil {
 			return err
 		}
 		if err = os.MkdirAll(*out, 0700); err != nil {
 			return err
 		}
-		if err = os.WriteFile(filepath.Join(*out, updates.ManifestName), data, 0644); err != nil {
+		if err = os.WriteFile(filepath.Join(*out, manifest), data, 0644); err != nil {
 			return err
 		}
-		fmt.Println("Created", filepath.Join(*out, updates.ManifestName))
+		fmt.Println("Created", filepath.Join(*out, manifest))
 		return nil
 	default:
 		return fmt.Errorf("unknown release command %q", args[0])

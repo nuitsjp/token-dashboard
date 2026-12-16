@@ -8,11 +8,15 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"token-monitor-turzx/internal/hubwire"
+	"unicode"
 
 	"token-monitor-turzx/internal/hubstore"
 )
 
 const (
+	EnvUpdateToken         = "TOKEN_DASHBOARD_UPDATE_TOKEN"
+	EnvUpstreamUpdateToken = "TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN"
 	EnvIngestToken         = "TOKEN_DASHBOARD_INGEST_TOKEN"
 	EnvReadToken           = "TOKEN_DASHBOARD_READ_TOKEN"
 	EnvUpstreamIngestToken = "TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN"
@@ -20,13 +24,14 @@ const (
 
 // Config represents the JSON configuration file of token-dashboard-agent.
 type Config struct {
-	HubID     string          `json:"hubId"`
-	NodeID    string          `json:"nodeId"`
-	NodeName  string          `json:"nodeName"`
-	DataDir   string          `json:"dataDir"`
-	Hub       HubConfig       `json:"hub"`
-	Upstream  UpstreamConfig  `json:"upstream"`
-	Collector CollectorConfig `json:"collector"`
+	AllowRemoteUpdate bool            `json:"allowRemoteUpdate"`
+	HubID             string          `json:"hubId"`
+	NodeID            string          `json:"nodeId"`
+	NodeName          string          `json:"nodeName"`
+	DataDir           string          `json:"dataDir"`
+	Hub               HubConfig       `json:"hub"`
+	Upstream          UpstreamConfig  `json:"upstream"`
+	Collector         CollectorConfig `json:"collector"`
 }
 
 // HubConfig controls the Hub WebSocket server role.
@@ -34,6 +39,7 @@ type HubConfig struct {
 	Enabled     bool   `json:"enabled"`
 	Listen      string `json:"listen"`
 	IngestToken string `json:"ingestToken"`
+	UpdateToken string `json:"updateToken"`
 	ReadToken   string `json:"readToken"`
 }
 
@@ -42,6 +48,7 @@ type UpstreamConfig struct {
 	Enabled     bool   `json:"enabled"`
 	URL         string `json:"url"`
 	IngestToken string `json:"ingestToken"`
+	UpdateToken string `json:"updateToken"`
 }
 
 // CollectorConfig controls local usage collection via tokscale.
@@ -76,7 +83,7 @@ func readFile(path string) (Config, error) {
 	}
 
 	// Enforce 0600 on Unix/Linux when any token is stored directly in the config file.
-	if cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" || cfg.Upstream.IngestToken != "" {
+	if cfg.Hub.UpdateToken != "" || cfg.Upstream.UpdateToken != "" || cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" || cfg.Upstream.IngestToken != "" {
 		if err := checkSecretFilePermissions(info); err != nil {
 			return Config{}, err
 		}
@@ -121,6 +128,12 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if v := os.Getenv(EnvUpdateToken); v != "" {
+		cfg.Hub.UpdateToken = v
+	}
+	if v := os.Getenv(EnvUpstreamUpdateToken); v != "" {
+		cfg.Upstream.UpdateToken = v
+	}
 	if v := os.Getenv(EnvIngestToken); v != "" {
 		cfg.Hub.IngestToken = v
 	}
@@ -138,6 +151,12 @@ func Load(path string) (Config, error) {
 }
 
 func validate(cfg *Config) error {
+	for _, token := range []string{cfg.Hub.UpdateToken, cfg.Upstream.UpdateToken} {
+		if token != "" && (strings.ContainsFunc(token, unicode.IsControl) || strings.TrimSpace(token) != token ||
+			token == cfg.Hub.IngestToken || token == cfg.Hub.ReadToken || token == cfg.Upstream.IngestToken) {
+			return errors.New("config: use a separate update token without control characters")
+		}
+	}
 	if !cfg.Hub.Enabled && !cfg.Collector.Enabled {
 		return errors.New("config: at least one role (hub or collector) must be enabled")
 	}
@@ -161,6 +180,9 @@ func validate(cfg *Config) error {
 		normalized, err := normalizeUpstreamURL(cfg.Upstream.URL)
 		if err != nil {
 			return err
+		}
+		if (cfg.AllowRemoteUpdate || cfg.Upstream.UpdateToken != "") && !hubwire.SecureURL(normalized) {
+			return errors.New("config: remote updates require HTTPS or loopback")
 		}
 		cfg.Upstream.URL = normalized
 		if cfg.Upstream.IngestToken == "" {

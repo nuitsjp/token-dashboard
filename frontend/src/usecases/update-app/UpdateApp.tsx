@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Card, Group, Modal, Stack, Text, Title } from '@mantine/core';
-import type { Device, Overview } from '../../features/updates/network';
+import type { Device, Overview } from '@bindings/token-monitor-turzx/internal/fleet/models';
 import { useUpdates } from '../../features/updates/queries';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { useExit } from '../../shared/ExitContext';
@@ -14,12 +14,12 @@ const labels: Record<string, string> = {
   unconfirmed: 'Not confirmed', disconnected: 'Disconnected', interrupted: 'Interrupted',
 };
 
-function DeviceList({ devices, localId }: { devices: Device[]; localId: string }) {
+function DeviceList({ devices, localId, target }: { devices: Device[]; localId: string; target?: string }) {
   return <ul className={styles.list} aria-label="Device updates">
     {devices.map(device => <li className={styles.device} key={device.id}>
       <div className={styles.identity}>
         <Text size="sm" fw={600}>{device.name}{device.id === localId && <span className={styles.local}>This PC</span>}</Text>
-        <Text size="xs" c="dimmed">{device.role}{device.version && ' · v' + device.version}</Text>
+        <Text size="xs" c="dimmed">{device.role}{device.version && ' · v' + device.version}{device.state === 'updated' && target && ' → v' + target}</Text>
       </div>
       <span className={styles.state} data-state={device.state}>{labels[device.state]}</span>
     </li>)}
@@ -42,11 +42,11 @@ export function UpdateApp() {
   const view = network.data;
   const job = view?.job;
   const active = job?.running;
-  const showJob = job && (active || job.id !== dismissed);
-  const canReview = view?.access === 'admin' && view.version && view.devices.length > 0;
-  const otherUpdates = canReview && view.devices.some(d => d.state === 'ready' && d.id !== view.localId);
-  const targets = review?.devices.filter(d => d.state === 'ready') ?? [];
-  const excluded = review?.devices.filter(d => d.state !== 'ready') ?? [];
+  const showJob = job && (active || (job.id !== dismissed && (!view?.version || job.version === view.version)));
+  const canReview = view?.access === 'admin' && view.version && !!view.devices?.length;
+  const otherUpdates = canReview && view.devices?.some(d => d.state === 'ready' && d.id !== view.localId);
+  const targets = review?.devices?.filter(d => d.state === 'ready') ?? [];
+  const excluded = review?.devices?.filter(d => d.state !== 'ready') ?? [];
   const changed = !!review && (network.isError || review.plan !== view?.plan || review.version !== view.version || !canReview);
   if (!ready && !untrusted && !otherUpdates && !showJob && !review && !results) return null;
 
@@ -64,6 +64,7 @@ export function UpdateApp() {
           : untrusted
             ? <Text c="red" role="alert">The update could not be verified. Checks run at startup and every 6 hours.</Text>
             : <Text fw={600}>{ready ? 'Version ' + local.version + ' is ready to install.' : 'Version ' + view?.version + ' is available for other devices.'}</Text>}
+        {ready && !active && <Text size="sm" c="dimmed">Updating this PC restarts only Token Dashboard.</Text>}
         {dirty && <Text size="sm" c="yellow">Save or discard your changes before updating.</Text>}
         {!showJob && ready && view && view.access !== 'admin' && view.access !== 'local' &&
           <Text size="sm" c="dimmed">{view.access === 'offline' ? 'Hub disconnected.' : 'To update all devices, set the update token in Connection.'}</Text>}
@@ -101,12 +102,12 @@ export function UpdateApp() {
     <Modal opened={results && !!job} centered size="lg" onClose={() => setResults(false)}
       title={<Title order={4}>{active ? 'Updating devices' : 'Update results'} · v{job?.version}</Title>}>
       {job && <Stack gap="sm">
-        <Text size="sm" role="status">{countDevices(job.devices.filter(d => d.state === 'updated').length)} updated.
+        <Text size="sm" role="status">{countDevices((job.devices ?? []).filter(d => d.state === 'updated').length)} updated.
           {active && ' Waiting for devices to reconnect on the new version.'}</Text>
-        <div className={styles.scroll} tabIndex={0}><DeviceList devices={job.devices} localId={view.localId} /></div>
+        <div className={styles.scroll} tabIndex={0}><DeviceList devices={job.devices ?? []} localId={view.localId} target={job.version} /></div>
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={() => { setResults(false); if (!active) setDismissed(job.id); }}>{active ? 'Close' : 'Dismiss'}</Button>
-          {!active && canReview && view.devices.some(d => d.state === 'ready') &&
+          {!active && canReview && view.devices?.some(d => d.state === 'ready') &&
             <Button onClick={openReview}>Review all devices</Button>}
         </Group>
       </Stack>}

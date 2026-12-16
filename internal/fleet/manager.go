@@ -1,0 +1,289 @@
+// Package fleet coordinates a single, explicitly confirmed network update.
+// Each process knows its direct links. Only the top Hub owns the job.
+package fleet
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/updates"
+)
+
+// Device describes one installation, even when it runs both Hub and Collector.
+// Instance changes on every parent connection, so a reviewed target cannot
+// silently be replaced by a different session with the same configured ID.
+type Device struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Version   string `json:"version"`
+	Instance  string `json:"instance"`
+	Depth     int    `json:"depth"`
+	Enabled   bool   `json:"enabled"`
+	Supported bool   `json:"supported"`
+	State     string `json:"state"`
+}
+
+type Job struct {
+	ID       string   `json:"id"`
+	Version  string   `json:"version"`
+	Running  bool     `json:"running"`
+	Devices  []Device `json:"devices"`
+	Deadline int64    `json:"deadline,omitempty"`
+}
+
+type inventory struct {
+	Root    string   `json:"root"`
+	Devices []Device `json:"devices"`
+	Job     *Job     `json:"job,omitempty"`
+}
+
+type Overview struct {
+	LocalID string   `json:"localId"`
+	Access  string   `json:"access"`
+	Version string   `json:"version"`
+	Plan    string   `json:"plan"`
+	Devices []Device `json:"devices"`
+	Job     *Job     `json:"job,omitempty"`
+}
+
+type Config struct {
+	NodeID, HubID, Name, Version, Dir string
+	Parent, Agent, Allow              bool
+	Install                           func(context.Context, string) error
+	Store                             *hubstore.Store
+	Logger                            *slog.Logger
+}
+
+type Manager struct {
+	mu              sync.Mutex
+	ctx             context.Context
+	cfg             Config
+	self            Device
+	parent          *Link
+	children        map[*Link][]Device
+	known           map[string]Device
+	upstream        inventory
+	job             *Job
+	path            string
+	consent         string
+	approvedVersion string
+	response        chan bool
+	installing      bool
+	lastID          string
+}
+
+func New(ctx context.Context, cfg Config) *Manager {
+	self := Device{ID: "node:" + cfg.NodeID, Name: cfg.Name, Version: cfg.Version, Enabled: cfg.Allow, Supported: cfg.Install != nil, Instance: rand.Text(), Role: "Desktop"}
+	if cfg.Agent {
+		self.Role = "Agent"
+	}
+	if cfg.HubID != "" {
+		self.ID, self.Role = "hub:"+cfg.HubID, "Hub"
+		if cfg.Parent {
+			self.Role = "Relay Hub"
+		}
+	}
+	if self.Name == "" {
+		self.Name = self.ID
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	m := &Manager{ctx: ctx, cfg: cfg, self: self, children: make(map[*Link][]Device), known: make(map[string]Device)}
+	if !cfg.Parent && cfg.HubID != "" {
+		m.path = filepath.Join(cfg.Dir, "hub", "last-update.json")
+		m.restore()
+		if cfg.Store != nil {
+			m.rememberHistory(cfg.Store.Snapshot())
+		}
+	}
+	return m
+}
+
+// Include previously seen collectors without counting a Hub's own collector twice.
+func (m *Manager) rememberHistory(s hubstore.StreamSnapshot) {
+	for _, n := range s.Nodes {
+		skip := n.NodeID == m.cfg.NodeID
+		for _, id := range n.Via {
+			host := n.ViaHosts[id]
+			skip = skip || host.NodeID == n.NodeID
+			m.remember("hub:"+id, host.HubName, "Relay Hub")
+		}
+		if !skip {
+			m.remember("node:"+n.NodeID, n.NodeName, "Collector")
+		}
+	}
+}
+func (m *Manager) remember(id, name, role string) {
+	if _, ok := m.known[id]; ok || m.self.ID == id {
+		return
+	}
+	if name == "" {
+		name = strings.SplitN(id, ":", 2)[1]
+	}
+	m.known[id] = Device{ID: id, Name: name, Role: role, State: "offline"}
+}
+
+func (m *Manager) connected() map[string]Device {
+	out := map[string]Device{m.self.ID: m.self}
+	for _, branch := range m.children {
+		for _, d := range branch {
+			if old, ok := out[d.ID]; ok {
+				old.State = "conflict"
+				out[d.ID] = old
+			} else {
+				out[d.ID] = d
+			}
+		}
+	}
+	return out
+}
+
+func sorted(devices map[string]Device) []Device {
+	list := slices.Collect(maps.Values(devices))
+	slices.SortFunc(list, func(a, b Device) int {
+		if a.Depth != b.Depth {
+			return b.Depth - a.Depth
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return list
+}
+
+func (m *Manager) state() inventory {
+	if m.cfg.Parent {
+		return m.upstream
+	}
+	if m.path == "" {
+		return inventory{}
+	}
+	list := maps.Clone(m.known)
+	maps.Copy(list, m.connected())
+	var job *Job
+	if m.job != nil {
+		copy := *m.job
+		copy.Devices = slices.Clone(copy.Devices)
+		job = &copy
+	}
+	return inventory{Root: m.self.ID, Devices: sorted(list), Job: job}
+}
+
+// The same computation runs at the reviewer and at the coordinating Hub.
+// Bind the confirmation to the version, origin and exact reviewed sessions.
+func preview(inv inventory, origin, version string) Overview {
+	out := Overview{LocalID: origin, Access: "admin", Version: version, Devices: slices.Clone(inv.Devices), Job: inv.Job}
+	for i, d := range out.Devices {
+		if d.State != "" {
+			continue
+		}
+		cmp, err := updates.CompareVersion(version, d.Version)
+		switch {
+		case err != nil:
+			d.State = "unsupported"
+		case cmp == 0:
+			d.State = "current"
+		case cmp < 0:
+			d.State = "newer"
+		case !d.Supported:
+			d.State = "unsupported"
+		case !d.Enabled && d.ID != origin:
+			d.State = "disabled"
+		default:
+			d.State = "ready"
+		}
+		out.Devices[i] = d
+	}
+	data, _ := json.Marshal([]any{inv.Root, origin, version, out.Devices})
+	sum := sha256.Sum256(data)
+	out.Plan = hex.EncodeToString(sum[:])
+	return out
+}
+
+func (m *Manager) overview(version string) Overview {
+	inv := m.state()
+	if inv.Root != "" {
+		return preview(inv, m.self.ID, version)
+	}
+	access := "local"
+	if m.cfg.Parent {
+		access = "denied"
+		if m.parent == nil {
+			access = "offline"
+		}
+	}
+	return Overview{Access: access, LocalID: m.self.ID, Devices: []Device{}}
+}
+
+type request struct {
+	Origin  string `json:"origin"`
+	Plan    string `json:"plan"`
+	Version string `json:"version"`
+}
+
+var errRejected = errors.New("network update was not accepted")
+
+func (m *Manager) start(ctx context.Context, version, plan string) error {
+	m.mu.Lock()
+	view := m.overview(version)
+	if plan == "" || version == "" || plan != view.Plan || m.response != nil || (view.Job != nil && view.Job.Running) || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return errRejected
+	}
+	id := rand.Text()
+	req := request{Origin: m.self.ID, Plan: plan, Version: version}
+	m.consent = id
+	m.approvedVersion = version
+	if !m.cfg.Parent {
+		accepted := m.begin(id, req)
+		m.mu.Unlock()
+		if !accepted {
+			return errRejected
+		}
+		return nil
+	}
+	if m.parent == nil || !m.parent.admin || !m.parent.enqueue(requestType, id, req) {
+		m.consent = ""
+		m.mu.Unlock()
+		return errRejected
+	}
+	reply := make(chan bool, 1)
+	m.response = reply
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.response = nil
+		m.mu.Unlock()
+	}()
+	select {
+	case ok := <-reply:
+		if ok {
+			return nil
+		}
+	case <-ctx.Done():
+	case <-m.ctx.Done():
+	case <-time.After(15 * time.Second):
+	}
+	return errRejected
+}
+
+func (m *Manager) answer(id string, ok bool) {
+	if m.response != nil && id == m.consent {
+		select {
+		case m.response <- ok:
+		default:
+		}
+	}
+}
