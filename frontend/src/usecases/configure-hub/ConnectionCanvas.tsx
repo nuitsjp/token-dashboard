@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Group, SegmentedControl, TextInput } from '@mantine/core';
+import { copyConnectionString } from '../../features/settings/queries';
 import { useConnection } from '../../features/analytics/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
+import { publicError } from '../../shared/errors';
 import { ConnectionStatus, ReplayFlow } from './ConnectionFlow';
 import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type EditTarget } from './connectionGraph';
@@ -21,6 +23,44 @@ function TokenField({ label, isSet, value, error, onChange }: {
     </Group>}
     placeholder={isSet ? 'Blank keeps saved token' : 'Enter token'}
     onChange={event => onChange(event.currentTarget.value)} />;
+}
+
+function Invite({ draft, local = false }: { draft: Draft; local?: boolean }) {
+  const { saved, connectionDirty } = draft;
+  const roles = saved.roles;
+  const address = local ? roles?.hubAddress : roles?.upstreamUrl;
+  const canRead = local ? roles?.hubReadTokenSet : saved.tokenSet && address === saved.url;
+  const [display, setDisplay] = useState(true);
+  const [result, setResult] = useState('');
+  const [copying, setCopying] = useState(false);
+  const hint = connectionDirty ? 'Save changes before inviting a device.'
+    : !local && !roles?.upstreamTokenSet ? 'A saved send token is required to invite a device.'
+    : !address ? 'Use a listen address reachable from another device.' : '';
+  async function copy() {
+    if (!address) return;
+    setCopying(true);
+    try {
+      await copyConnectionString(local, address, !!canRead && display);
+      setResult('Copied. Paste on the new device.');
+    } catch (error) {
+      setResult(publicError(error).message);
+    } finally {
+      setCopying(false);
+    }
+  }
+  return <div className={styles.connection}>
+    <b>Invite a device</b>
+    {hint ? <small>{hint}</small> : <>
+      <small className={styles.destination}>{address}</small>
+      {canRead ? <SegmentedControl fullWidth size="xs" aria-label="Device access" disabled={copying}
+        data={['Upload only', 'Upload & display']} value={display ? 'Upload & display' : 'Upload only'}
+        onChange={value => { setDisplay(value === 'Upload & display'); setResult(''); }} />
+        : <small>Upload only</small>}
+      <small>Includes saved tokens. Share only with trusted devices.</small>
+      <Button loading={copying} onClick={copy}>Copy connection string</Button>
+      {result && <small role="status">{result}</small>}
+    </>}
+  </div>;
 }
 
 function Credentials({ draft }: { draft: Draft }) {
@@ -116,6 +156,7 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
           onChange={value => draft.setSource(value === 'Local' ? 'Local' : 'Hub')} />
       </div>}
     </div>
+    {host && <Invite key={String(draft.connectionDirty)} draft={draft} local />}
     {host && <details className={styles.advanced} open={hubError}>
       <summary>Advanced settings</summary>
       <TextInput label="Hub name" description="Leave blank to use the node name." value={draft.hubName}
@@ -165,7 +206,11 @@ function Canvas({ draft }: { draft: Draft }) {
         <fieldset disabled={draft.saving}>
           <div key={active.id} className={styles.fields}>
             {active.local ? <LocalSettings draft={draft} title={pc.title} upstream={graph.upstreamName} />
-              : <><Credentials draft={draft} />
+              : <><Invite key={String(draft.connectionDirty)} draft={draft} />
+                <details className={styles.advanced} open={!!error}>
+                  <summary>Connection details</summary>
+                  <Credentials draft={draft} />
+                </details>
                 <Button variant="light" onClick={() => select('pc')}>Back to this PC</Button></>}
           </div>
         </fieldset>

@@ -444,6 +444,9 @@ func run() error {
 		}}
 	}
 	app = application.New(options)
+	if !serverMode {
+		settingsService.WriteClipboard = app.Clipboard.SetText
+	}
 	sink := func(display.Frame) {}
 	if !serverMode {
 		go func() {
@@ -687,7 +690,10 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 							displaySource = "parent"
 						}
 					}
-					store.SetHost(hubstore.Host{NodeID: roles.NodeID, NodeName: roles.NodeName, HubName: roles.HubName, DisplaySource: displaySource})
+					store.SetHost(hubstore.Host{
+						NodeID: roles.NodeID, NodeName: roles.NodeName, HubName: roles.HubName,
+						CollectorEnabled: roles.CollectorEnabled, DisplaySource: displaySource,
+					})
 				}
 			}
 

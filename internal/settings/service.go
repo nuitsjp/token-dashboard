@@ -122,12 +122,13 @@ type connection struct {
 }
 
 type Service struct {
-	mu            sync.Mutex
-	path          string
-	nodeID, hubID string
-	entropy       []byte
-	list          func() ([]turzx.Device, error)
-	logger        *slog.Logger
+	WriteClipboard func(string) bool
+	mu             sync.Mutex
+	path           string
+	nodeID, hubID  string
+	entropy        []byte
+	list           func() ([]turzx.Device, error)
+	logger         *slog.Logger
 	// OnSaved hands the new settings to the processes that depend on them. It must not block.
 	OnSaved func()
 	// OnDisplaySaved tells the display that the style or the cycling changed. It must not block.
@@ -626,6 +627,44 @@ func viewOf(saved file, conn connection, devices []turzx.Device) View {
 		displays = append(displays, Display{DeviceID: saved.DisplayID, Name: saved.DisplayName})
 	}
 	return View{Source: saved.Source, URL: conn.URL, TokenSet: conn.Token != "", DisplayID: saved.DisplayID, Displays: displays, LimitStyle: styleOf(saved), Cycle: saved.Cycle, CycleSeconds: cycleSecondsOf(saved), ServiceCycleSeconds: serviceCycleSecondsOf(saved), AwayMinutes: awayMinutesOf(saved)}
+}
+
+// CopyConnectionString keeps saved tokens out of WebView responses. Only share
+// credentials belonging to the exact saved destination shown in the inspector.
+func (s *Service) CopyConnectionString(local bool, address string, display bool) (err error) {
+	defer func() { err = fault.Boundary(s.logger, "settings.copyConnectionString", err) }()
+	s.mu.Lock()
+	saved, conn, err := s.read()
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	sec, err := s.readRolesSecrets(saved)
+	roles := s.rolesViewOf(saved, sec)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	var send, read string
+	if local && roles.HubEnabled && address == roles.HubAddress {
+		send, read = sec.HubIngestToken, sec.HubReadToken
+	} else if !local && roles.UpstreamEnabled && address == sec.UpstreamURL {
+		send = sec.UpstreamToken
+		if address == conn.URL {
+			read = conn.Token
+		}
+	}
+	if _, ok := parseOrigin(address); !ok || send == "" || (display && read == "") {
+		return fault.New("HUB_UNAVAILABLE", "Save the required Hub credentials before copying.")
+	}
+	fields := url.Values{"hub": {address}, "send": {send}}
+	if display {
+		fields.Set("read", read)
+	}
+	if s.WriteClipboard == nil || !s.WriteClipboard("td:"+fields.Encode()) {
+		return fault.New("CLIPBOARD_UNAVAILABLE", "Could not copy the connection string.")
+	}
+	return nil
 }
 
 // parseOrigin accepts only http(s)://host[:port] with an optional trailing slash.

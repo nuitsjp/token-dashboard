@@ -222,10 +222,11 @@ func (b *BurnRate) clone() *BurnRate {
 
 // Host identifies a Hub's physical device separately from its routing ID.
 type Host struct {
-	NodeID        string `json:"nodeId,omitempty"`
-	NodeName      string `json:"nodeName"`
-	HubName       string `json:"hubName,omitempty"`
-	DisplaySource string `json:"displaySource,omitempty"`
+	CollectorEnabled bool   `json:"collectorEnabled,omitempty"`
+	NodeID           string `json:"nodeId,omitempty"`
+	NodeName         string `json:"nodeName"`
+	HubName          string `json:"hubName,omitempty"`
+	DisplaySource    string `json:"displaySource,omitempty"`
 }
 
 // NodeSnapshot represents one node's persisted or transmitted state.

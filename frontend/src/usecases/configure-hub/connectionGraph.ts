@@ -50,6 +50,7 @@ export function connectionGraph(draft: Draft, data?: Connection) {
   const upstream = send || stream ? node('root', details?.nodeName || upstreamName, 'read') : undefined;
   if (upstream) {
     upstream.roles.Hub = remote?.todayTokens ?? null;
+    if (details?.collectorEnabled) upstream.roles.Collector = null;
     const ok = remote?.readOK ?? data?.sendOK;
     upstream.status = ok == null || draft.destinationChanged ? undefined : ok ? 'online' : 'offline';
   }
@@ -90,6 +91,7 @@ export function connectionGraph(draft: Draft, data?: Connection) {
         const info = data?.hubs?.[hop];
         relay = node(path, info?.nodeName || info?.hubName || hop);
         relay.roles.Hub = 0;
+        if (info?.collectorEnabled) relay.roles.Collector = null;
         if (info?.displaySource) displays.set(relay, info.displaySource);
         hubs.set(path, relay);
         attach(relay, parent, null);
