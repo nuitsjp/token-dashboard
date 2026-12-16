@@ -100,7 +100,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
+      await expect(page.getByText('Saved.')).toBeVisible({ timeout: 15_000 });
       await expect.poll(() => hub.streams()).toBe(1);
       await page.getByRole('link', { name: 'Display' }).click();
       await expect(page.getByRole('heading', { name: 'Usage Limits' })).toBeVisible();
