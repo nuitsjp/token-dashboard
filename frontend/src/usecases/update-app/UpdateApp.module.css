@@ -1,0 +1,30 @@
+.scroll {
+  max-height: min(58vh, 460px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--mantine-color-dark-7);
+  border: 1px solid var(--mantine-color-dark-4);
+  border-radius: 12px;
+}
+.device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+}
+.device + .device { border-top: 1px solid var(--mantine-color-dark-5); }
+.identity { min-width: 0; overflow-wrap: anywhere; }
+.local { color: var(--dashboard-brand); margin-left: 8px; font-size: 12px; white-space: nowrap; }
+.state { font-size: 13px; color: var(--mantine-color-dark-1); }
+.state:is([data-state="ready"], [data-state="updating"]) { color: var(--mantine-color-violet-2); font-weight: 600; }
+.state[data-state="updated"] { color: var(--dashboard-brand); }
+.state:is([data-state="failed"], [data-state="unconfirmed"], [data-state="disconnected"], [data-state="interrupted"]) {
+  color: var(--mantine-color-yellow-4);
+}
