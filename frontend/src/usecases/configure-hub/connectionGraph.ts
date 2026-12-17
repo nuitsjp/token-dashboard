@@ -41,7 +41,7 @@ export type Edge = {
 
 export const cardWidth = 206;
 const column = cardWidth + 86;
-export const cardHeight = (item: GraphNode) => 74 + 30 * Object.keys(item.roles).length;
+export const cardHeight = (item: GraphNode) => 108 + 30 * Object.keys(item.roles).length;
 
 function node(id: string, title: string, edit?: EditTarget, targetId?: string): GraphNode {
   return { id, title, edit, targetId, roles: {}, children: [], x: 0, y: 0 };
