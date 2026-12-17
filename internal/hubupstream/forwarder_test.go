@@ -256,3 +256,87 @@ func TestForwarderIsolatesCyclicNodeInSameBatch(t *testing.T) {
 		t.Fatalf("unexpected upper store snapshot: %+v", snap.Nodes)
 	}
 }
+
+func TestForwarderBacksOffAndLogsReasonOnPushTimeout(t *testing.T) {
+	store, err := hubstore.Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetHost(hubstore.Host{NodeID: "slow-node"})
+	if _, err := store.Ingest(hubstore.IngestRequest{
+		Nodes: []hubstore.NodeSnapshot{{
+			NodeID:    "slow-node",
+			UpdatedAt: time.Now().UTC(),
+			Days:      map[string]hubstore.DailyUsage{"2026-12-18": {Tokens: hubstore.TokenCounts{Input: 42}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var disconnects atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			CompressionMode: websocket.CompressionContextTakeover,
+		})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		_ = hubwire.Write(r.Context(), c, hubwire.Ready, "", hubwire.Permissions{Send: true})
+		// Read the push but never send usage.result so the client hits push_timeout.
+		_, _ = hubwire.Read(r.Context(), c)
+		<-r.Context().Done()
+		disconnects.Add(1)
+	}))
+	defer ts.Close()
+
+	var logBuf bytes.Buffer
+	var logMu sync.Mutex
+	logger := slog.New(slog.NewJSONHandler(&lockedWriter{mu: &logMu, buf: &logBuf}, nil))
+	fwd, err := New(Config{
+		BaseURL:         ts.URL,
+		IngestToken:     "tok",
+		FirstDelay:      20 * time.Millisecond,
+		MaxDelay:        80 * time.Millisecond,
+		TransferTimeout: 60 * time.Millisecond,
+	}, store, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fwd.Run(ctx)
+	}()
+
+	waitCondition(t, 3*time.Second, func() bool {
+		logMu.Lock()
+		defer logMu.Unlock()
+		return strings.Count(logBuf.String(), "hub_link_disconnected") >= 2
+	}, "at least two push timeout disconnects")
+	cancel()
+	<-done
+
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+	if !strings.Contains(logs, `"reason":"push_timeout"`) {
+		t.Fatalf("expected push_timeout reason in logs, got: %s", logs)
+	}
+	if !strings.Contains(logs, `"retryIn":"40ms"`) {
+		t.Fatalf("expected exponential backoff after timeout without exchange, got: %s", logs)
+	}
+}
+
+type lockedWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}

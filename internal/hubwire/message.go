@@ -23,8 +23,10 @@ const (
 	Result       = "usage.result"
 	Snapshot     = "usage.snapshot"
 	Update       = "usage.update"
-	Heartbeat    = 30 * time.Second
-	Timeout      = 15 * time.Second
+	Heartbeat            = 30 * time.Second
+	Timeout              = 15 * time.Second
+	TransferTimeout      = 2 * time.Minute
+	CompressionThreshold = 1024
 )
 
 // Remote management requires authenticated TLS. Plain HTTP is allowed only
@@ -68,6 +70,10 @@ func Read(ctx context.Context, c *websocket.Conn) (Message, error) {
 }
 
 func Write(ctx context.Context, c *websocket.Conn, kind, id string, payload any) error {
+	return WriteWithTimeout(ctx, c, kind, id, payload, Timeout)
+}
+
+func WriteWithTimeout(ctx context.Context, c *websocket.Conn, kind, id string, payload any, timeout time.Duration) error {
 	data, err := json.Marshal(struct {
 		Type    string `json:"type"`
 		ID      string `json:"id,omitempty"`
@@ -76,7 +82,10 @@ func Write(ctx context.Context, c *websocket.Conn, kind, id string, payload any)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	if timeout <= 0 {
+		timeout = Timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return c.Write(ctx, websocket.MessageText, data)
 }
