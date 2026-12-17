@@ -10,7 +10,7 @@
 | 設定サービス | 取得元、表示先、スタイル、表示設定、端末の役割と送信・表示設定、デスクトップウィジェット設定、通知ルール設定を検証し、1操作を1回のファイル置き換えで確定する。秘密トークンは DPAPI で暗号化し、画面へは設定有無だけを返す。取得元・接続設定・ロール設定の変更をそれぞれのランナーへ通知し、表示設定の変更では取得を止めない | `internal/settings/service.go`、`internal/settings/roles.go`、`internal/settings/dpapi_windows.go` |
 | 取得元切替 | 保存済みの取得元を読み、従前の取得処理を停止して選択した取得処理を起動する。自端末の収集結果、内蔵 Hub の集計、上流 Hub の受信結果のうち指定された値を表示する。表示がオフのときも有効な収集・受信・転送は継続する | `main.go`、`internal/localusage/reader.go`、`internal/hub/receiver.go` |
 | TURZX 列挙 | 対応する接続機器を列挙し、機器の識別子と識別できる表示名を返す。機種の判別は通信方式、対応寸法、既定スタイルの選択に使う。未接続の明示選択は保持する | `internal/turzx/devices.go`、`internal/turzx/devices_windows.go` |
-| リモート設定中継 | 上位 Hub との WebSocket 管理経路上で、各端末の接続 ID・種別・`allowRemoteConfig` の有無を伝え、管理権限のある操作元からの設定取得（`config.get`）と保存（`config.set`）を最上位 Hub・中継 Hub 経由で対象端末の接続セッション（`instance`）へ中継し、応答（`config.result`）を返す。各端末は許可とセッション一致を検証して自身の設定ファイルだけを更新し、実行中の処理へ反映する | 段階4完了時に記入 |
+| リモート設定中継 | 上位 Hub との WebSocket 管理経路上で、各端末の接続 ID・種別・`allowRemoteConfig` の有無を伝え、管理権限のある操作元からの設定取得（`config.get`）と保存（`config.set`）を最上位 Hub・中継 Hub 経由で対象端末の接続セッション（`instance`）へ中継し、応答（`config.result`）を返す。各端末は許可とセッション一致を検証して自身の設定ファイルだけを更新し、実行中の処理へ反映する | `internal/fleet/config.go`、`internal/fleet/link.go`、`internal/fleet/manager.go`、`internal/fleet/service.go`、`internal/settings/remote.go`、`internal/agentconfig/save.go`、`main.go`、`cmd/token-dashboard-agent/main.go`、`frontend/src/features/remote-config/queries.ts` |
 
 ```mermaid
 sequenceDiagram
@@ -52,4 +52,4 @@ sequenceDiagram
 
 3.5インチの更新方式は、既存の表示設定保存で`presentation.blankOnUpdate`を保存し、同じ設定世代の送信処理へ渡す。切り替えによってページや巡回期限をリセットしない。
 
-リモート設定変更の境界と障害時動作: 状態更新の主体は対象端末自身の設定サービス（デスクトップは `settings.Service`、Agent は設定ファイル更新＋ランナー再評価）、結果確定点は対象端末における設定ファイルの一時ファイル置換成功とする。Hub には設定の複製を保存しない。取得・保存の要求は15秒でタイムアウトとし、通信断・タイムアウト・セッション不一致・権限不足・検証失敗時は対象端末の設定ファイルと稼働状態を変えず、操作元の入力を保持してエラーを返す。秘密トークンは取得応答に含めず、空欄送信時は対象端末側の保存値を保持する。段階2・3では `internal/fleet/service.go` のサービス境界1箇所に `-tags server` かつ環境変数指定時限定の固定表モックを置き、段階4で削除して WebSocket 中継へ接続する。
+リモート設定変更の境界と障害時動作: 状態更新の主体は対象端末自身の設定サービス（デスクトップは `settings.Service`、Agent は設定ファイル更新＋ランナー再評価）、結果確定点は対象端末における設定ファイルの一時ファイル置換成功とする。Hub には設定の複製を保存しない。取得・保存の要求は15秒でタイムアウトとし、通信断・タイムアウト・セッション不一致・権限不足・検証失敗時は対象端末の設定ファイルと稼働状態を変えず、操作元の入力を保持してエラーを返す。秘密トークンは取得応答に含めず、空欄送信時は対象端末側の保存値を保持する。

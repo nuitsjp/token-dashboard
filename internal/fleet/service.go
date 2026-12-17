@@ -15,11 +15,10 @@ type Service struct {
 	updater *updates.Service
 	version string
 	quit    func()
-	mock    *remoteConfigMock
 }
 
 func NewService(updater *updates.Service, version string, quit func()) *Service {
-	return &Service{updater: updater, version: version, quit: quit, mock: newRemoteConfigMock()}
+	return &Service{updater: updater, version: version, quit: quit}
 }
 
 func Attach(s *Service, ctx context.Context, cfg Config) *Manager {
@@ -66,29 +65,28 @@ func (s *Service) Start(ctx context.Context, plan string) error {
 }
 
 func (s *Service) RemoteConfigStatus() RemoteConfigStatus {
-	if s.mock != nil {
-		return s.mock.status()
-	}
 	m := s.active.Load()
 	if m == nil {
 		return RemoteConfigStatus{Access: "local", Devices: []RemoteDevice{}}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	view := m.overview("")
-	return RemoteConfigStatus{Access: view.Access, LocalID: view.LocalID, Devices: []RemoteDevice{}}
+	return m.remoteConfigStatus()
 }
 
-func (s *Service) GetRemoteConfig(_ context.Context, targetID, instance string) (RemoteConfigView, error) {
-	if s.mock != nil {
-		return s.mock.get(targetID, instance)
+func (s *Service) GetRemoteConfig(ctx context.Context, targetID, instance string) (RemoteConfigView, error) {
+	m := s.active.Load()
+	if m == nil {
+		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration requires an active Hub connection.")
 	}
-	return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration is not connected yet.")
+	return m.requestConfig(ctx, configGetType, configRequest{Target: targetID, Instance: instance})
 }
 
-func (s *Service) SaveRemoteConfig(_ context.Context, req RemoteConfigSave) (RemoteConfigView, error) {
-	if s.mock != nil {
-		return s.mock.save(req)
+func (s *Service) SaveRemoteConfig(ctx context.Context, req RemoteConfigSave) (RemoteConfigView, error) {
+	m := s.active.Load()
+	if m == nil {
+		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration requires an active Hub connection.")
 	}
-	return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration is not connected yet.")
+	saveReq := req
+	return m.requestConfig(ctx, configSetType, configRequest{Target: req.TargetID, Instance: req.Instance, Save: &saveReq})
 }

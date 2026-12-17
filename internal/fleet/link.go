@@ -9,22 +9,27 @@ import (
 	"strings"
 
 	"github.com/coder/websocket"
+	"token-monitor-turzx/internal/fault"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
 )
 
 const (
-	devicesType = "device.list"
-	stateType   = "update.state"
-	requestType = "update.request"
-	rejectType  = "update.rejected"
-	applyType   = "update.apply"
-	failedType  = "update.failed"
+	devicesType      = "device.list"
+	stateType        = "update.state"
+	requestType      = "update.request"
+	rejectType       = "update.rejected"
+	applyType        = "update.apply"
+	failedType       = "update.failed"
+	configGetType    = "config.get"
+	configSetType    = "config.set"
+	configResultType = "config.result"
 )
 
 type packet struct {
 	kind, id string
 	payload  any
+	done     func()
 }
 
 // A Link is scoped to one authenticated WebSocket. Only the parent may
@@ -67,12 +72,17 @@ func (l *Link) Close() {
 			m.parent.signal()
 		}
 	}
+	m.cancelPendingFor(l)
 	m.publish()
 }
 
 func (l *Link) enqueue(kind, id string, payload any) bool {
+	return l.enqueueDone(kind, id, payload, nil)
+}
+
+func (l *Link) enqueueDone(kind, id string, payload any, done func()) bool {
 	select {
-	case l.out <- packet{kind, id, payload}:
+	case l.out <- packet{kind, id, payload, done}:
 		return true
 	default:
 		return false
@@ -120,6 +130,9 @@ func (l *Link) Write(ctx context.Context, c *websocket.Conn) {
 			c.CloseNow()
 			return
 		}
+		if p.done != nil {
+			p.done()
+		}
 	}
 }
 
@@ -130,6 +143,9 @@ func validDevices(devices []Device, self string) bool {
 	for _, d := range devices {
 		kind, id, ok := strings.Cut(d.ID, ":")
 		if !ok || (kind != "hub" && kind != "node") || hubstore.ValidateID(id) != nil || d.ID == self ||
+			(d.NodeID != "" && hubstore.ValidateID(d.NodeID) != nil) ||
+			(d.HubID != "" && hubstore.ValidateID(d.HubID) != nil) ||
+			(d.ConfigKind != "" && d.ConfigKind != "desktop" && d.ConfigKind != "agent") ||
 			d.Depth < 0 || d.Depth >= 32 || len(d.Name) > 1024 || len(d.Version) > 128 || len(d.Instance) > 64 || d.Instance == "" ||
 			(d.State != "" && d.State != "conflict") {
 			return false
@@ -191,6 +207,18 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			if !m.route(msg.ID, cmd) {
 				m.fail(msg.ID, cmd.Target)
 			}
+		case configGetType, configSetType:
+			var req configRequest
+			if json.Unmarshal(msg.Payload, &req) != nil || req.Target == "" {
+				return false
+			}
+			m.routeConfigDown(msg.ID, msg.Type, req, l)
+		case configResultType:
+			var reply configReply
+			if !l.admin || json.Unmarshal(msg.Payload, &reply) != nil {
+				return false
+			}
+			m.handleConfigReply(l, msg.ID, reply)
 		default:
 			return false
 		}
@@ -248,6 +276,19 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			return false
 		}
 		m.fail(msg.ID, target)
+	case configGetType, configSetType:
+		var req configRequest
+		if !l.admin || json.Unmarshal(msg.Payload, &req) != nil || req.Target == "" || !contains(req.Origin) {
+			l.enqueue(configResultType, msg.ID, configErrorReply(fault.New("UNAUTHORIZED", "Management access is required to configure remote devices.")))
+			return true
+		}
+		m.routeConfigUp(msg.ID, msg.Type, req, l)
+	case configResultType:
+		var reply configReply
+		if json.Unmarshal(msg.Payload, &reply) != nil {
+			return false
+		}
+		m.handleConfigReply(l, msg.ID, reply)
 	default:
 		return false
 	}

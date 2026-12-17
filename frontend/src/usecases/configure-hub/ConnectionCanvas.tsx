@@ -127,6 +127,11 @@ function UpdateSettings({ draft }: { draft: Draft }) {
       <SwitchButton role="switch" label="Allow remote updates" checked={draft.allowRemoteUpdate ? 'true' : 'false'}
         onClick={() => draft.setAllowRemoteUpdate(!draft.allowRemoteUpdate)} />
     </label>
+    <label className={styles.toggle}>
+      <span>Allow remote configuration<small>Allow a Hub administrator to edit this device&apos;s name and roles remotely.</small></span>
+      <SwitchButton role="switch" label="Allow remote configuration" checked={draft.allowRemoteConfig ? 'true' : 'false'}
+        onClick={() => draft.setAllowRemoteConfig(!draft.allowRemoteConfig)} />
+    </label>
     {parent && <div>
       <Text size="xs" c="dimmed" mb="xs">To manage all devices from this PC, enter the update token from your Hub. Use HTTPS or loopback.</Text>
       {!draft.clearUpstreamUpdateToken && <TokenField label="Upstream update token"

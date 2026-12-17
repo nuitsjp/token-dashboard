@@ -724,12 +724,32 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			if link.BaseURL != "" && link.BaseURL == roles.UpdateURL {
 				link.UpdateToken = roles.UpstreamUpdateToken
 				link.AllowRemoteUpdate = roles.AllowRemoteUpdate
+				link.AllowRemoteConfig = roles.AllowRemoteConfig
 			}
 			manager := fleet.Attach(networkUpdates, child, fleet.Config{
-				NodeID: roles.NodeID, HubID: link.HubID, Name: roles.NodeName, Dir: dataDir,
-				Parent: roles.UpstreamEnabled || (roles.DisplayEnabled && source == "Hub"),
-				Allow:  link.AllowRemoteUpdate || (roles.HubEnabled && !roles.UpstreamEnabled && source != "Hub" && roles.AllowRemoteUpdate),
-				Store:  store, Logger: logger,
+				NodeID:      roles.NodeID,
+				HubID:       link.HubID,
+				Name:        roles.NodeName,
+				Dir:         dataDir,
+				Parent:      roles.UpstreamEnabled || (roles.DisplayEnabled && source == "Hub"),
+				Allow:       link.AllowRemoteUpdate || (roles.HubEnabled && !roles.UpstreamEnabled && source != "Hub" && roles.AllowRemoteUpdate),
+				AllowConfig: link.AllowRemoteConfig || (roles.HubEnabled && !roles.UpstreamEnabled && source != "Hub" && roles.AllowRemoteConfig),
+				GetConfig: func() (fleet.RemoteConfigView, error) {
+					snap, err := settings.RemoteSnapshot(service)
+					if err != nil {
+						return fleet.RemoteConfigView{}, err
+					}
+					return desktopRemoteConfigView(snap), nil
+				},
+				SetConfig: func(req fleet.RemoteConfigSave) (fleet.RemoteConfigView, func(), error) {
+					snap, notify, err := settings.ApplyRemote(service, desktopRemoteRolesUpdate(req))
+					if err != nil {
+						return fleet.RemoteConfigView{}, nil, err
+					}
+					return desktopRemoteConfigView(snap), notify, nil
+				},
+				Store:  store,
+				Logger: logger,
 			})
 			link.Fleet = manager
 
@@ -927,4 +947,43 @@ func serverPort() (int, error) {
 		return 0, fmt.Errorf("invalid WAILS_SERVER_PORT")
 	}
 	return 34115, nil
+}
+
+func desktopRemoteConfigView(r settings.RemoteRoles) fleet.RemoteConfigView {
+	return fleet.RemoteConfigView{
+		Kind:              "desktop",
+		NodeID:            r.NodeID,
+		HubID:             r.HubID,
+		NodeName:          r.NodeName,
+		CollectorEnabled:  r.CollectorEnabled,
+		CollectLimits:     r.CollectLimits,
+		HubEnabled:        r.HubEnabled,
+		HubName:           r.HubName,
+		HubListen:         r.HubListen,
+		HubIngestTokenSet: r.HubIngestTokenSet,
+		HubReadTokenSet:   r.HubReadTokenSet,
+		HubUpdateTokenSet: r.HubUpdateTokenSet,
+		UpstreamEnabled:   r.UpstreamEnabled,
+		UpstreamReadSet:   r.UpstreamReadSet,
+		DisplayEnabled:    r.DisplayEnabled,
+		DisplaySource:     r.DisplaySource,
+	}
+}
+
+func desktopRemoteRolesUpdate(req fleet.RemoteConfigSave) settings.RemoteRolesUpdate {
+	return settings.RemoteRolesUpdate{
+		NodeName:            req.NodeName,
+		CollectorEnabled:    req.CollectorEnabled,
+		CollectLimits:       req.CollectLimits,
+		HubEnabled:          req.HubEnabled,
+		HubName:             req.HubName,
+		HubListen:           req.HubListen,
+		HubIngestToken:      req.HubIngestToken,
+		HubReadToken:        req.HubReadToken,
+		HubUpdateToken:      req.HubUpdateToken,
+		ClearHubUpdateToken: req.ClearHubUpdateToken,
+		UpstreamEnabled:     req.UpstreamEnabled,
+		DisplayEnabled:      req.DisplayEnabled,
+		DisplaySource:       req.DisplaySource,
+	}
 }

@@ -25,6 +25,7 @@ type Config struct {
 	Fleet             *fleet.Manager
 	UpdateToken       string
 	AllowRemoteUpdate bool
+	AllowRemoteConfig bool
 	BaseURL           string
 	IngestToken       string
 	ReadToken         string
@@ -142,7 +143,7 @@ func (f *Forwarder) session(parent context.Context) bool {
 	send := allowed.Send && f.cfg.IngestToken != ""
 	read := allowed.Read && f.cfg.Receiver != nil
 	var peer *fleet.Link
-	if secure && allowed.Devices && f.cfg.Fleet != nil && (send || allowed.Manage || f.cfg.AllowRemoteUpdate) {
+	if secure && allowed.Devices && f.cfg.Fleet != nil && (send || allowed.Manage || f.cfg.AllowRemoteUpdate || f.cfg.AllowRemoteConfig) {
 		peer = f.cfg.Fleet.Connect(true, allowed.Manage && f.cfg.UpdateToken != "")
 		defer peer.Close()
 		wg.Go(func() { peer.Write(ctx, conn) })
