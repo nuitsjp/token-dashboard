@@ -21,7 +21,7 @@
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
-| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`・`allowRemoteUpdate`）。他の端末による更新の許可は既定で無効。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
+| `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`・`allowRemoteUpdate`・`allowRemoteConfig`）。他の端末による更新・設定変更の許可はそれぞれ既定で無効。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
 | `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken`、管理用の `hubUpdateToken`・`upstreamUpdateToken` と許可先の `updateUrl` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
 | `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`mode`: `compact` または `theme`、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とコンパクト表示の幅 `width`・高さ `height`（未設定時は296×432）） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`soundEnabled`（既定オフ）・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
@@ -56,6 +56,7 @@
 - `serviceCycleSeconds`が未設定であることを理由に起動時にファイルを書き換えず、既存の`cycle`と`cycleSeconds`を保持します。3.5インチ用の巡回ON/OFF、現在のページ番号、巡回期限は保存しません。
 - 離席と判定する無操作時間の保存は、同じファイルの1回の置き換えで、ほかの項目を現在の値のまま保ちます。範囲外の分数は保存せず、エラーを返します。離席中かどうか、消灯中かどうかは保存しません。
 - 接続先 URL と認証トークンの平文は、ファイルにもログにも書きません。
+- 他の端末から Hub 経由で設定更新を受け付けた場合も、同じファイルの1回の置き換えで確定します。上流接続先・上流向けトークン・`allowRemoteConfig` はリモート更新で変更せず、親 Hub との送受信経路をすべて失う組み合わせは拒否して既存ファイルを保持します。`allowRemoteConfig` を有効にして上流へ接続する場合は HTTPS またはループバックを必須とします。
 
 ## 通知の重複防止
 
@@ -141,6 +142,7 @@ Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み
 | `hub.ingestToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_INGEST_TOKEN` が設定されている場合は環境変数を優先する |
 | `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
 | `allowRemoteUpdate` | 真偽値 | 任意 | 自分の Agent の更新を許可する。未設定は `false` |
+| `allowRemoteConfig` | 真偽値 | 任意 | 他の端末からの Hub 経由での設定取得・変更を許可する。未設定は `false` |
 | `hub.updateToken` | 文字列 | 任意 | 配下からの全体更新要求を認証する。`TOKEN_DASHBOARD_UPDATE_TOKEN` を優先する |
 | `upstream.updateToken` | 文字列 | 任意 | 上位 Hub へ管理要求を中継するときに使う。`TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN` を優先する |
 | `upstream.enabled` | 真偽値 | 任意 | 上位 Hub への Push 転送の有効化。未設定は `false` |
@@ -155,7 +157,8 @@ Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み
 - `hub.enabled` が `true` で `ingestToken` または `readToken` が空の場合は起動を拒否します。同一値・別値のいずれも許容します。
 - `upstream.enabled` が `true` で `upstream.url` が空または `http://`・`https://` 以外の URL、あるいは `upstream.ingestToken` が空の場合は起動を拒否します。
 - Linux では、設定ファイル内に `hub.ingestToken`・`hub.readToken`・`upstream.ingestToken`・`hub.updateToken`・`upstream.updateToken` のいずれかが空以外で記載されている場合、ファイル権限が所有者のみ（`mode & 0o077 == 0`、`0600` 等）でなければ起動を拒否します。
-- 更新用トークンは利用量のトークンと区別し、同じ値なら設定を拒否します。上流への管理権限または更新許可を設定する場合は HTTPS またはループバックを使用します。
+- 更新・管理用トークンは利用量のトークンと区別し、同じ値なら設定を拒否します。上流への管理権限、リモート更新許可、またはリモート設定許可を設定する場合は HTTPS またはループバックを使用します。
+- リモート設定変更で `agent.json` を更新する場合は、元のファイル構造を保ったまま `nodeName`・`collector.enabled`・`collector.collectLimits` だけを更新し、同じディレクトリの一時ファイルへ書いて同期後に置き換えます。Linux では元のファイル権限（トークン記載時は `0600` 等）を維持し、環境変数から読み込んだトークンはファイルへ書き出しません。設定ファイルへ書き込めない場合はエラーを返し、現行動作を維持します。
 - いずれのトークンも応答本文・エラー・診断ログに出力しません。
 
 ## Hub のノード別利用状況ファイル
