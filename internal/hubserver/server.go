@@ -84,7 +84,10 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	permissions.Manage = permissions.Devices && authorizeBearer(r.Header.Get(hubwire.UpdateHeader), s.cfg.UpdateToken)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		CompressionMode:      websocket.CompressionContextTakeover,
+		CompressionThreshold: hubwire.CompressionThreshold,
+	})
 	if err != nil {
 		return
 	}
@@ -104,10 +107,13 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	if permissions.Read {
 		snap, updates, stop := s.store.Subscribe()
 		defer stop()
-		if hubwire.Write(ctx, conn, hubwire.Snapshot, "", snap) != nil {
-			return
-		}
+		// Stream the initial full snapshot asynchronously so large histories on slow
+		// links do not block reading usage.push or fleet messages from the client.
 		wg.Go(func() {
+			if hubwire.WriteWithTimeout(ctx, conn, hubwire.Snapshot, "", snap, hubwire.TransferTimeout) != nil {
+				cancel()
+				return
+			}
 			for {
 				select {
 				case <-ctx.Done():
@@ -116,7 +122,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 					if !ok {
 						return
 					}
-					if hubwire.Write(ctx, conn, hubwire.Update, "", upd) != nil {
+					if hubwire.WriteWithTimeout(ctx, conn, hubwire.Update, "", upd, hubwire.TransferTimeout) != nil {
 						cancel()
 						return
 					}

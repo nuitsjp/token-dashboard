@@ -19,6 +19,15 @@ const admin = 'update-e2e-management';
 const ingest = 'update-e2e-ingest';
 const read = 'update-e2e-read';
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+function hashIfPresent(path: string): string | null {
+  try {
+    return hash(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'EBUSY' || code === 'EPERM') return null;
+    throw error;
+  }
+}
 
 function freePort(): Promise<number> {
   return new Promise((accept, reject) => {
@@ -185,8 +194,8 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
     await test.step('手順3', async () => {
       await dialog.getByRole('button', { name: 'Update and restart on 3 devices' }).click();
       await expect.poll(() => requests).toEqual([guest.id]);
-      await expect.poll(() => hash(relay.path), { timeout: 30_000 }).toBe(hash(builds.next));
-      await expect.poll(() => hash(hub.path), { timeout: 30_000 }).toBe(hash(builds.next));
+      await expect.poll(() => hashIfPresent(relay.path), { timeout: 30_000 }).toBe(hash(builds.next));
+      await expect.poll(() => hashIfPresent(hub.path), { timeout: 30_000 }).toBe(hash(builds.next));
     });
     await test.step('手順4', async () => {
       const results = page.getByRole('button', { name: 'View results', exact: true });

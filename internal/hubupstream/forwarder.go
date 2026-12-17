@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,6 +34,7 @@ type Config struct {
 	HubID             string
 	FirstDelay        time.Duration
 	MaxDelay          time.Duration
+	TransferTimeout   time.Duration
 	OnResult          func(bool)
 }
 
@@ -67,6 +69,9 @@ func New(cfg Config, store *hubstore.Store, logger *slog.Logger) (*Forwarder, er
 	if cfg.MaxDelay <= 0 {
 		cfg.MaxDelay = time.Minute
 	}
+	if cfg.TransferTimeout <= 0 {
+		cfg.TransferTimeout = hubwire.TransferTimeout
+	}
 	return &Forwarder{cfg: cfg, store: store, logger: logger}, nil
 }
 
@@ -80,7 +85,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 	}
 	delay := f.cfg.FirstDelay
 	for ctx.Err() == nil {
-		ready := f.session(ctx)
+		established, reason := f.session(ctx)
 		if ctx.Err() != nil {
 			return
 		}
@@ -88,10 +93,10 @@ func (f *Forwarder) Run(ctx context.Context) {
 			f.cfg.Receiver.Disconnected()
 		}
 		f.report(false)
-		if ready {
+		if established {
 			delay = f.cfg.FirstDelay
 		}
-		f.logger.Warn("hub_link_disconnected", "retryIn", delay.String())
+		f.logger.Warn("hub_link_disconnected", "retryIn", delay.String(), "reason", reason)
 		select {
 		case <-ctx.Done():
 			return
@@ -107,7 +112,7 @@ func (f *Forwarder) report(ok bool) {
 	}
 }
 
-func (f *Forwarder) session(parent context.Context) bool {
+func (f *Forwarder) session(parent context.Context) (bool, string) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	headers := make(http.Header)
@@ -125,9 +130,14 @@ func (f *Forwarder) session(parent context.Context) bool {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	dialCtx, stop := context.WithTimeout(ctx, hubwire.Timeout)
 	defer stop()
-	conn, _, err := websocket.Dial(dialCtx, f.cfg.BaseURL+hubwire.Path, &websocket.DialOptions{HTTPHeader: headers, HTTPClient: client})
+	conn, _, err := websocket.Dial(dialCtx, f.cfg.BaseURL+hubwire.Path, &websocket.DialOptions{
+		HTTPHeader:           headers,
+		HTTPClient:           client,
+		CompressionMode:      websocket.CompressionContextTakeover,
+		CompressionThreshold: hubwire.CompressionThreshold,
+	})
 	if err != nil {
-		return false
+		return false, "dial_error"
 	}
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.CloseNow(); wg.Wait() }()
@@ -136,12 +146,27 @@ func (f *Forwarder) session(parent context.Context) bool {
 	stop()
 	var allowed hubwire.Permissions
 	if err != nil || ready.Type != hubwire.Ready || json.Unmarshal(ready.Payload, &allowed) != nil {
-		return false
+		return false, "ready_error"
 	}
 	wg.Go(func() { hubwire.KeepAlive(ctx, conn, hubwire.Heartbeat) })
 	acks := make(chan hubwire.Message, 1)
 	send := allowed.Send && f.cfg.IngestToken != ""
 	read := allowed.Read && f.cfg.Receiver != nil
+	var exchanged atomic.Bool
+	var reasonMu sync.Mutex
+	reason := ""
+	setReason := func(r string) {
+		reasonMu.Lock()
+		if reason == "" {
+			reason = r
+		}
+		reasonMu.Unlock()
+	}
+	getReason := func() string {
+		reasonMu.Lock()
+		defer reasonMu.Unlock()
+		return reason
+	}
 	var peer *fleet.Link
 	if secure && allowed.Devices && f.cfg.Fleet != nil && (send || allowed.Manage || f.cfg.AllowRemoteUpdate || f.cfg.AllowRemoteConfig) {
 		peer = f.cfg.Fleet.Connect(true, allowed.Manage && f.cfg.UpdateToken != "")
@@ -149,7 +174,12 @@ func (f *Forwarder) session(parent context.Context) bool {
 		wg.Go(func() { peer.Write(ctx, conn) })
 	}
 	if send {
-		wg.Go(func() { defer cancel(); f.send(ctx, conn, acks) })
+		wg.Go(func() {
+			defer cancel()
+			if r := f.send(ctx, conn, acks); r != "" {
+				setReason(r)
+			}
+		})
 	} else {
 		f.report(false)
 	}
@@ -159,41 +189,48 @@ func (f *Forwarder) session(parent context.Context) bool {
 	for {
 		m, err := hubwire.Read(ctx, conn)
 		if err != nil {
-			return true
+			setReason("read_error")
+			return exchanged.Load(), getReason()
 		}
 		switch m.Type {
 		case hubwire.Result:
 			if !send {
-				return false
+				setReason("unexpected_result")
+				return exchanged.Load(), getReason()
 			}
+			exchanged.Store(true)
 			select {
 			case acks <- m:
 			default:
-				return false
+				setReason("result_overflow")
+				return exchanged.Load(), getReason()
 			}
 		case hubwire.Snapshot, hubwire.Update:
 			if !read || f.cfg.Receiver.Receive(m) != nil {
-				return false
+				setReason("snapshot_error")
+				return exchanged.Load(), getReason()
 			}
+			exchanged.Store(true)
 		default:
 			if !peer.Handle(m) {
-				return false
+				setReason("fleet_error")
+				return exchanged.Load(), getReason()
 			}
 		}
 	}
 }
 
-func (f *Forwarder) send(ctx context.Context, conn *websocket.Conn, acks <-chan hubwire.Message) {
+func (f *Forwarder) send(ctx context.Context, conn *websocket.Conn, acks <-chan hubwire.Message) string {
 	var seq uint64
 	split := false
 	for {
 		if len(f.pending) == 0 {
 			select {
 			case <-ctx.Done():
-				return
+				return ""
 			case upd, ok := <-f.updates:
 				if !ok {
-					return
+					return ""
 				}
 				f.pending = f.outgoing(upd.Nodes)
 				split = false
@@ -206,18 +243,21 @@ func (f *Forwarder) send(ctx context.Context, conn *websocket.Conn, acks <-chan 
 		}
 		seq++
 		id := strconv.FormatUint(seq, 10)
-		if hubwire.Write(ctx, conn, hubwire.Push, id, hubstore.IngestRequest{Nodes: batch}) != nil {
-			return
+		if hubwire.WriteWithTimeout(ctx, conn, hubwire.Push, id, hubstore.IngestRequest{Nodes: batch}, f.cfg.TransferTimeout) != nil {
+			return "push_write_error"
 		}
 		var receipt hubwire.Receipt
+		timer := time.NewTimer(f.cfg.TransferTimeout)
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(hubwire.Timeout):
-			return
+			timer.Stop()
+			return ""
+		case <-timer.C:
+			return "push_timeout"
 		case response := <-acks:
+			timer.Stop()
 			if response.ID != id || json.Unmarshal(response.Payload, &receipt) != nil {
-				return
+				return "push_receipt_error"
 			}
 		}
 		switch receipt.Code {
@@ -232,7 +272,7 @@ func (f *Forwarder) send(ctx context.Context, conn *websocket.Conn, acks <-chan 
 			f.logger.Warn("upstream_forward_rejected", "nodeId", batch[0].NodeID, "code", receipt.Code)
 			f.report(false)
 		default:
-			return
+			return "push_rejected_" + receipt.Code
 		}
 		f.pending = f.pending[len(batch):]
 	}
