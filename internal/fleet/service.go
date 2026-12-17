@@ -15,10 +15,11 @@ type Service struct {
 	updater *updates.Service
 	version string
 	quit    func()
+	mock    *remoteConfigMock
 }
 
 func NewService(updater *updates.Service, version string, quit func()) *Service {
-	return &Service{updater: updater, version: version, quit: quit}
+	return &Service{updater: updater, version: version, quit: quit, mock: newRemoteConfigMock()}
 }
 
 func Attach(s *Service, ctx context.Context, cfg Config) *Manager {
@@ -62,4 +63,32 @@ func (s *Service) Start(ctx context.Context, plan string) error {
 		return fault.New("UPDATE_REJECTED", "Review the devices and Hub connection before updating.")
 	}
 	return nil
+}
+
+func (s *Service) RemoteConfigStatus() RemoteConfigStatus {
+	if s.mock != nil {
+		return s.mock.status()
+	}
+	m := s.active.Load()
+	if m == nil {
+		return RemoteConfigStatus{Access: "local", Devices: []RemoteDevice{}}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	view := m.overview("")
+	return RemoteConfigStatus{Access: view.Access, LocalID: view.LocalID, Devices: []RemoteDevice{}}
+}
+
+func (s *Service) GetRemoteConfig(_ context.Context, targetID, instance string) (RemoteConfigView, error) {
+	if s.mock != nil {
+		return s.mock.get(targetID, instance)
+	}
+	return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration is not connected yet.")
+}
+
+func (s *Service) SaveRemoteConfig(_ context.Context, req RemoteConfigSave) (RemoteConfigView, error) {
+	if s.mock != nil {
+		return s.mock.save(req)
+	}
+	return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration is not connected yet.")
 }

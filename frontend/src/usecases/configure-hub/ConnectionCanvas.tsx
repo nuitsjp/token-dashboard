@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Group, SegmentedControl, Text, TextInput } from '@mantine/core';
+import type { RemoteConfigStatus, RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
 import { copyConnectionString } from '../../features/settings/queries';
 import { useConnection } from '../../features/analytics/queries';
+import { useRemoteConfig, useRemoteConfigStatus, useSaveRemoteConfig } from '../../features/remote-config/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { publicError } from '../../shared/errors';
 import { ConnectionStatus, ReplayFlow } from './ConnectionFlow';
 import { NetworkMap } from './NetworkMap';
-import { connectionGraph, type EditTarget } from './connectionGraph';
+import { connectionGraph, type GraphNode, type RemotePreview } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
 import { parseConnectionString } from './ConnectionString';
 import flow from './ConnectionFlow.module.css';
@@ -205,61 +207,404 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
   </>;
 }
 
+function remoteBlockReason(node: GraphNode, status?: RemoteConfigStatus): { badge: string; message: string } | null {
+  if (!status || status.access === 'offline') {
+    return { badge: 'Offline', message: 'Reconnect to the Hub to inspect or change remote device settings.' };
+  }
+  if (status.access === 'denied') {
+    return {
+      badge: 'Management token required',
+      message: 'Enter the Hub management token in This PC → Remote updates (over HTTPS or loopback) to edit remote devices.',
+    };
+  }
+  if (status.access === 'local' && !node.remote) {
+    return { badge: 'Unavailable', message: 'Remote configuration requires an active Hub management connection.' };
+  }
+  const state = node.remote?.state ?? (node.status === 'offline' ? 'offline' : 'unsupported');
+  switch (state) {
+    case 'ready':
+      return null;
+    case 'offline':
+      return { badge: 'Offline', message: 'This device is offline. Settings can only be edited while it is connected.' };
+    case 'disabled':
+      return {
+        badge: 'Not permitted',
+        message: 'Remote configuration is disabled on this device. Enable Allow remote configuration on the device first.',
+      };
+    case 'conflict':
+      return { badge: 'ID conflict', message: 'Multiple connected devices share this ID. Resolve the duplicate ID on the device.' };
+    default:
+      return { badge: 'Unsupported', message: 'This device does not support remote configuration.' };
+  }
+}
+
+function RemoteEditor({ initial, onPreview, onSaved, onBack }: {
+  initial: RemoteConfigView;
+  onPreview: (preview: RemotePreview | null) => void;
+  onSaved: (view: RemoteConfigView) => void;
+  onBack: () => void;
+}) {
+  const save = useSaveRemoteConfig();
+  const [saved, setSaved] = useState(initial);
+  const [nodeName, setNodeName] = useState(initial.nodeName);
+  const [collectorEnabled, setCollectorEnabled] = useState(initial.collectorEnabled);
+  const [collectLimits, setCollectLimits] = useState(initial.collectLimits);
+  const [hubEnabled, setHubEnabled] = useState(initial.hubEnabled);
+  const [hubName, setHubName] = useState(initial.hubName ?? '');
+  const [hubListen, setHubListen] = useState(initial.hubListen || '0.0.0.0:17321');
+  const [hubIngestToken, setHubIngestToken] = useState('');
+  const [hubReadToken, setHubReadToken] = useState('');
+  const [hubUpdateToken, setHubUpdateToken] = useState('');
+  const [clearHubUpdateToken, setClearHubUpdateToken] = useState(false);
+  const [upstreamEnabled, setUpstreamEnabled] = useState(!!initial.upstreamEnabled);
+  const [displayEnabled, setDisplayEnabled] = useState(!!initial.displayEnabled);
+  const [displaySource, setDisplaySource] = useState(initial.displaySource === 'Local' ? 'Local' : 'Hub');
+  const [done, setDone] = useState(false);
+
+  const isAgent = saved.kind === 'agent';
+  const active = collectorEnabled || hubEnabled;
+  const effectiveUpstream = active && upstreamEnabled;
+  const canDisplayUpstream = !!saved.upstreamReadSet;
+  const canDisplay = canDisplayUpstream || active;
+  const effectiveDisplay = displayEnabled && canDisplay;
+  const targetDisplaySource = hubEnabled && canDisplayUpstream ? displaySource
+    : canDisplayUpstream ? 'Hub'
+    : 'Local';
+  const effectiveDisplaySource = effectiveDisplay ? targetDisplaySource : '';
+  const keepsParentLink = isAgent
+    ? (saved.hubEnabled || collectorEnabled)
+    : (effectiveUpstream || (effectiveDisplay && effectiveDisplaySource === 'Hub' && canDisplayUpstream));
+
+  const dirty = nodeName !== saved.nodeName ||
+    collectorEnabled !== saved.collectorEnabled ||
+    collectLimits !== saved.collectLimits ||
+    (!isAgent && (
+      hubEnabled !== saved.hubEnabled ||
+      hubName !== (saved.hubName ?? '') ||
+      hubListen !== (saved.hubListen || '0.0.0.0:17321') ||
+      hubIngestToken !== '' ||
+      hubReadToken !== '' ||
+      hubUpdateToken !== '' ||
+      clearHubUpdateToken ||
+      effectiveUpstream !== !!saved.upstreamEnabled ||
+      effectiveDisplay !== !!saved.displayEnabled ||
+      (effectiveDisplay && effectiveDisplaySource !== (saved.displaySource || 'Hub'))
+    ));
+
+  useEffect(() => {
+    if (!dirty) {
+      onPreview(null);
+      return;
+    }
+    onPreview({
+      targetId: saved.targetId,
+      nodeName,
+      collectorEnabled,
+      hubEnabled: isAgent ? saved.hubEnabled : hubEnabled,
+      upstreamEnabled: isAgent ? undefined : effectiveUpstream,
+      displayEnabled: isAgent ? undefined : effectiveDisplay,
+      displaySource: isAgent ? undefined : effectiveDisplaySource,
+    });
+  }, [
+    dirty, onPreview, saved.targetId, saved.hubEnabled, isAgent,
+    nodeName, collectorEnabled, hubEnabled, effectiveUpstream, effectiveDisplay, effectiveDisplaySource,
+  ]);
+  useEffect(() => () => onPreview(null), [onPreview]);
+
+  const fields = save.error ? publicError(save.error).fieldErrors ?? {} : {};
+  const hubError = Object.keys(fields).some(key => key.startsWith('hub'));
+
+  function markEdited<T>(setter: (v: T) => void) {
+    return (value: T) => { setter(value); setDone(false); };
+  }
+
+  async function submit() {
+    setDone(false);
+    try {
+      const updated = await save.mutateAsync({
+        targetId: saved.targetId,
+        instance: saved.instance,
+        nodeName,
+        collectorEnabled,
+        collectLimits,
+        hubEnabled: isAgent ? saved.hubEnabled : hubEnabled,
+        hubName: isAgent ? '' : hubName,
+        hubListen: isAgent ? '' : hubListen,
+        hubIngestToken: !isAgent && hubEnabled ? hubIngestToken : '',
+        hubReadToken: !isAgent && hubEnabled ? hubReadToken : '',
+        hubUpdateToken: !isAgent && hubEnabled ? hubUpdateToken : '',
+        clearHubUpdateToken: !isAgent && hubEnabled && clearHubUpdateToken,
+        upstreamEnabled: isAgent ? false : effectiveUpstream,
+        displayEnabled: isAgent ? false : effectiveDisplay,
+        displaySource: isAgent ? '' : effectiveDisplaySource,
+      });
+      setSaved(updated);
+      setNodeName(updated.nodeName);
+      setCollectorEnabled(updated.collectorEnabled);
+      setCollectLimits(updated.collectLimits);
+      setHubEnabled(updated.hubEnabled);
+      setHubName(updated.hubName ?? '');
+      setHubListen(updated.hubListen || '0.0.0.0:17321');
+      setHubIngestToken('');
+      setHubReadToken('');
+      setHubUpdateToken('');
+      setClearHubUpdateToken(false);
+      setUpstreamEnabled(!!updated.upstreamEnabled);
+      setDisplayEnabled(!!updated.displayEnabled);
+      setDisplaySource(updated.displaySource === 'Local' ? 'Local' : 'Hub');
+      setDone(true);
+      onSaved(updated);
+    } catch {
+      // Keep user input intact; save.error renders via ErrorNotice.
+    }
+  }
+
+  return <>
+    <fieldset disabled={save.isPending}>
+      <div className={styles.fields}>
+        <TextInput label="Node name" value={nodeName} error={fields.nodeName}
+          onChange={event => markEdited(setNodeName)(event.currentTarget.value)} />
+        <label className={styles.toggle}>
+          <span>Collector<small>Collect usage on this device.</small></span>
+          <SwitchButton role="switch" label="Collector" checked={collectorEnabled ? 'true' : 'false'}
+            disabled={isAgent && !saved.hubEnabled}
+            onClick={() => markEdited(setCollectorEnabled)(!collectorEnabled)} />
+        </label>
+        {collectorEnabled && <label className={styles.toggle}>
+          <span>Collect limits<small>Poll provider usage limits on this device.</small></span>
+          <SwitchButton role="switch" label="Collect limits" checked={collectLimits ? 'true' : 'false'}
+            onClick={() => markEdited(setCollectLimits)(!collectLimits)} />
+        </label>}
+        {isAgent ? <div className={styles.connection}>
+          <Text size="xs" c="dimmed">
+            {saved.hubEnabled
+              ? 'This agent runs a Hub. Hub listen address, tokens, upstream link, and remote permission are managed in its config file.'
+              : 'Upstream link, tokens, and remote permission are managed in this agent config file.'}
+          </Text>
+        </div> : <>
+          <label className={styles.toggle}>
+            <span>Hub<small>Accept usage from other devices.</small></span>
+            <SwitchButton role="switch" label="Hub" checked={hubEnabled ? 'true' : 'false'}
+              onClick={() => markEdited(setHubEnabled)(!hubEnabled)} />
+          </label>
+          <div className={styles.connection}>
+            <label className={styles.toggle}>
+              <span>Usage upload<small>{active ? 'Send usage to its parent Hub.' : 'Enable Collector or Hub first.'}</small></span>
+              <SwitchButton role="switch" label="Usage upload" checked={effectiveUpstream ? 'true' : 'false'}
+                disabled={!active} onClick={() => markEdited(setUpstreamEnabled)(!upstreamEnabled)} />
+            </label>
+            {fields.upstreamEnabled && <Text size="xs" c="red">{fields.upstreamEnabled}</Text>}
+            <Text size="xs" c="dimmed">Parent Hub URL and tokens can only be changed on the device itself.</Text>
+          </div>
+          <div className={styles.connection}>
+            <label className={styles.toggle}>
+              <span>Display<small>{canDisplay
+                ? (effectiveDisplay ? 'Showing usage from ' : 'Show usage from ') +
+                  (targetDisplaySource === 'Hub' ? 'Upstream Hub.' : hubEnabled ? 'This Hub.' : 'Local Collector.')
+                : 'Enable Collector or Hub first.'}</small></span>
+              <SwitchButton role="switch" label="Display" checked={effectiveDisplay ? 'true' : 'false'}
+                disabled={!canDisplay} onClick={() => markEdited(setDisplayEnabled)(!displayEnabled)} />
+            </label>
+            {effectiveDisplay && hubEnabled && canDisplayUpstream && <div>
+              <span className={styles.sourceLabel}>Display source</span>
+              <SegmentedControl fullWidth aria-label="Display source" value={displaySource}
+                data={[{ value: 'Local', label: 'This Hub' }, { value: 'Hub', label: 'Upstream Hub' }]}
+                onChange={value => markEdited(setDisplaySource)(value === 'Local' ? 'Local' : 'Hub')} />
+            </div>}
+          </div>
+          {!keepsParentLink && <Text size="xs" c="yellow">
+            Keep Usage upload or Upstream Hub display enabled so this device stays connected to its parent Hub.
+          </Text>}
+          {hubEnabled && <details className={styles.advanced} open={hubError}>
+            <summary>Advanced settings</summary>
+            <TextInput label="Hub name" description="Leave blank to use the node name." value={hubName}
+              placeholder={nodeName || saved.nodeName} error={fields.hubName}
+              onChange={event => markEdited(setHubName)(event.currentTarget.value)} />
+            <TextInput label="Listen address" placeholder="0.0.0.0:17321" value={hubListen} error={fields.hubListen}
+              onChange={event => markEdited(setHubListen)(event.currentTarget.value)} />
+            <TokenField label="Hub ingest token" isSet={saved.hubIngestTokenSet}
+              value={hubIngestToken} error={fields.hubIngestToken} onChange={markEdited(setHubIngestToken)} />
+            <TokenField label="Hub read token" isSet={saved.hubReadTokenSet}
+              value={hubReadToken} error={fields.hubReadToken} onChange={markEdited(setHubReadToken)} />
+            {!clearHubUpdateToken && <TokenField label="Hub update token" isSet={saved.hubUpdateTokenSet}
+              value={hubUpdateToken} error={fields.hubUpdateToken} onChange={markEdited(setHubUpdateToken)} />}
+            {saved.hubUpdateTokenSet && <Button size="compact-xs" variant="subtle" onClick={() => {
+              markEdited(setHubUpdateToken)(''); markEdited(setClearHubUpdateToken)(!clearHubUpdateToken);
+            }}>{clearHubUpdateToken ? 'Undo removal' : 'Remove Hub update token'}</Button>}
+          </details>}
+        </>}
+        <Button variant="light" onClick={onBack}>Back to this PC</Button>
+      </div>
+    </fieldset>
+    <div className={styles.save}>
+      <ErrorNotice error={save.error} />
+      <Group justify="space-between" gap="xs">
+        <span role="status">{dirty ? 'Unsaved changes' : done && 'Saved.'}</span>
+        <Button loading={save.isPending} onClick={() => void submit()}>Save</Button>
+      </Group>
+    </div>
+  </>;
+}
+
+function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
+  node: GraphNode;
+  fleetStatus?: RemoteConfigStatus;
+  onPreview: (preview: RemotePreview | null) => void;
+  onSaved: (view: RemoteConfigView) => void;
+  onBack: () => void;
+}) {
+  const blocked = remoteBlockReason(node, fleetStatus);
+  const targetId = node.remote?.id ?? node.targetId;
+  const instance = node.remote?.instance ?? '';
+  const query = useRemoteConfig(targetId, instance, !blocked && !!targetId);
+
+  if (blocked) {
+    return <div className={styles.fields}>
+      <Badge variant="light" color={blocked.badge === 'Offline' ? 'gray' : 'yellow'} w="fit-content">{blocked.badge}</Badge>
+      <Text size="sm">{blocked.message}</Text>
+      <Button variant="light" onClick={onBack}>Back to this PC</Button>
+    </div>;
+  }
+  if (query.isPending) {
+    return <div className={styles.fields}>
+      <Text size="sm" c="dimmed">Loading device settings…</Text>
+      <Button variant="light" onClick={onBack}>Back to this PC</Button>
+    </div>;
+  }
+  if (query.isError || !query.data) {
+    return <div className={styles.fields}>
+      <ErrorNotice error={query.error} />
+      <Group gap="xs">
+        <Button variant="light" onClick={() => void query.refetch()}>Retry</Button>
+        <Button variant="subtle" onClick={onBack}>Back to this PC</Button>
+      </Group>
+    </div>;
+  }
+  return <RemoteEditor
+    key={query.data.targetId + ':' + query.data.instance}
+    initial={query.data}
+    onPreview={onPreview}
+    onSaved={onSaved}
+    onBack={onBack}
+  />;
+}
+
 function Canvas({ draft }: { draft: Draft }) {
   const query = useConnection(draft.saved.generation, true);
+  const fleetQuery = useRemoteConfigStatus(true);
   const data = !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
-  const [selected, select] = useState<EditTarget>('pc');
-  const graph = connectionGraph(draft, data);
+  const [selectedId, setSelectedId] = useState<string>('pc');
+  const [hubTab, setHubTab] = useState<'connection' | 'device'>('connection');
+  const [remotePreview, setRemotePreview] = useState<RemotePreview | null>(null);
+  const [savedRemotes, setSavedRemotes] = useState<Record<string, RemotePreview>>({});
+
+  const overrides = useMemo(() => {
+    if (!remotePreview) return savedRemotes;
+    return { ...savedRemotes, [remotePreview.targetId]: remotePreview };
+  }, [savedRemotes, remotePreview]);
+
+  const graph = connectionGraph(draft, data, fleetQuery.data, overrides);
   const pc = graph.nodes.find(node => node.local)!;
-  const upstream = graph.nodes.find(node => node.edit === 'read');
-  const active = selected === 'read' && upstream ? upstream : pc;
+  const active = graph.nodes.find(node => node.id === selectedId) ?? pc;
+  const isUpstreamRoot = active.id === 'root';
+  const showRemote = !active.local && (!isUpstreamRoot || hubTab === 'device');
   const error = draft.errorFor('connection');
   useEffect(() => {
-    if (error && Object.keys(draft.fields).some(key => /^roles\.(node|hub)/.test(key))) select('pc');
+    if (error && Object.keys(draft.fields).some(key => /^roles\.(node|hub)/.test(key))) setSelectedId('pc');
   }, [error, draft.fields]);
+
+  function selectNode(node: GraphNode) {
+    setSelectedId(node.id);
+    if (node.id === 'root') setHubTab('connection');
+  }
+
+  function handleRemoteSaved(view: RemoteConfigView) {
+    setSavedRemotes(prev => ({
+      ...prev,
+      [view.targetId]: {
+        targetId: view.targetId,
+        nodeName: view.nodeName,
+        collectorEnabled: view.collectorEnabled,
+        hubEnabled: view.hubEnabled,
+        upstreamEnabled: view.upstreamEnabled,
+        displayEnabled: view.displayEnabled,
+        displaySource: view.displaySource,
+      },
+    }));
+  }
+
+  const isPreview = draft.connectionDirty || remotePreview !== null;
   const header = <>
     <h2>Connection settings</h2>
-    <span>{draft.connectionDirty ? 'Preview' : data?.readOK === false && data.todayTokens != null
+    <span>{isPreview ? 'Preview' : data?.readOK === false && data.todayTokens != null
       ? 'Today · Last known usage' : 'Today · Tokens'}</span>
     <span className={flow.hint}>Scroll to zoom · Drag to pan</span>
     <ReplayFlow map={map} />
   </>;
+
+  const inspectorLabel = active.local ? 'This PC' : showRemote ? 'Remote device' : 'Hub connection';
+  const panelSubtitle = active.local
+    ? 'This PC'
+    : !showRemote
+      ? 'Hub connection'
+      : active.remote?.kind === 'agent'
+        ? (active.roles.Hub !== undefined ? 'Hub agent' : 'Remote agent')
+        : 'Remote device';
+
   return <section className={flow.flow + ' ' + styles.canvas} aria-label="Connection settings">
     <div className={styles.layout}>
       <div className={styles.diagram}>
         <div ref={map} className={flow.map + ' ' + styles.map}>
-          <NetworkMap key={draft.saved.source} graph={graph} onEdit={select} selected={active.id}
-            header={header} preview={draft.connectionDirty} />
+          <NetworkMap key={draft.saved.source} graph={graph} onSelect={selectNode} selected={active.id}
+            header={header} preview={isPreview} />
         </div>
         <ConnectionStatus draft={draft} data={data} failed={query.isError} />
       </div>
-      <aside className={styles.inspector} aria-label={active.local ? 'This PC' : 'Hub connection'}>
+      <aside className={styles.inspector} aria-label={inspectorLabel}>
         <div className={styles.panelHeader}>
-          <small>{active.local ? 'This PC' : 'Hub connection'}</small><h3>{active.title}</h3>
+          <small>{panelSubtitle}</small><h3>{active.title}</h3>
+          {isUpstreamRoot && <SegmentedControl fullWidth size="xs" mt="xs" aria-label="Hub inspector mode"
+            value={hubTab}
+            data={[
+              { value: 'connection', label: "This PC's connection" },
+              { value: 'device', label: 'Device settings' },
+            ]}
+            onChange={value => setHubTab(value === 'device' ? 'device' : 'connection')} />}
         </div>
-        <fieldset disabled={draft.saving}>
-          <div key={active.id} className={styles.fields}>
-            {active.local ? <LocalSettings draft={draft} title={pc.title} upstream={graph.upstreamName} />
-              : <>
-                {!draft.connectionDirty && draft.displayOffHint && !draft.hubEnabled && <Text size="sm">
-                  Display is off on this PC. The map only shows the upload route. {draft.displayOffHint}
-                </Text>}
-                <Invite key={String(draft.connectionDirty)} draft={draft} />
-                <details className={styles.advanced} open={!!error}>
-                  <summary>Connection details</summary>
-                  <Credentials draft={draft} />
-                </details>
-                <Button variant="light" onClick={() => select('pc')}>Back to this PC</Button></>}
+        {showRemote ? (
+          <RemoteInspector
+            key={active.id}
+            node={active}
+            fleetStatus={fleetQuery.data}
+            onPreview={setRemotePreview}
+            onSaved={handleRemoteSaved}
+            onBack={() => setSelectedId('pc')}
+          />
+        ) : <>
+          <fieldset disabled={draft.saving}>
+            <div key={active.id} className={styles.fields}>
+              {active.local ? <LocalSettings draft={draft} title={pc.title} upstream={graph.upstreamName} />
+                : <>
+                  {!draft.connectionDirty && draft.displayOffHint && !draft.hubEnabled && <Text size="sm">
+                    Display is off on this PC. The map only shows the upload route. {draft.displayOffHint}
+                  </Text>}
+                  <Invite key={String(draft.connectionDirty)} draft={draft} />
+                  <details className={styles.advanced} open={!!error}>
+                    <summary>Connection details</summary>
+                    <Credentials draft={draft} />
+                  </details>
+                  <Button variant="light" onClick={() => setSelectedId('pc')}>Back to this PC</Button></>}
+            </div>
+          </fieldset>
+          <div className={styles.save}>
+            <ErrorNotice error={error} />
+            <Group justify="space-between" gap="xs">
+              <span role="status">{draft.connectionDirty ? 'Unsaved changes' : draft.done && 'Saved.'}</span>
+              <Button loading={draft.saving} onClick={draft.submitConnection}>Save</Button>
+            </Group>
           </div>
-        </fieldset>
-        <div className={styles.save}>
-          <ErrorNotice error={error} />
-          <Group justify="space-between" gap="xs">
-            <span role="status">{draft.connectionDirty ? 'Unsaved changes' : draft.done && 'Saved.'}</span>
-            <Button loading={draft.saving} onClick={draft.submitConnection}>Save</Button>
-          </Group>
-        </div>
+        </>}
       </aside>
     </div>
   </section>;

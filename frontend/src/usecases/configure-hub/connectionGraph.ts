@@ -1,8 +1,19 @@
 import type { Connection, ConnectionDevice } from '@bindings/token-monitor-turzx/internal/usage/models';
+import type { RemoteConfigStatus, RemoteDevice } from '@bindings/token-monitor-turzx/internal/fleet/models';
 import type { Draft } from './SettingsDraft';
 
-export type EditTarget = 'pc' | 'read';
+export type EditTarget = 'pc' | 'read' | 'remote';
 export type Role = 'Hub' | 'Collector' | 'Display';
+
+export type RemotePreview = {
+  targetId: string;
+  nodeName: string;
+  collectorEnabled: boolean;
+  hubEnabled: boolean;
+  upstreamEnabled?: boolean;
+  displayEnabled?: boolean;
+  displaySource?: string;
+};
 
 export type GraphNode = {
   id: string;
@@ -10,6 +21,8 @@ export type GraphNode = {
   status?: string;
   local?: boolean;
   edit?: EditTarget;
+  targetId?: string;
+  remote?: RemoteDevice;
   roles: Partial<Record<Role, number | null>>;
   children: GraphNode[];
   x: number;
@@ -30,11 +43,31 @@ export const cardWidth = 206;
 const column = cardWidth + 86;
 export const cardHeight = (item: GraphNode) => 74 + 30 * Object.keys(item.roles).length;
 
-function node(id: string, title: string, edit?: EditTarget): GraphNode {
-  return { id, title, edit, roles: {}, children: [], x: 0, y: 0 };
+function node(id: string, title: string, edit?: EditTarget, targetId?: string): GraphNode {
+  return { id, title, edit, targetId, roles: {}, children: [], x: 0, y: 0 };
 }
 
-export function connectionGraph(draft: Draft, data?: Connection) {
+function matchRemote(item: GraphNode, devices: RemoteDevice[]): RemoteDevice | undefined {
+  if (!item.targetId) return undefined;
+  const exact = devices.find(d => d.id === item.targetId);
+  if (exact) return exact;
+  if (item.targetId.startsWith('node:')) {
+    const id = item.targetId.slice(5);
+    return devices.find(d => d.nodeId === id);
+  }
+  if (item.targetId.startsWith('hub:')) {
+    const id = item.targetId.slice(4);
+    return devices.find(d => d.hubId === id);
+  }
+  return undefined;
+}
+
+export function connectionGraph(
+  draft: Draft,
+  data?: Connection,
+  fleetStatus?: RemoteConfigStatus,
+  remoteOverrides?: Record<string, RemotePreview>,
+) {
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, displayEnabled: display } = draft;
   const stream = display && draft.source === 'Hub';
   const remote = stream && data?.source === 'Hub' && !draft.destinationChanged ? data : undefined;
@@ -47,7 +80,8 @@ export function connectionGraph(draft: Draft, data?: Connection) {
   const details = remote?.hubs?.[remote.hubId];
   const hostname = URL.canParse(draft.upstreamUrl) && new URL(draft.upstreamUrl).hostname;
   const upstreamName = remote?.hubName || details?.nodeName || hostname || 'Upstream Hub';
-  const upstream = send || stream ? node('root', details?.nodeName || upstreamName, 'read') : undefined;
+  const upstreamTargetId = remote?.hubId ? 'hub:' + remote.hubId : undefined;
+  const upstream = send || stream ? node('root', details?.nodeName || upstreamName, 'read', upstreamTargetId) : undefined;
   if (upstream) {
     upstream.roles.Hub = remote?.todayTokens ?? null;
     if (details?.collectorEnabled) upstream.roles.Collector = null;
@@ -89,7 +123,7 @@ export function connectionGraph(draft: Draft, data?: Connection) {
       let relay = hubs.get(path);
       if (!relay) {
         const info = data?.hubs?.[hop];
-        relay = node(path, info?.nodeName || info?.hubName || hop);
+        relay = node(path, info?.nodeName || info?.hubName || hop, undefined, 'hub:' + hop);
         relay.roles.Hub = 0;
         if (info?.collectorEnabled) relay.roles.Collector = null;
         if (info?.displaySource) displays.set(relay, info.displaySource);
@@ -103,7 +137,9 @@ export function connectionGraph(draft: Draft, data?: Connection) {
       parent = relay;
     }
     const hosted = device.hostedHubId && device.hostedHubId === (via[0] ?? (root === pc ? draft.hubId : remote?.hubId));
-    const item = hosted ? parent : node('device:' + device.nodeId, device.nodeName || device.nodeId);
+    const item = hosted
+      ? parent
+      : node('device:' + device.nodeId, device.nodeName || device.nodeId, undefined, 'node:' + device.nodeId);
     if (hosted && device.nodeName) item.title = device.nodeName;
     item.roles.Collector = device.todayTokens;
     if (item !== upstream) item.status = device.status;
@@ -133,6 +169,56 @@ export function connectionGraph(draft: Draft, data?: Connection) {
   for (const hub of hubs.values()) {
     if (hub.status === 'online') routes.get(hub)!.upload = true;
   }
+
+  // Attach remote management status and apply local previews or just-saved values.
+  const fleetDevices = fleetStatus?.devices ?? [];
+  const canManage = fleetStatus?.access === 'admin';
+  function decorate(item: GraphNode) {
+    if (!item.local) {
+      const info = matchRemote(item, fleetDevices);
+      if (info) {
+        item.remote = info;
+        if (!item.edit && canManage && info.state === 'ready') item.edit = 'remote';
+      }
+      const preview = item.targetId ? remoteOverrides?.[item.targetId] : undefined;
+      if (preview) {
+        if (preview.nodeName.trim()) item.title = preview.nodeName.trim();
+        if (preview.collectorEnabled) {
+          item.roles.Collector ??= null;
+        } else {
+          delete item.roles.Collector;
+        }
+        if (item.remote?.kind === 'desktop') {
+          if (preview.hubEnabled) {
+            item.roles.Hub ??= 0;
+          } else {
+            delete item.roles.Hub;
+          }
+          const route = routes.get(item);
+          if (route) {
+            const active = preview.collectorEnabled || preview.hubEnabled;
+            route.upload = active && preview.upstreamEnabled ? (item.status === 'online' ? true : null) : undefined;
+          }
+          if (preview.displayEnabled) {
+            if (preview.displaySource === 'Hub') {
+              if (route) route.stream = item.status === 'online' ? true : null;
+              item.roles.Display = route?.parent.roles.Hub ?? null;
+            } else {
+              if (route) route.stream = undefined;
+              item.roles.Display = item.roles.Hub ?? item.roles.Collector ?? null;
+            }
+          } else {
+            if (route) route.stream = undefined;
+            delete item.roles.Display;
+          }
+        }
+      }
+    }
+    for (const child of item.children) decorate(child);
+  }
+  decorate(pc);
+  if (upstream) decorate(upstream);
+
   const edges = [...routes.values()];
   if (upstream) {
     edges.push({
