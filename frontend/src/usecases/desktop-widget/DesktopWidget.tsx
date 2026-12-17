@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Events } from '@wailsio/runtime';
+import { Events, Window } from '@wailsio/runtime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Card, Group, Text } from '@mantine/core';
 import type { WidgetView as AnalyticsView } from '@bindings/token-monitor-turzx/internal/analytics/models';
@@ -30,12 +30,19 @@ function Chevron() {
   );
 }
 
-function OpenDashboard() {
-  return <button className={styles.expand} type="button" title="Open dashboard" aria-label="Open dashboard" onClick={openDashboard}>
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M5 19 19 5M8 5h11v11" />
-    </svg>
-  </button>;
+function WindowButtons() {
+  return <div className={styles.actions}>
+    <button className={styles.expand} type="button" title="Open dashboard" aria-label="Open dashboard" onClick={openDashboard}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M5 19 19 5M8 5h11v11" />
+      </svg>
+    </button>
+    <button className={styles.close} type="button" title="Close widget" aria-label="Close widget" onClick={() => void Window.Close()}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <path d="m6 6 12 12M18 6 6 18" />
+      </svg>
+    </button>
+  </div>;
 }
 
 const widgetViews: readonly { id: WidgetView; label: string }[] = [
@@ -98,7 +105,7 @@ function DragHeader({ tray, displayOff }: { tray?: TraySummary; displayOff: bool
         <span className={styles.statusDot} aria-hidden="true" />
         <span>{status}</span>
       </div>
-      <OpenDashboard />
+      <WindowButtons />
     </div>
   );
 }
@@ -330,10 +337,10 @@ export function DesktopWidget() {
 
   if (mode === 'theme') {
     return <Card withBorder padding="xs" className={styles.themeWidget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
-      <Group justify="space-between" mb={4} className={styles.themeHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
+      <Group justify="space-between" wrap="nowrap" gap={6} mb={4} className={styles.themeHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
         <Text size="xs" fw={600}>Token Dashboard</Text>
         <Badge size="xs" color="gray" variant="light" ml="auto">{hint ? 'Display off' : 'Theme'}</Badge>
-        <OpenDashboard />
+        <WindowButtons />
       </Group>
       {hint ? <EmptyState>{hint}</EmptyState> : preview ? (
         <img className={styles.themePreview} src={preview} alt="Desktop widget theme preview" />

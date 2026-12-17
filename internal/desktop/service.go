@@ -28,9 +28,39 @@ type Service struct {
 
 // Controls are never registered with Wails: they are composition-only callbacks.
 type Controls struct {
-	Ready    atomic.Bool
-	Approved atomic.Bool
-	Emit     func(string, any)
+	Ready            atomic.Bool
+	Approved         atomic.Bool
+	Emit             func(string, any)
+	Background       func() (BackgroundState, error)
+	SwitchBackground func(string) (BackgroundState, error)
+}
+
+// BackgroundState keeps the selected mode separate from the runtime's health.
+type BackgroundState struct {
+	Mode   string `json:"mode"`
+	Status string `json:"status"`
+}
+
+func (s *Service) GetBackground() (BackgroundState, error) {
+	if s.controls.Background == nil {
+		return BackgroundState{}, nil
+	}
+	return s.controls.Background()
+}
+
+func (s *Service) SwitchBackground(mode string) (BackgroundState, error) {
+	if s.info.Server || s.controls.SwitchBackground == nil {
+		return BackgroundState{}, fault.New("DESKTOP_ONLY", "Use the Windows desktop app to change the background mode.")
+	}
+	if mode != "service" && mode != "tray" {
+		return BackgroundState{}, fault.New("INVALID_MODE", "Select System tray or Windows service.")
+	}
+	done, err := s.state.Begin()
+	if err != nil {
+		return BackgroundState{}, err
+	}
+	defer done()
+	return s.controls.SwitchBackground(mode)
 }
 
 func New(info Info, state *appstate.State, controls *Controls, logger *slog.Logger) *Service {

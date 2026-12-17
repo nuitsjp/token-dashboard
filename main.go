@@ -319,11 +319,13 @@ func run() error {
 	}
 
 	var widgetMode string
+	var refreshMiniMenu func(bool)
 	syncWidgetWindow := func() {
 		if serverMode || app == nil {
 			return
 		}
 		wCfg := settings.WidgetSetting(settingsService)
+		refreshMiniMenu(wCfg.Enabled)
 		windowMu.Lock()
 		existing := widgetWin
 		windowMu.Unlock()
@@ -400,13 +402,24 @@ func run() error {
 		}
 		w.OnWindowEvent(events.Common.WindowDidMove, saveBounds)
 		w.OnWindowEvent(events.Common.WindowDidResize, saveBounds)
-		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
+		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if !controls.Approved.Load() {
+				if err := settings.SetWidgetEnabled(settingsService, false); err != nil {
+					logger.Warn("widget_close_failed")
+					e.Cancel()
+					return
+				}
+			}
 			windowMu.Lock()
 			if widgetWin == w {
 				widgetWin = nil
+				widgetOpen.Store(false)
 			}
 			windowMu.Unlock()
-			widgetOpen.Store(false)
+			if !controls.Approved.Load() {
+				emit("settings:changed", nil)
+				application.InvokeAsync(func() { refreshMiniMenu(false) })
+			}
 		})
 		windowMu.Lock()
 		widgetWin = w
@@ -526,8 +539,9 @@ func run() error {
 		})
 		menu := application.NewMenu()
 		update := menu.Add("").SetHidden(true)
-		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.Add("Open").OnClick(func(*application.Context) { application.InvokeSync(openWindow) })
+		mini := menu.AddCheckbox("Mini mode", settings.WidgetSetting(settingsService).Enabled)
+		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.AddSeparator()
 		exitApp := func(*application.Context) {
 			if err := state.PrepareExit(); err != nil {
@@ -538,7 +552,7 @@ func run() error {
 			controls.ApproveQuit()
 			app.Quit()
 		}
-		menu.Add("Exit").OnClick(exitApp)
+		exit := menu.Add("Exit").OnClick(exitApp)
 
 		openDashboard := func() { showMain("/dashboard") }
 		app.Event.On("widget:open-dashboard", func(*application.CustomEvent) {
@@ -550,7 +564,16 @@ func run() error {
 			application.InvokeSync(func() { showMain("/settings") })
 		})
 		widgetMenu.AddSeparator()
-		widgetMenu.Add("Exit").OnClick(exitApp)
+		widgetMenu.Add("Close widget").OnClick(func(*application.Context) {
+			application.InvokeSync(func() {
+				windowMu.Lock()
+				w := widgetWin
+				windowMu.Unlock()
+				if w != nil {
+					w.Close()
+				}
+			})
+		})
 		app.ContextMenu.Add("widget", widgetMenu)
 
 		sysTray := app.SystemTray.New()
@@ -559,6 +582,50 @@ func run() error {
 		sysTray.SetIcon(tray.RenderIconICO(initial))
 		sysTray.SetMenu(menu)
 		sysTray.OnClick(func() { application.InvokeSync(openWindow) })
+
+		refreshMiniMenu = func(enabled bool) {
+			mini.SetChecked(enabled)
+			sysTray.SetMenu(menu)
+		}
+		mini.OnClick(func(*application.Context) {
+			if err := settings.SetWidgetEnabled(settingsService, mini.Checked()); err != nil {
+				logger.Warn("widget_toggle_failed")
+				application.InvokeSync(func() { refreshMiniMenu(settings.WidgetSetting(settingsService).Enabled) })
+				return
+			}
+			settingsService.OnWidgetSaved()
+		})
+		if !production && os.Getenv("WAILS_BACKGROUND_PREVIEW") == "1" {
+			// Stage 3: only the mode controller is simulated. Never touch SCM or credentials.
+			var serviceMode, switching atomic.Bool
+			controls.Background = func() (desktop.BackgroundState, error) {
+				mode := "tray"
+				if serviceMode.Load() {
+					mode = "service"
+				}
+				if switching.Load() {
+					return desktop.BackgroundState{Mode: mode, Status: "switching"}, nil
+				}
+				return desktop.BackgroundState{Mode: mode, Status: "running"}, nil
+			}
+			controls.SwitchBackground = func(mode string) (desktop.BackgroundState, error) {
+				if !switching.CompareAndSwap(false, true) {
+					return desktop.BackgroundState{}, fault.New("BUSY", "A switch is in progress.")
+				}
+				time.Sleep(800 * time.Millisecond)
+				serviceMode.Store(mode == "service")
+				application.InvokeSync(func() {
+					if serviceMode.Load() {
+						exit.SetLabel("Exit desktop app")
+					} else {
+						exit.SetLabel("Exit")
+					}
+					sysTray.SetMenu(menu)
+				})
+				switching.Store(false)
+				return controls.Background()
+			}
+		}
 
 		// Wait for tray registration before changing the native icon.
 		watchTray := func() {

@@ -65,6 +65,14 @@
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
+### Windows の常駐方式の画面確認
+
+プロジェクト直下で環境構築後、`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev` を順に実行します。別のデスクトップ版が起動していない状態で、確認用 PowerShell に限って `WAILS_DATA_DIR` に専用ディレクトリの絶対パス、`WAILS_BACKGROUND_PREVIEW` に `1`、`WAILS_WEBVIEW_DEBUG_PORT` に空きポートを指定し、`.\bin\token-dashboard.exe --show` を起動します。
+
+開発版の常駐方式の取得・変更だけが固定応答になります。Windows サービスの登録、権限の変更、資格情報の入力はありません。Settings で両方式に切り替え、切り替え中と稼働中の表示、トレイの終了項目を確認します。Mini mode で両表示を試し、両ウィンドウをそれぞれ閉じてトレイから再表示します。画面は `http://wails.localhost/#/settings` と `http://wails.localhost/#/widget` です。トレイで終了し、確認用 PowerShell を閉じます。通常起動と配布版では固定応答を使いません。
+
+### 共通の実行環境
+
 作業ディレクトリはリポジトリのルートです。Go 1.25以上、Git、Rust（`rustup` と `cargo`）、`.nvmrc` と一致する Node.js、Python 3、WebView2 Runtime を用意します。Windows 版の初回ビルドには MSVC の C++ ビルドツールと、GitHub・Rust ツールチェーン・依存パッケージを取得できるネットワーク接続が必要です。tokscale は取得したソースの `rust-toolchain.toml` と `Cargo.lock` を使います。インストーラーの作成には NSIS 3.11以上も必要です。
 
 段階5の起動環境は [エージェント行動指針](../AGENTS.md) に従います。ゲージ配置の完成系監査では、インストール済みアプリを終了してから、保存済みの実 Hub 接続設定を監査用ディレクトリへ複製し、今回の変更を含むデスクトップアプリを起動します。
