@@ -18,6 +18,7 @@ import (
 // RolesView exposes the independent Collector / Built-in Hub / Upstream Link settings without secrets.
 type RolesView struct {
 	AllowRemoteUpdate      bool   `json:"allowRemoteUpdate"`
+	AllowRemoteConfig      bool   `json:"allowRemoteConfig"`
 	HubUpdateTokenSet      bool   `json:"hubUpdateTokenSet"`
 	UpstreamUpdateTokenSet bool   `json:"upstreamUpdateTokenSet"`
 	HubAddress             string `json:"hubAddress,omitempty"`
@@ -41,6 +42,7 @@ type RolesView struct {
 // RolesSave carries updated independent role settings. Empty tokens preserve saved values.
 type RolesSave struct {
 	AllowRemoteUpdate        bool   `json:"allowRemoteUpdate,omitempty"`
+	AllowRemoteConfig        bool   `json:"allowRemoteConfig,omitempty"`
 	HubUpdateToken           string `json:"hubUpdateToken,omitempty"`
 	ClearHubUpdateToken      bool   `json:"clearHubUpdateToken,omitempty"`
 	UpstreamUpdateToken      string `json:"upstreamUpdateToken,omitempty"`
@@ -65,6 +67,7 @@ type RolesSave struct {
 // RolesRuntime returns the decrypted role settings for backend runners only (never bound to Wails).
 type RolesRuntime struct {
 	AllowRemoteUpdate                              bool
+	AllowRemoteConfig                              bool
 	HubUpdateToken, UpstreamUpdateToken, UpdateURL string
 	DisplayEnabled                                 bool
 	CollectorEnabled                               bool
@@ -84,6 +87,7 @@ type RolesRuntime struct {
 
 type storedRoles struct {
 	AllowRemoteUpdate bool   `json:"allowRemoteUpdate,omitempty"`
+	AllowRemoteConfig bool   `json:"allowRemoteConfig,omitempty"`
 	DisplayEnabled    *bool  `json:"displayEnabled,omitempty"`
 	CollectorEnabled  *bool  `json:"collectorEnabled,omitempty"`
 	CollectLimits     *bool  `json:"collectLimits,omitempty"`
@@ -236,6 +240,7 @@ func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 	}
 	return RolesView{
 		AllowRemoteUpdate:      r.AllowRemoteUpdate,
+		AllowRemoteConfig:      r.AllowRemoteConfig,
 		HubUpdateTokenSet:      sec.HubUpdateToken != "",
 		UpstreamUpdateTokenSet: sec.UpstreamUpdateToken != "",
 		HubAddress:             address,
@@ -390,7 +395,7 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 		sec.UpstreamUpdateToken = t
 	}
 	sec.UpdateURL = ""
-	if target != "" && (req.AllowRemoteUpdate || sec.UpstreamUpdateToken != "") {
+	if target != "" && (req.AllowRemoteUpdate || req.AllowRemoteConfig || sec.UpstreamUpdateToken != "") {
 		if !hubwire.SecureURL(target) {
 			fields["roles.upstreamUpdateToken"] = "Use HTTPS or a loopback address for remote updates."
 		}
@@ -399,6 +404,7 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 
 	return storedRoles{
 		AllowRemoteUpdate: req.AllowRemoteUpdate && (target != "" || req.HubEnabled),
+		AllowRemoteConfig: req.AllowRemoteConfig && (target != "" || req.HubEnabled),
 		DisplayEnabled:    &req.DisplayEnabled,
 		CollectorEnabled:  &ce,
 		CollectLimits:     &cl,
@@ -431,6 +437,7 @@ func Roles(s *Service) (RolesRuntime, error) {
 	}
 	return RolesRuntime{
 		AllowRemoteUpdate:   v.AllowRemoteUpdate,
+		AllowRemoteConfig:   v.AllowRemoteConfig,
 		HubUpdateToken:      sec.HubUpdateToken,
 		UpstreamUpdateToken: sec.UpstreamUpdateToken,
 		UpdateURL:           sec.UpdateURL,

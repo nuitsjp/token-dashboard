@@ -63,3 +63,30 @@ func (s *Service) Start(ctx context.Context, plan string) error {
 	}
 	return nil
 }
+
+func (s *Service) RemoteConfigStatus() RemoteConfigStatus {
+	m := s.active.Load()
+	if m == nil {
+		return RemoteConfigStatus{Access: "local", Devices: []RemoteDevice{}}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.remoteConfigStatus()
+}
+
+func (s *Service) GetRemoteConfig(ctx context.Context, targetID, instance string) (RemoteConfigView, error) {
+	m := s.active.Load()
+	if m == nil {
+		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration requires an active Hub connection.")
+	}
+	return m.requestConfig(ctx, configGetType, configRequest{Target: targetID, Instance: instance})
+}
+
+func (s *Service) SaveRemoteConfig(ctx context.Context, req RemoteConfigSave) (RemoteConfigView, error) {
+	m := s.active.Load()
+	if m == nil {
+		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration requires an active Hub connection.")
+	}
+	saveReq := req
+	return m.requestConfig(ctx, configSetType, configRequest{Target: req.TargetID, Instance: req.Instance, Save: &saveReq})
+}

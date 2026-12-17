@@ -56,6 +56,7 @@ function useDraft(saved: View) {
   const [hubIngestToken, setHubIngestToken] = useState('');
   const [hubReadToken, setHubReadToken] = useState('');
   const [allowRemoteUpdate, setAllowRemoteUpdate] = useState(saved.roles?.allowRemoteUpdate ?? false);
+  const [allowRemoteConfig, setAllowRemoteConfig] = useState(saved.roles?.allowRemoteConfig ?? false);
   const [hubUpdateToken, setHubUpdateToken] = useState('');
   const [upstreamUpdateToken, setUpstreamUpdateToken] = useState('');
   const [clearHubUpdateToken, setClearHubUpdateToken] = useState(false);
@@ -88,6 +89,7 @@ function useDraft(saved: View) {
     hubReadToken !== '' || hubUpdateToken !== '' || upstreamUpdateToken !== '' ||
     clearHubUpdateToken || clearUpstreamUpdateToken ||
     allowRemoteUpdate !== (saved.roles?.allowRemoteUpdate ?? false) ||
+    allowRemoteConfig !== (saved.roles?.allowRemoteConfig ?? false) ||
     upstreamEnabled !== (saved.roles?.upstreamEnabled ?? false) ||
     (upstreamEnabled && (destinationChanged || upstreamToken !== '' || token !== ''));
 
@@ -123,6 +125,7 @@ function useDraft(saved: View) {
       upstreamUrl,
       upstreamToken: upstreamEnabled ? upstreamToken : '',
       allowRemoteUpdate: (hubEnabled || upstreamEnabled || readOnly) && allowRemoteUpdate,
+      allowRemoteConfig: (hubEnabled || upstreamEnabled || readOnly) && allowRemoteConfig,
       hubUpdateToken: hubEnabled ? hubUpdateToken : '',
       upstreamUpdateToken: upstreamEnabled || readOnly ? upstreamUpdateToken : '',
       clearHubUpdateToken, clearUpstreamUpdateToken,
@@ -146,6 +149,7 @@ function useDraft(saved: View) {
         setHubName(view.roles.hubName);
         setHubListen(view.roles.hubListen);
         setAllowRemoteUpdate(view.roles.allowRemoteUpdate);
+        setAllowRemoteConfig(view.roles.allowRemoteConfig);
         setUpstreamEnabled(view.roles.upstreamEnabled);
         setUpstreamUrl(view.roles.upstreamUrl || view.url);
       }
@@ -216,6 +220,7 @@ function useDraft(saved: View) {
     setHubIngestToken: edit(setHubIngestToken),
     setHubReadToken: edit(setHubReadToken),
     allowRemoteUpdate, setAllowRemoteUpdate: edit(setAllowRemoteUpdate),
+    allowRemoteConfig, setAllowRemoteConfig: edit(setAllowRemoteConfig),
     hubUpdateToken, setHubUpdateToken: edit(setHubUpdateToken),
     upstreamUpdateToken, setUpstreamUpdateToken: edit(setUpstreamUpdateToken),
     clearHubUpdateToken, setClearHubUpdateToken: edit(setClearHubUpdateToken),
@@ -226,6 +231,7 @@ function useDraft(saved: View) {
         setUpstreamToken('');
         setUpstreamUpdateToken('');
         setAllowRemoteUpdate(false);
+        setAllowRemoteConfig(false);
         setToken('');
       }
       setUpstreamUrl(value);
@@ -234,6 +240,7 @@ function useDraft(saved: View) {
       if (hubURL(info.address) !== hubURL(upstreamUrl)) {
         setUpstreamUpdateToken('');
         setAllowRemoteUpdate(false);
+        setAllowRemoteConfig(false);
       }
       setUpstreamUrl(info.address);
       setUpstreamToken(info.send);

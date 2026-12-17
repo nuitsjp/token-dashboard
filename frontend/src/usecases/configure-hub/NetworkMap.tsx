@@ -1,10 +1,10 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatTokens } from '../../features/analytics/metrics';
-import { cardHeight, cardWidth, type Edge, type EditTarget, type Role, type GraphNode, type connectionGraph } from './connectionGraph';
+import { cardHeight, cardWidth, type Edge, type Role, type GraphNode, type connectionGraph } from './connectionGraph';
 import styles from './ConnectionFlow.module.css';
 
-const actions = { pc: 'Edit this PC', read: 'Edit Hub connection' };
-type Edit = (target: EditTarget) => void;
+const actions = { pc: 'Edit this PC', read: 'Edit Hub connection' } as const;
+type SelectNode = (node: GraphNode) => void;
 
 const icons = {
   Hub: 'M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4',
@@ -21,13 +21,14 @@ function Icon({ name, size = 15 }: { name: keyof typeof icons; size?: number }) 
 }
 
 const roles: Role[] = ['Hub', 'Collector', 'Display'];
-function Card({ item, onEdit, selected }: { item: GraphNode; onEdit: Edit; selected?: string }) {
+function Card({ item, onSelect, selected }: { item: GraphNode; onSelect: SelectNode; selected?: string }) {
   const { title, status, edit, local } = item;
   const hub = item.roles.Hub !== undefined;
   const active = roles.filter(role => item.roles[role] !== undefined);
   const detail = [status, local && title !== 'This PC' && 'This PC'].filter(Boolean).join(' · ');
   const label = [title, detail, ...active.map(role => role + ' ' + (item.roles[role]?.toLocaleString('en-US') ?? '—'))]
     .filter(Boolean).join(' · ');
+  const action = edit === 'pc' || edit === 'read' ? actions[edit] : edit === 'remote' ? 'Edit ' + title : 'Inspect ' + title;
   const props = {
     'data-selected': selected === item.id || undefined,
     className: styles.node, 'data-kind': local ? 'pc' : hub ? 'hub' : 'device', 'data-status': status,
@@ -49,8 +50,8 @@ function Card({ item, onEdit, selected }: { item: GraphNode; onEdit: Edit; selec
       </span>;
     })}
   </>;
-  return edit ? <button type="button" {...props} aria-label={actions[edit]} aria-description={label}
-    onClick={() => onEdit(edit)}>{content}</button> : <div {...props}>{content}</div>;
+  return <button type="button" {...props} aria-label={action} aria-description={label}
+    onClick={() => onSelect(item)}>{content}</button>;
 }
 
 function Arrow({ id, color }: { id: string; color: string }) {
@@ -127,8 +128,8 @@ function zoom(view: View, factor: number, x: number, y: number, min: number) {
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-export function NetworkMap({ graph, onEdit, header, preview, selected }: {
-  graph: ReturnType<typeof connectionGraph>; onEdit: Edit; header: ReactNode; preview: boolean;
+export function NetworkMap({ graph, onSelect, header, preview, selected }: {
+  graph: ReturnType<typeof connectionGraph>; onSelect: SelectNode; header: ReactNode; preview: boolean;
   selected?: string;
 }) {
   const prefix = useId();
@@ -199,7 +200,7 @@ export function NetworkMap({ graph, onEdit, header, preview, selected }: {
           {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id}
             edge={edge} prefix={prefix} preview={preview} />)}
         </svg>
-        {graph.nodes.map(item => <Card key={item.id} item={item} onEdit={onEdit} selected={selected} />)}
+        {graph.nodes.map(item => <Card key={item.id} item={item} onSelect={onSelect} selected={selected} />)}
       </div>
     </div>
     {graph.edges.length > 0 && <Legend prefix={prefix} />}

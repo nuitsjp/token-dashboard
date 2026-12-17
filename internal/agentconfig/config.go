@@ -25,6 +25,7 @@ const (
 // Config represents the JSON configuration file of token-dashboard-agent.
 type Config struct {
 	AllowRemoteUpdate bool            `json:"allowRemoteUpdate"`
+	AllowRemoteConfig bool            `json:"allowRemoteConfig"`
 	HubID             string          `json:"hubId"`
 	NodeID            string          `json:"nodeId"`
 	NodeName          string          `json:"nodeName"`
@@ -181,7 +182,7 @@ func validate(cfg *Config) error {
 		if err != nil {
 			return err
 		}
-		if (cfg.AllowRemoteUpdate || cfg.Upstream.UpdateToken != "") && !hubwire.SecureURL(normalized) {
+		if (cfg.AllowRemoteUpdate || cfg.AllowRemoteConfig || cfg.Upstream.UpdateToken != "") && !hubwire.SecureURL(normalized) {
 			return errors.New("config: remote updates require HTTPS or loopback")
 		}
 		cfg.Upstream.URL = normalized

@@ -25,15 +25,20 @@ import (
 // Instance changes on every parent connection, so a reviewed target cannot
 // silently be replaced by a different session with the same configured ID.
 type Device struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Role      string `json:"role"`
-	Version   string `json:"version"`
-	Instance  string `json:"instance"`
-	Depth     int    `json:"depth"`
-	Enabled   bool   `json:"enabled"`
-	Supported bool   `json:"supported"`
-	State     string `json:"state"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Role            string `json:"role"`
+	Version         string `json:"version"`
+	Instance        string `json:"instance"`
+	Depth           int    `json:"depth"`
+	Enabled         bool   `json:"enabled"`
+	Supported       bool   `json:"supported"`
+	State           string `json:"state"`
+	NodeID          string `json:"nodeId,omitempty"`
+	HubID           string `json:"hubId,omitempty"`
+	ConfigEnabled   bool   `json:"configEnabled,omitempty"`
+	ConfigSupported bool   `json:"configSupported,omitempty"`
+	ConfigKind      string `json:"configKind,omitempty"`
 }
 
 type Job struct {
@@ -61,8 +66,10 @@ type Overview struct {
 
 type Config struct {
 	NodeID, HubID, Name, Version, Dir string
-	Parent, Agent, Allow              bool
+	Parent, Agent, Allow, AllowConfig bool
 	Install                           func(context.Context, string) error
+	GetConfig                         func() (RemoteConfigView, error)
+	SetConfig                         func(RemoteConfigSave) (RemoteConfigView, func(), error)
 	Store                             *hubstore.Store
 	Logger                            *slog.Logger
 }
@@ -75,6 +82,7 @@ type Manager struct {
 	parent          *Link
 	children        map[*Link][]Device
 	known           map[string]Device
+	pendingConfig   map[string]*pendingConfig
 	upstream        inventory
 	job             *Job
 	path            string
@@ -86,7 +94,18 @@ type Manager struct {
 }
 
 func New(ctx context.Context, cfg Config) *Manager {
-	self := Device{ID: "node:" + cfg.NodeID, Name: cfg.Name, Version: cfg.Version, Enabled: cfg.Allow, Supported: cfg.Install != nil, Instance: rand.Text(), Role: "Desktop"}
+	configKind := "desktop"
+	if cfg.Agent {
+		configKind = "agent"
+	}
+	self := Device{
+		ID: "node:" + cfg.NodeID, Name: cfg.Name, Version: cfg.Version,
+		Enabled: cfg.Allow, Supported: cfg.Install != nil,
+		Instance: rand.Text(), Role: "Desktop",
+		NodeID: cfg.NodeID, HubID: cfg.HubID,
+		ConfigEnabled: cfg.AllowConfig, ConfigSupported: cfg.GetConfig != nil && cfg.SetConfig != nil,
+		ConfigKind: configKind,
+	}
 	if cfg.Agent {
 		self.Role = "Agent"
 	}
@@ -102,7 +121,7 @@ func New(ctx context.Context, cfg Config) *Manager {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	m := &Manager{ctx: ctx, cfg: cfg, self: self, children: make(map[*Link][]Device), known: make(map[string]Device)}
+	m := &Manager{ctx: ctx, cfg: cfg, self: self, children: make(map[*Link][]Device), known: make(map[string]Device), pendingConfig: make(map[string]*pendingConfig)}
 	if !cfg.Parent && cfg.HubID != "" {
 		m.path = filepath.Join(cfg.Dir, "hub", "last-update.json")
 		m.restore()
@@ -131,10 +150,17 @@ func (m *Manager) remember(id, name, role string) {
 	if _, ok := m.known[id]; ok || m.self.ID == id {
 		return
 	}
+	kind, raw, _ := strings.Cut(id, ":")
 	if name == "" {
-		name = strings.SplitN(id, ":", 2)[1]
+		name = raw
 	}
-	m.known[id] = Device{ID: id, Name: name, Role: role, State: "offline"}
+	d := Device{ID: id, Name: name, Role: role, State: "offline"}
+	if kind == "hub" {
+		d.HubID = raw
+	} else if kind == "node" {
+		d.NodeID = raw
+	}
+	m.known[id] = d
 }
 
 func (m *Manager) connected() map[string]Device {
