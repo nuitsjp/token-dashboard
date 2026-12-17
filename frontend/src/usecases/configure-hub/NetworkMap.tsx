@@ -150,8 +150,10 @@ export function NetworkMap({ graph, onSelect, header, preview, selected, renderU
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const fit = size.width > 24 && size.height > 24 ?
+  const available = size.width > 24 && size.height > 24 ?
     Math.min(1.2, (size.width - 24) / graph.width, (size.height - 24) / graph.height) : 1;
+  // Keep scaled card edges on binary fractions to avoid subpixel clipping.
+  const fit = Math.floor(available * 256) / 256 || available;
   const min = Math.min(.25, fit);
   const view = useMemo(() => manual ?? {
     x: (size.width - graph.width * fit) / 2, y: (size.height - graph.height * fit) / 2, scale: fit,
