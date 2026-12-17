@@ -6,6 +6,8 @@
 
 ## 設定ファイル
 
+常駐方式は自端末の Windows サービスの登録と自動起動設定から、現在の稼働状態はサービス管理機能から取得します。`settings.json` に方式や稼働状態を保存しません。[常駐方式の切り替え](UCP-2.md#background-operation)で処理を引き継いだ側だけが、同じユーザーの設定ファイルと Hub 履歴に書き込みます。
+
 配置はユーザーごとの設定領域のアプリ ID 配下で、`%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` です。環境変数 `WAILS_DATA_DIR` を指定した場合は、そのディレクトリ直下に置きます。
 
 | キー | 型 | 必須 | 内容 |

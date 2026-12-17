@@ -42,9 +42,9 @@
 | [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 11 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 12 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [USBディスプレイの焼き付きを防ぐ](usecases/USBディスプレイの焼き付きを防ぐ/README.md) | 利用者 | TURZX の表示位置を少しずつずらし、席を離れている間は消灯して、焼き付き・残像を防ぐ | 13 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替えや、機種共通の離席の判定を、Settings画面で編集して保存する | 14 | [UCP-2](design/UCP-2.md) | 対象 |
+| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替え、機種共通の離席判定、自端末の常駐方式を Settings で設定する | 14 | [UCP-2](design/UCP-2.md)、[UCP-4](design/UCP-4.md) | 対象 |
 
-常駐（タスクトレイの基本操作、ウィンドウ開閉、終了）は独立したユースケースにせず、デスクトップ表示ユースケースの操作の一部として扱います。
+タスクトレイの基本操作、ウィンドウ開閉、終了はデスクトップ表示の操作に含め、方式ごとの動作は[このPCの常駐方式を切り替える](usecases/設定を編集する/scenarios/このPCの常駐方式を切り替える.md)に従います。
 
 <a id="design"></a>
 ## 4. 確認した事実
