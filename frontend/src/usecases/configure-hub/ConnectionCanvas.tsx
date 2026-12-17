@@ -243,8 +243,10 @@ function remoteBlockReason(node: GraphNode, status?: RemoteConfigStatus): { badg
   }
 }
 
-function RemoteEditor({ initial, onPreview, onSaved, onBack }: {
+function RemoteEditor({ initial, initialDone = false, onDirty, onPreview, onSaved, onBack }: {
   initial: RemoteConfigView;
+  initialDone?: boolean;
+  onDirty?: () => void;
   onPreview: (preview: RemotePreview | null) => void;
   onSaved: (view: RemoteConfigView) => void;
   onBack: () => void;
@@ -264,7 +266,7 @@ function RemoteEditor({ initial, onPreview, onSaved, onBack }: {
   const [upstreamEnabled, setUpstreamEnabled] = useState(!!initial.upstreamEnabled);
   const [displayEnabled, setDisplayEnabled] = useState(!!initial.displayEnabled);
   const [displaySource, setDisplaySource] = useState(initial.displaySource === 'Local' ? 'Local' : 'Hub');
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(initialDone);
 
   const isAgent = saved.kind === 'agent';
   const active = collectorEnabled || hubEnabled;
@@ -320,7 +322,7 @@ function RemoteEditor({ initial, onPreview, onSaved, onBack }: {
   const hubError = Object.keys(fields).some(key => key.startsWith('hub'));
 
   function markEdited<T>(setter: (v: T) => void) {
-    return (value: T) => { setter(value); setDone(false); };
+    return (value: T) => { setter(value); setDone(false); onDirty?.(); };
   }
 
   async function submit() {
@@ -458,6 +460,7 @@ function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
   onSaved: (view: RemoteConfigView) => void;
   onBack: () => void;
 }) {
+  const [justSaved, setJustSaved] = useState(false);
   const blocked = remoteBlockReason(node, fleetStatus);
   const targetId = node.remote?.id ?? node.targetId;
   const instance = node.remote?.instance ?? '';
@@ -488,8 +491,10 @@ function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
   return <RemoteEditor
     key={query.data.targetId + ':' + query.data.instance}
     initial={query.data}
+    initialDone={justSaved}
+    onDirty={() => setJustSaved(false)}
     onPreview={onPreview}
-    onSaved={onSaved}
+    onSaved={view => { setJustSaved(true); onSaved(view); }}
     onBack={onBack}
   />;
 }
