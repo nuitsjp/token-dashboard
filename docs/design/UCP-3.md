@@ -4,7 +4,7 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
-| 更新区画 | この PC への適用と全体の確認を分け、対象と除外理由、進捗・結果、再検証の失敗を表示する | `frontend/src/usecases/update-app/UpdateApp.tsx` |
+| 更新区画 | 左下でこの PC の版と更新確認・適用・失敗を表示する。上部で全体の対象と除外理由、進捗・結果を表示する | `frontend/src/usecases/update-app/UpdateFooter.tsx`、 `frontend/src/usecases/update-app/UpdateApp.tsx` |
 | 機能アクセス | 本体の更新サービスから状態を取得し、状態変化の通知を画面の状態へ反映する。適用を呼び出す | `frontend/src/features/updates/queries.ts` |
 | 更新サービス | 起動時と6時間ごとに更新情報を取得して署名・対象・版を検証し、新版ならインストーラーを取得してサイズとハッシュを検証して置く。検証済みの版は画面・トレイ・Windows 通知で知らせる。同じ常駐期間中、同一版の再通知と検証済みファイルの再取得を避ける。適用時に再検証し、インストーラーを起動して終了を承認する。タスクトレイのメニュー項目は `main.go` が出し入れする | `internal/updates/service.go`、`internal/updates/manifest.go`、`internal/updates/install_windows.go`、`main.go` |
 | 単独更新・全体更新 | 現在の接続と確認済みの対象を照合し、最上位 Hub が指示と結果を管理する | `internal/fleet/`、`internal/hubwire/`、`internal/hubserver/`、`internal/hubupstream/` |
@@ -29,7 +29,7 @@ sequenceDiagram
   S->>S: サイズとハッシュを検証し、データ領域に置く
   S-->>Q: 検証完了を画面、タスクトレイ、Windows 通知に反映
   Q-->>UI: 版番号と適用ボタンを表示
-  User->>UI: Update this PC
+  User->>UI: Update to v0.2.0
   UI->>Q: 適用
   Q->>S: Apply
   S->>S: サイズとハッシュを再検証

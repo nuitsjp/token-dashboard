@@ -15,6 +15,7 @@ type DisplayChange = {
   cycleSeconds?: number;
   serviceCycleSeconds?: number;
   awayMinutes?: number;
+  screenProtection?: boolean;
   presentation?: Presentation;
   widget?: WidgetConfig;
   notifications?: NotificationConfig;
@@ -174,6 +175,7 @@ function useDraft(saved: View) {
         limitStyle: change.style ?? saved.limitStyle,
         cycle: change.cycle ?? saved.cycle, cycleSeconds: change.cycleSeconds ?? saved.cycleSeconds,
         serviceCycleSeconds: change.serviceCycleSeconds ?? saved.serviceCycleSeconds,
+        screenProtection: change.screenProtection,
         awayMinutes: change.awayMinutes ?? saved.awayMinutes,
         presentation: change.presentation ?? saved.presentation,
         widget: change.widget,
@@ -200,7 +202,7 @@ function useDraft(saved: View) {
     void applyDisplay({ presentation });
   }
 
-  const currentWidget: WidgetConfig = pending.widget ?? saved.widget ?? { enabled: false, mode: 'compact', view: 'limits' };
+  const currentWidget: WidgetConfig = pending.widget ?? saved.widget ?? { enabled: false, view: 'limits' };
   const currentNotifications: NotificationConfig = pending.notifications ?? saved.notifications ?? {
     enabled: true, limitWarnPercent: 20, limitCriticalPercent: 5, notifyReset: true, soundEnabled: false, dailyCostLimitUsd: 0, nodeOfflineMinutes: 10,
   };
@@ -264,6 +266,8 @@ function useDraft(saved: View) {
     setCycle: (cycle: boolean) => void applyDisplay({ cycle }),
     setCycleSeconds: (cycleSeconds: number) => void applyDisplay({ cycleSeconds }),
     setServiceCycleSeconds: (serviceCycleSeconds: number) => void applyDisplay({ serviceCycleSeconds }),
+    screenProtection: pending.screenProtection ?? saved.screenProtection,
+    setScreenProtection: (screenProtection: boolean) => void applyDisplay({ screenProtection }),
     setAwayMinutes: (awayMinutes: number) => void applyDisplay({ awayMinutes }),
     setWidget: (change: Partial<WidgetConfig>) => applyDisplay({ widget: { ...currentWidget, ...change } }),
     setNotifications: (change: Partial<NotificationConfig>) => void applyDisplay({ notifications: { ...currentNotifications, ...change } }),

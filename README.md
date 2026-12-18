@@ -73,7 +73,7 @@ USB ディスプレイを接続しなくても利用できます。**Dashboard**
 - **Devices** で端末名を押すと、選んだ端末の集計、利用枠、ツール別・モデル別の内訳が表示されます。**Clear filters** で全体に戻れます。
 - **Daily usage** ではツールと指標を選び、7日・30日・90日の推移を比較できます。下のカレンダーでは過去の期間にも移動できます。
 
-**Desktop Widget → Show desktop widget** をオンにすると、メイン画面を閉じても小さなウィンドウが最前面に残ります。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。**Desktop Widget** の **Widget mode** では TURZX と同じ画像を表示する **Theme preview** を選べます。
+**Desktop Widget → Show desktop widget** をオンにすると、メイン画面を閉じても小さなウィンドウが最前面に残ります。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。
 
 ![縮小表示で今日の利用量と残量を確認する例](docs/images/dashboard-mini.png)
 

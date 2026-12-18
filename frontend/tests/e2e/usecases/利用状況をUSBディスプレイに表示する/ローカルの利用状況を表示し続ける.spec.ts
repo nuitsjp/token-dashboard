@@ -89,7 +89,6 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       server = await startServer(dataDir, 34121, env);
       tokscale = watchTokscale(server.pid);
       await page.goto(server.url);
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await page.getByRole('link', { name: 'Connection' }).click();
       await expect(page.getByRole('switch', { name: 'Collector', exact: true })).toHaveAttribute('aria-checked', 'true');

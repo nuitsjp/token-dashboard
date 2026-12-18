@@ -96,19 +96,21 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       expect(staged).toContain(join(dataDir, 'updates'));
     });
     await test.step('手順2', async () => {
-      // The window opened at startup shows the section without being reopened.
-      await waitFor('the update section', () => windowState(oldPid).text.includes('Version 0.2.0 is ready to install.'));
+      await waitFor('the automatic update notification', () => windowState(oldPid).names.includes('Update to v0.2.0'));
+      pressButton(oldPid, 'Check for updates');
+      await waitFor('the manual check result', () => windowState(oldPid).names.includes('Update to v0.2.0'));
     });
     await test.step('手順3', async () => {
       launch(installedExe, env);
       const window = windowState(oldPid);
       expect(window.title).toBe('Token Dashboard v0.1.0');
-      expect(window.text).toContain('Version 0.2.0 is ready to install.');
-      expect(window.names).toContain('Update this PC');
-      expect(window.names.indexOf('Update this PC')).toBeLessThan(window.names.lastIndexOf('Dashboard'));
+      expect(window.text).toContain('Version 0.1.0');
+      expect(window.names).toContain('Check for updates');
+      expect(window.names).toContain('Update to v0.2.0');
+      expect(window.names.indexOf('Update to v0.2.0')).toBeGreaterThan(window.names.indexOf('Check for updates'));
     });
     await test.step('手順4', async () => {
-      pressButton(oldPid, 'Update this PC');
+      pressButton(oldPid, 'Update to v0.2.0');
       await waitFor('the old version to exit', () => !appProcesses(installedExe).includes(oldPid));
     });
     await test.step('手順5', async () => {
@@ -116,13 +118,17 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       expect(installedVersion()).toBe('0.2.0');
       expect(shortcutID()).toBe(appID);
       expect(runKey()).toBe(`"${installedExe}"`);
-    });
-    await test.step('手順6', async () => {
+
       launch(installedExe, env);
       const window = windowState(appProcesses(installedExe)[0]);
       expect(window.title).toBe('Token Dashboard v0.2.0');
       expect(window.names.filter(name => name === 'Dashboard').length).toBeGreaterThanOrEqual(2);
-      expect(window.names).not.toContain('Update this PC');
+      expect(window.text).toContain('Version 0.2.0');
+      expect(window.names).not.toContain('Update to v0.2.0');
+      const pid = appProcesses(installedExe)[0];
+      await waitFor('the automatic check after restart', () => windowState(pid).text.includes('Up to date'));
+      pressButton(pid, 'Check for updates');
+      await waitFor('the latest version result', () => windowState(pid).text.includes('Up to date'));
     });
     await test.step('受け入れ条件', async () => {
       // The update kept the saved connection, and the same version is not staged again.

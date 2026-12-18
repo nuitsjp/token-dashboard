@@ -44,7 +44,6 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
   const preview = async () => {
     await page.getByRole('link', { name: 'USB Display' }).click();
     const src = (await page.getByRole('img', { name: 'Display preview' }).getAttribute('src')) ?? '';
-    await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
     return src;
   };
   const setAway = async (value: string) => { await away().fill(value); await away().press('Enter'); };
@@ -73,7 +72,6 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
       await expect.poll(preview).toContain('data:image/png');
-      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await drawing();
     });
     await test.step('手順1', async () => {
@@ -147,7 +145,6 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
       hub.send('snapshot', stats(40));
       page = await context.newPage();
       await page.goto(server.url);
-      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('3 min');
       await drawing();
       signal(server.pid, 'lock');
@@ -220,7 +217,6 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
     server = await startServer(dataDir, 34153, isolated.env, executable);
     await test.step('分岐条件', async () => {
       await page.goto(server!.url);
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(page.getByText('Pro', { exact: true })).toBeVisible();
       await expect(page.getByText('Plus', { exact: true })).toBeVisible();
       await expect.poll(() => frames.find(frame => frame.request.data.service)?.request.data.service?.key).toBeTruthy();
@@ -228,7 +224,6 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       await expect.poll(() => calls('graph --no-spinner')).toBeGreaterThan(0);
     });
     await test.step('手順1', async () => {
-      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('10 min');
       await expect(page.getByRole('switch', { name: 'Cycle', exact: true })).toHaveCount(0);
       expect(saved().cycleSeconds).toBe(50);
@@ -282,13 +277,11 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       await lock(); held = await preview(); frozenCount = frames.length;
       // The server has no USB output; actual black bytes and four orientations are checked in Go and on the desktop.
       for (const [label, id] of [
-        ['Gauges 3.5" Portrait', 'gauges-35-portrait'], ['Gauges 3.5" Landscape', 'gauges-35-landscape'],
-        ['Bars 3.5" Portrait', 'bars-35-portrait'], ['Bars 3.5" Landscape', 'bars-35-landscape'],
+        ['Gauges Portrait', 'gauges-35-portrait'], ['Gauges Landscape', 'gauges-35-landscape'],
+        ['Bars Portrait', 'bars-35-portrait'], ['Bars Landscape', 'bars-35-landscape'],
       ]) {
-        await page.getByRole('button', { name: 'Style', exact: true }).click();
         await page.getByRole('button', { name: label, exact: true }).click();
         await expect.poll(() => saved().limitStyle).toBe(id);
-        await page.getByRole('button', { name: 'Device', exact: true }).click();
         await page.getByRole('switch', { name: 'Rotate 180°', exact: true }).click();
         await expect.poll(() => page.getByRole('switch', { name: 'Rotate 180°', exact: true }).isEnabled()).toBe(true);
         expect(await preview()).toBe(held); expect(frames.length).toBe(frozenCount);
@@ -312,7 +305,6 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       frames.length = 0; watcher.reset();
       await page.reload();
       await expect.poll(() => frames.find(frame => frame.request.data.service)?.request.data.service?.key, { timeout: 15_000 }).toBe(initialKey);
-      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('3 min'); expect(readFileSync(settingsFile)).toEqual(persisted);
       await expect.poll(() => frames.at(-1)?.request.data.service?.key, { timeout: 7_000 }).not.toBe(initialKey);
     });

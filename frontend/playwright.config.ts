@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
-  testDir: './tests/e2e', fullyParallel: false, workers: 4, retries: 0,
+  // Concurrent native renderers can starve the timed USB preview checks on Windows runners.
+  testDir: './tests/e2e', fullyParallel: false, workers: process.env.CI ? 1 : 4, retries: 0,
   use: {
     baseURL: 'http://127.0.0.1:34115', ...devices['Desktop Chrome'], headless: true, trace: 'retain-on-failure',
     launchOptions: {

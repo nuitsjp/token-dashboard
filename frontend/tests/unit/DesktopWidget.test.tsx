@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DesktopWidget, normalizeWidgetView } from '../../src/usecases/desktop-widget/DesktopWidget';
 
 const mocks = vi.hoisted(() => {
   const settings = {
-    widget: { enabled: true, mode: 'compact', view: 'usage' },
+    widget: { enabled: true, view: 'usage' },
     displayOffHint: undefined as string | undefined,
   };
   const draft = {
@@ -52,11 +52,6 @@ vi.mock('../../src/features/analytics/queries', () => ({
   getWidget: () => ({ queryKey: ['analytics'], queryFn: () => Promise.resolve(mocks.analytics) }),
   subscribeAnalytics: () => () => {},
 }));
-vi.mock('../../src/features/display/queries', () => ({
-  getPreview: () => ({ queryKey: ['preview'], queryFn: () => Promise.resolve('preview') }),
-  previewKey: ['preview'],
-  subscribePreview: () => () => {},
-}));
 vi.mock('../../src/usecases/configure-hub/SettingsDraft', async () => {
   const { useState } = await import('react');
   return {
@@ -81,28 +76,24 @@ describe('DesktopWidget compact views', () => {
   afterEach(() => cleanup());
 
   beforeEach(() => {
-    mocks.settings.widget = { enabled: true, mode: 'compact', view: 'usage' };
+    mocks.settings.widget = { enabled: true, view: 'usage' };
     mocks.settings.displayOffHint = undefined;
     mocks.draft.widget = mocks.settings.widget;
     mocks.draft.setWidget.mockClear();
     mocks.emit.mockClear();
   });
 
-  it.each(['compact', 'theme'])('replaces cached %s data with the saved Display off instructions', async mode => {
-    mocks.settings.widget.mode = mode;
+  it('replaces cached data with the saved Display off instructions', async () => {
     const { rerender } = renderWidget();
-    if (mode === 'compact') await screen.findByText('$0.95');
-    else await screen.findByAltText('Desktop widget theme preview');
+    await screen.findByText('$0.95');
     mocks.settings.displayOffHint = 'Turn on Display in Connection.';
     rerender(<DesktopWidget />);
     expect(screen.getByText('Display off')).toBeVisible();
     expect(screen.getByText(mocks.settings.displayOffHint)).toBeVisible();
     expect(screen.queryByText(/waiting|\$0\.95/i)).not.toBeInTheDocument();
-    expect(screen.queryByAltText('Desktop widget theme preview')).not.toBeInTheDocument();
   });
 
-  it.each(['compact', 'theme'])('opens the dashboard from the arrow and background in %s mode', async mode => {
-    mocks.settings.widget.mode = mode;
+  it('opens the dashboard from the arrow and background', async () => {
     renderWidget();
     const open = await screen.findByRole('button', { name: 'Open dashboard' });
     expect(open).toHaveAttribute('title', 'Open dashboard');
@@ -111,7 +102,7 @@ describe('DesktopWidget compact views', () => {
     fireEvent.doubleClick(screen.getByLabelText('Desktop widget'));
     expect(mocks.emit).toHaveBeenCalledTimes(2);
     fireEvent.doubleClick(open);
-    if (mode === 'compact') fireEvent.doubleClick(screen.getByRole('combobox'));
+    fireEvent.doubleClick(screen.getByRole('combobox'));
     expect(mocks.emit).toHaveBeenCalledTimes(2);
     expect(mocks.draft.setWidget).not.toHaveBeenCalled();
   });
@@ -186,14 +177,6 @@ describe('DesktopWidget compact views', () => {
     fireEvent.change(select, { target: { value: 'devices' } });
     expect(select).toHaveValue('devices');
     expect(mocks.draft.setWidget).toHaveBeenLastCalledWith({ view: 'devices' });
-  });
-
-  it('retains the theme preview without exposing compact tabs', async () => {
-    mocks.settings.widget = { enabled: true, mode: 'theme', view: 'usage' };
-    renderWidget();
-
-    await waitFor(() => expect(screen.getByAltText('Desktop widget theme preview')).toBeVisible());
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 });
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Divider, Group, NumberInput, Select, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Card, Divider, Group, NumberInput, Select, Stack, Text } from '@mantine/core';
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { automatic, useSettingsDraft } from './SettingsDraft';
@@ -26,11 +26,6 @@ export function WidgetSettings() {
         <SwitchButton role="switch" label="Show desktop widget" checked={draft.widget.enabled ? 'true' : 'false'} disabled={draft.saving}
           onClick={() => draft.setWidget({ enabled: !draft.widget.enabled })} />
       </Row>
-      <Row title="Widget mode" hint="Compact metrics card or live TURZX theme preview">
-        <Select w={180} aria-label="Widget mode" data={[{ value: 'compact', label: 'Compact' }, { value: 'theme', label: 'Theme preview' }]}
-          value={draft.widget.mode || 'compact'} allowDeselect={false} disabled={draft.saving}
-          onChange={value => { if (value) draft.setWidget({ mode: value }); }} />
-      </Row>
     </Card>
     <ErrorNotice error={draft.errorFor('display')} />
   </Stack>;
@@ -48,7 +43,7 @@ export function DisplayInterval({ field }: { field: 'cycleSeconds' | 'serviceCyc
   const label = away ? 'Away time' : cycle ? 'Cycle time' : 'Page interval';
   const min = away ? 1 : 5;
   const max = away ? 240 : 3600;
-  const disabled = draft.saving || (cycle && !draft.cycle);
+  const disabled = draft.saving || (cycle && !draft.cycle) || (away && !draft.screenProtection);
   const save = away ? draft.setAwayMinutes : cycle ? draft.setCycleSeconds : draft.setServiceCycleSeconds;
   function commit(raw: string) {
     const input = raw.replace(/\s*(min|s)$/, '').trim();
@@ -62,14 +57,13 @@ export function DisplayInterval({ field }: { field: 'cycleSeconds' | 'serviceCyc
       <SwitchButton role="switch" label="Cycle" checked={draft.cycle ? 'true' : 'false'} disabled={draft.saving} onClick={() => draft.setCycle(!draft.cycle)} />
     </Group>}
     <Group justify="space-between">
-      <Text fw={600} c={disabled ? 'dimmed' : undefined}>{label}</Text>
-      <NumberInput w={110} aria-label={label} suffix={away ? ' min' : ' s'} min={min} max={max} step={1}
+      {!away && <Text fw={600} c={disabled ? 'dimmed' : undefined}>{label}</Text>}
+      <NumberInput w={away ? 90 : 110} aria-label={label} suffix={away ? ' min' : ' s'} min={min} max={max} step={1}
         clampBehavior="none" hideControls disabled={disabled}
         styles={{ input: { textAlign: 'right' } }} error={draft.fields[field]}
         value={text} onChange={setText} onBlur={e => commit(e.currentTarget.value)}
         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
     </Group>
-    {away && <Text size="sm" c="dimmed">Turn off the display after inactivity. Applies to all displays.</Text>}
     {field === 'serviceCycleSeconds' && <ErrorNotice error={draft.errorFor('service-interval')} />}
   </>;
 }
@@ -181,20 +175,21 @@ export function NotificationSettings() {
   </Stack>;
 }
 
-export function DisplaySettings() {
+export function DisplaySettings({ connected }: { connected: boolean }) {
   const draft = useSettingsDraft();
   if (!draft) return null;
   const displays = draft.saved.displays ?? [];
   const options = [
     { value: automatic, label: 'Automatic' },
-    ...displays.map(d => ({ value: d.deviceID, label: d.connected ? d.name : `${d.name} (Disconnected)` })),
+    ...displays.map(d => ({ value: d.deviceID, label: d.name })),
   ];
-  return <Stack gap={4} align="stretch">
-    <Group wrap="wrap" justify="space-between" gap="sm" maw="100%">
-      <Title order={5}>Output</Title>
-      <Select w={280} maw="100%" disabled={draft.saving} aria-label="Output device" data={options} value={draft.display} allowDeselect={false} error={draft.fields.displayID}
-        onChange={value => { if (value) draft.setDisplay(value); }} />
-    </Group>
-    {displays.length === 0 && <Text size="xs" c="dimmed">No TURZX display is connected.</Text>}
-  </Stack>;
+  return <Select w={302} maw="100%" disabled={draft.saving} aria-label="Output device"
+    leftSection={<Text size="xs" c={connected ? 'teal.3' : 'dimmed'}>● {connected ? 'Connected' : 'Disconnected'}</Text>}
+    renderOption={({ option }) => {
+      const device = displays.find(d => d.deviceID === option.value);
+      return <>{option.label}{device && !device.connected && ' (Disconnected)'}</>;
+    }}
+    leftSectionWidth={108} leftSectionPointerEvents="none"
+    data={options} value={draft.display} allowDeselect={false} error={draft.fields.displayID}
+    onChange={value => { if (value) draft.setDisplay(value); }} />;
 }

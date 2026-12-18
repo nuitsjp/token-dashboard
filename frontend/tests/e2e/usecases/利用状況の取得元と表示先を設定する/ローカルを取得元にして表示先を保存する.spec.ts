@@ -34,7 +34,6 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
   let selectedDevice = 'TURZX E2E 9.2-inch (Disconnected)';
   const open = async (name: 'Display' | 'Connection') => {
     await page.getByRole('link', { name }).click();
-    if (name === 'Display') await page.getByRole('button', { name: 'Device', exact: true }).click();
   };
   try {
     await test.step('開始条件', async () => {
@@ -56,7 +55,6 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
     await test.step('手順2', async () => {
       // The image checks read the Bars layout (the divider after Tokens).
       await open('Display');
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await open('Connection');
       await source.check();
@@ -71,7 +69,7 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await open('Display');
       await device.click();
       await page.getByRole('option', { name: selectedDevice, exact: true }).click();
-      await expect(device).toHaveValue(selectedDevice);
+      await expect(device).toHaveValue(selectedDevice.replace(/ \(Disconnected\)$/, ''));
       // The Display page has no Save button, and a saved choice shows no message.
       await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
       await expect(page.getByText('Saved.')).toHaveCount(0);
@@ -88,7 +86,7 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await open('Connection');
       await expect(source).toHaveAttribute('aria-checked', 'true');
       await open('Display');
-      await expect(device).toHaveValue(selectedDevice);
+      await expect(device).toHaveValue(selectedDevice.replace(/ \(Disconnected\)$/, ''));
     });
     await test.step('受け入れ条件', async () => {
       await open('Connection');
@@ -97,7 +95,7 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await expect(page.getByRole('heading', { name: 'Connection settings' })).toBeVisible();
       await open('Display');
       await expect.poll(() => divider(page), { timeout: 90_000 }).toEqual([42, 47, 58]);
-      await expect(page.getByRole('heading', { name: 'Output' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Output device' })).toBeVisible();
     });
   } finally {
     await server.stop();

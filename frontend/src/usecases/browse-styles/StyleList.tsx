@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Stack, Text } from '@mantine/core';
+import { Group, Stack, Text } from '@mantine/core';
 import { stylePreview, subscribePreview } from '../../features/display/queries';
 import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import { compiledStyles, loadStyleCatalog, type StyleDefinition } from '../../features/styles/catalog';
@@ -93,30 +93,47 @@ export function StyleList({ disabled }: { disabled: boolean }) {
   const selectedID = themed ? draft.style : draft.style.toLowerCase();
   const tile = (card: StyleDefinition & { builtin: boolean }) => {
     const selected = card.id === selectedID;
-    return <article key={card.id} aria-label={card.name}>
-      <button type="button" className="choose" aria-label={card.name} aria-pressed={selected}
+    const name = card.builtin ? card.name.replace(' 3.5"', '') : card.name;
+    return <article key={card.id} aria-label={name}>
+      <button type="button" className="choose" aria-label={name} aria-pressed={selected}
         disabled={!canUse(card) || draft.saving || disabled}
         onClick={() => !selected && draft.setStyle(themed ? card.id : card.name)}>
         <span className="thumb">
           {card.unavailable ? 'Style unavailable' : images[card.id]
-            ? <img src={images[card.id]} alt={card.name+' preview'}/>
+            ? <img src={images[card.id]} alt={name+' preview'}/>
             : failures[card.id] ?? 'No image yet.'}
         </span>
-        <strong>{card.name}</strong>
+        <strong>{name}</strong>
         <small><span>{card.builtin ? 'Built-in' : 'Custom'}</span>{selected && <b>In use</b>}</small>
       </button>
       {!card.builtin && <DeleteStyle style={card} active={selected}/>}
     </article>;
   }
-  const available = cards.filter(canUse);
-  const other = cards.filter(card => !canUse(card));
-  return <Stack gap="md">
+  const errors = <>
     <ErrorNotice error={catalog.error}/>
     {draft.fields.limitStyle && <Text c="red">{draft.fields.limitStyle}</Text>}
-    {available.length ? <div className="tiles" aria-label="Compatible styles" role="group">{available.map(tile)}</div> : <Text>No compatible styles</Text>}
-    {other.length > 0 && <details open>
-      <summary style={{ cursor: 'pointer', marginBottom: 12 }}>Other styles ({other.length})</summary>
-      <div className="tiles">{other.map(tile)}</div>
-    </details>}
+  </>;
+  const sizes = new Map(draft.saved.themes?.map(theme => [theme.id, Math.max(theme.width, theme.height)]));
+  const devices = [
+    { name: 'TURZX 3.5-inch', styles: cards.filter(card => sizes.get(card.id) === 480) },
+    { name: 'TURZX 9.2-inch', styles: cards.filter(card => sizes.get(card.id) === 1920) },
+  ];
+  const current = devices.filter(device => device.styles.some(canUse));
+  const unavailable = cards.filter(card => !devices.some(device => device.styles.includes(card)));
+  return <Stack gap="md">
+    {errors}
+    {current.map(({ name, styles }) => <Stack key={name} gap="xs">
+      <Group justify="space-between" gap="xs">
+        <Text component="h4" size="sm" fw={600}>{name} ({styles.length})</Text>
+        {current.length === 1 && <Text size="xs" fw={600} c="var(--dashboard-mint)">Current device</Text>}
+      </Group>
+      <div className="tiles" role="group" aria-label="Compatible styles">{styles.map(tile)}</div>
+    </Stack>)}
+    {devices.filter(device => !current.includes(device)).map(({ name, styles }) =>
+      <details key={name} className="device-styles">
+        <summary>{name} ({styles.length})</summary>
+        <div className="tiles" role="group" aria-label={name}>{styles.map(tile)}</div>
+      </details>)}
+    {unavailable.length > 0 && <div className="tiles">{unavailable.map(tile)}</div>}
   </Stack>;
 }

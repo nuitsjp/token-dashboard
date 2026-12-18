@@ -40,7 +40,7 @@ export function ServiceContent() {
         <Group gap="sm"><Text size="sm">Skip full 5h or missing limits</Text><SwitchButton role="switch" label="Skip full 5h or missing limits" checked={presentation.skipFull5h ? 'true' : 'false'} disabled={draft.saving} onClick={() => draft.setPresentation({ skipFull5h: !presentation.skipFull5h })} /></Group>
       </Group>
       <ErrorNotice error={services.error} />
-      <details>
+      <details open>
         <summary className={styles.summary}>Service content</summary>
         {draft.displayOffHint ? <Text size="sm" c="dimmed" mt="sm">Display is off on this PC.</Text>
           : services.data?.length ? <div className={styles.grid}>{services.data.map(service => <article key={service.id} className={styles.card} data-enabled={service.enabled} aria-label={`${service.id} content`}>

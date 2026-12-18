@@ -132,16 +132,17 @@ WindowsでE2Eを実行するときは、モニターを点灯させ、実行中�
 
 開発時に Playwright CLI からウィンドウを操作する場合は、環境変数 `WAILS_WEBVIEW_DEBUG_PORT` にポート番号を指定して起動し、`playwright-cli attach --cdp=http://127.0.0.1:<ポート番号>` で接続します。この環境変数は本番ビルドでは無視します。WebView2は起動時に非表示でも初期化されるため、ウィンドウを開く前から接続して画像生成を確認できます。画面のクリック操作を確認する場合は、先にウィンドウを開きます。
 
-### Localで離席消灯を確認する
+### Localのサンプルで画面と離席消灯を確認する
 
-`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs server`の順にビルドしてから、`node scripts/mock-away-local.mjs`を起動します。
-画面URLは`http://127.0.0.1:34127/`です。
-固定応答は外部tokscale CLI境界だけで供給し、設定保存、巡回、Canvas描画、Windows離席検知には本番処理を使います。
-一時設定とプロセスIDは起動時に表示します。
-巡回時間は既存の検証用短縮設定を使い、Cycle timeの50秒を実時間5秒として確認します。
-USB Display の Screen protection で Away timeを保存し、対象プロセスへのロック・復帰通知でプレビューの保持と最新ページからの巡回再開を確認します。
-Ctrl+Cで終了し、一時設定も削除します。
-検証用サーバーはUSB送信を行いません。
+`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs server` の順にビルドし、目的に応じて次のどちらかを起動します。
+どちらも外部の tokscale CLI の応答を固定し、設定は起動ごとに一時フォルダーへ保存します。起動時に保存先とプロセスIDを表示します。
+
+- 画面全体を確認するには `node scripts/mock-away-local.mjs --ui` を起動し、`http://127.0.0.1:34127/#/dashboard` を開きます。直近90日間の3ツールの利用量と利用枠を表示し、通常の時間間隔で巡回します。
+  この起動時だけ検証用サーバーに `WAILS_UI_MOCK=1` を渡して自動更新の確認を止めます。左下の確認と適用は画面内で再現し、インストーラーは起動しません。2.0.8 で `Update to v2.0.9` を押すと 2.0.9 と `Up to date` に変わります。再読み込みで元に戻ります。未確認と確認失敗の表示は URL の `#` の直前に `?update=idle` または `?update=failed` を入れて開きます。
+- 離席消灯を確認するには `node scripts/mock-away-local.mjs` を起動し、`http://127.0.0.1:34127/` を開きます。巡回時間は既存の検証用短縮設定を使い、Cycle timeの50秒を実時間5秒として確認します。
+  USB Display の Screen protection で Away time を保存し、対象プロセスへのロック・復帰通知でプレビューの保持と最新ページからの巡回再開を確認します。
+
+どちらも USB 送信は行いません。Ctrl+C で終了すると一時設定も削除します。
 
 ### 不適合スタイルの自動補正を実機で確認する
 

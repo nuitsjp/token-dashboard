@@ -170,12 +170,9 @@ test('このPCの常駐方式を切り替える @background', async () => {
     });
     await test.step('手順9', async () => {
       await page.getByRole('link', { name: 'Desktop Widget' }).click();
-      await page.getByRole('textbox', { name: 'Widget mode' }).click();
-      await page.getByRole('option', { name: 'Theme preview' }).click();
-      await expect.poll(() => saved().widget.mode).toBe('theme');
       await showWidget().click();
       widget = await app!.widget(page);
-      await expect(widget.getByRole('img', { name: 'Desktop widget theme preview' })).toBeVisible();
+      await expect(widget.getByRole('combobox', { name: 'Widget view' })).toBeVisible();
       await widget.getByRole('button', { name: 'Close widget' }).click();
       await expect(showWidget()).toHaveAttribute('aria-checked', 'false');
       native(app!.pid, 'Close main');
@@ -189,13 +186,12 @@ test('このPCの常駐方式を切り替える @background', async () => {
       await expect(page.getByLabel('All-time usage')).toContainText('455 tokens', { timeout: 20_000 });
       native(app!.pid, 'Mini mode');
       widget = await app!.widget(page);
-      await expect(widget.getByRole('img', { name: 'Desktop widget theme preview' })).toBeVisible();
+      await expect(widget.getByRole('combobox', { name: 'Widget view' })).toBeVisible();
       await page.getByRole('link', { name: 'Desktop Widget' }).click();
       await expect(showWidget()).toHaveAttribute('aria-checked', 'true');
     });
     await test.step('受け入れ条件', async () => {
       await page.getByRole('link', { name: 'Desktop Widget' }).click();
-      await expect(page.getByRole('textbox', { name: 'Widget mode' })).toHaveValue('Theme preview');
       await expect(showWidget()).toHaveAttribute('aria-checked', 'true');
       await page.getByRole('link', { name: 'Connection' }).click();
       await expect(page.getByText('Last send succeeded')).toBeVisible({ timeout: 20_000 });

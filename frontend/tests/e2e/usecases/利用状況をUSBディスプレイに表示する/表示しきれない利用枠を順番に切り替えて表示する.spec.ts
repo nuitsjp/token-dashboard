@@ -98,7 +98,6 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       hub.send('snapshot', stats());
       view = await context.newPage();
       await view.goto(server.url);
-      await view.getByRole('button', { name: 'Style', exact: true }).click();
       await view.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('bars');
       await expect.poll(() => shown(view)).toEqual(danger);
@@ -106,11 +105,9 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     await test.step('手順1', async () => {
       // The window of `page` reads the saved style again, as the one window of the app always has it.
       await page.goto(server.url);
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
-      await view.getByRole('button', { name: 'Content', exact: true }).click();
       const sw = (await cycle().boundingBox())!;
       const input = (await time().boundingBox())!;
-      expect(input.y).toBeGreaterThan(sw.y);
+      expect(input.x).toBeGreaterThan(sw.x);
       expect(await time().evaluate(e => getComputedStyle(e).textAlign)).toBe('right');
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('10 s');
@@ -128,9 +125,8 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       // The image is redrawn for the first page, which then stays.
       await expect.poll(() => shown(view)).toEqual(danger);
       await stays(danger, 1_500);
-      await view.getByRole('button', { name: 'Device', exact: true }).click();
-      await expect(view.getByRole('switch', { name: 'Cycle' })).toHaveCount(0);
-      await expect(view.getByRole('textbox', { name: 'Cycle time' })).toHaveCount(0);
+      await expect(view.getByRole('switch', { name: 'Cycle' })).toBeVisible();
+      await expect(view.getByRole('textbox', { name: 'Cycle time' })).toBeVisible();
     });
     await test.step('手順2', async () => {
       // Turning it on saves at once, with no Save button, and starts at the first page.
@@ -144,13 +140,13 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await expect.poll(() => shown(view)).toEqual(danger);
     });
     await test.step('手順3', async () => {
-      // With 10 seconds the server waits 1 second: the second page comes, and the first again after it.
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(normal);
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(danger);
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(normal);
+      // Sample faster than the one-second test cycle so polling cannot repeatedly miss a page.
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(normal);
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(danger);
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(normal);
       // Tokens do not move: the colour at a point of Today's tokens is the same on both pages.
       const left = await colourAt(view, [60, 90]);
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(danger);
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(danger);
       expect(await colourAt(view, [60, 90])).toEqual(left);
     });
     await test.step('手順4', async () => {
@@ -205,16 +201,14 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       view = await context.newPage();
       await view.goto(server.url);
       await page.goto(server.url);
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       await expect(time()).toHaveValue('5 s');
-      await expect.poll(() => shown(view), { timeout: 30_000 }).toEqual(normal);
-      await expect.poll(() => shown(view), { timeout: 30_000 }).toEqual(danger);
+      await expect.poll(() => shown(view), { timeout: 30_000, intervals: [150] }).toEqual(normal);
+      await expect.poll(() => shown(view), { timeout: 30_000, intervals: [150] }).toEqual(danger);
     });
     await test.step('受け入れ条件', async () => {
       // Gauges cycles too. With everything on one page nothing changes though Cycle is on, and the
       // other saved values stay as they were.
-      await view.getByRole('button', { name: 'Style', exact: true }).click();
       await view.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('gauges');
       expect(await changes(4_000)).toBeGreaterThanOrEqual(3);
