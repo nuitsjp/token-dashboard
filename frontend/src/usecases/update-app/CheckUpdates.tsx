@@ -16,6 +16,7 @@ export function CheckUpdates({ version }: { version: string }) {
         </svg>
       </ActionIcon>
     </Group>
-    {result && <Text size="xs" c={check.isError ? 'yellow' : 'dimmed'} role="status" mt={4}>{result}</Text>}
+    {/* The line is always present so the version above does not move when a result appears. */}
+    <Text size="xs" c={check.isError ? 'yellow' : 'dimmed'} role="status" mt={4} truncate title={result || undefined}>{result || '\u00a0'}</Text>
   </div>;
 }
