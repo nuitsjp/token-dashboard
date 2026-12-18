@@ -56,9 +56,13 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
     await test.step('手順1', async () => {
       await page.goto(state.app!.url);
       await page.getByRole('link', { name: 'Connection' }).click();
-      await expect(page.getByRole('button', { name: `Update to v${version}` })).toBeVisible();
+      const menu = page.getByRole('navigation', { name: 'Menu' });
+      const localUpdate = menu.getByRole('button', { name: `Update to v${version}` });
+      await expect(localUpdate).toBeEnabled();
+      await expect(page.getByRole('main').getByRole('button', { name: /^Update to v/ })).toHaveCount(0);
       await expect(review).toHaveCount(0);
       await page.getByRole('switch', { name: 'Usage upload' }).click();
+      await expect(localUpdate).toBeDisabled();
       await page.getByLabel('Hub URL', { exact: true }).fill(hub.url);
       await page.getByLabel('Read token', { exact: true }).fill(read);
       await page.getByLabel('Send token', { exact: true }).fill(ingest);
@@ -66,13 +70,13 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
       await page.getByLabel('Upstream update token', { exact: true }).fill(admin);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(review).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByRole('button', { name: `Update to v${version}` })).toBeVisible();
+      await expect(localUpdate).toBeEnabled();
       // The operator can still update the network after updating this PC.
       await state.app!.stop();
       state.app = await startServer(data, await freePort(), process.env, builds.after);
       await page.goto(state.app.url);
       await expect(review).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByRole('button', { name: `Update to v${version}` })).toHaveCount(0);
+      await expect(localUpdate).toHaveCount(0);
     });
     await test.step('手順2', async () => {
       await review.click();
