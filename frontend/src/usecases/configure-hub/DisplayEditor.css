@@ -16,12 +16,24 @@
   }
   .categories,
   .editor,
+  &.overview > .mantine-Card-root,
   .left > .mantine-Card-root {
     background: var(--dashboard-surface);
     border: 1px solid #303a47;
     border-radius: 14px;
     padding: 20px;
     min-width: 0;
+  }
+  &.overview .columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    margin-top: 20px;
+  }
+  &.overview .editor > .mantine-Stack-root > .mantine-Card-root {
+    min-height: 0;
+  }
+  &.overview .interval > .mantine-Group-root:only-child {
+    flex: 1;
   }
   .category {
     display: flex;
@@ -150,6 +162,7 @@
   }
 }
 @container (max-width: 850px) {
+  .usb.overview .columns,
   .usb .columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -158,6 +171,7 @@
   }
 }
 @container (max-width: 500px) {
+  .usb.overview > .mantine-Card-root,
   .usb .categories,
   .usb .editor {
     padding: 12px;

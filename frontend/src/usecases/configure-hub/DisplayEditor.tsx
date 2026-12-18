@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Group, Stack, Text, Title } from '@mantine/core';
+import { appInfo } from '../../features/application/queries';
+import { SwitchButton } from '../../shared/SwitchButton';
 import { getSettings } from '../../features/settings/queries';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { AddStyle } from '../add-style/AddStyle';
@@ -37,8 +39,22 @@ function icon(i: number) {
 }
 const groups = ['Device', 'Style', 'Content', 'Screen protection'];
 
+function ScreenProtection() {
+  const [enabled, setEnabled] = useState(() => sessionStorage.getItem('mock-screen-protection') !== 'off');
+  return <Group gap="xs" title="Turn off the display after inactivity">
+    <Text size="sm" fw={600}>Screen protection</Text>
+    <SwitchButton role="switch" label="Screen protection" checked={enabled ? 'true' : 'false'} disabled={false}
+      onClick={() => {
+        sessionStorage.setItem('mock-screen-protection', enabled ? 'off' : 'on');
+        setEnabled(!enabled);
+      }} />
+    <DisplayInterval field="awayMinutes" protection={enabled} />
+  </Group>;
+}
+
 export function DisplayEditor() {
   const draft = useSettingsDraft();
+  const info = useQuery(appInfo());
   const [tab, setTab] = useState('Style');
   const settings = useQuery({
     ...getSettings(),
@@ -54,6 +70,43 @@ export function DisplayEditor() {
       : devices.find((d) => d.deviceID === draft.display);
   const output = device?.name ?? (draft.display === automatic ? 'Automatic' : draft.display);
   const style = draft.saved.themes?.find((t) => t.id === draft.style)?.name ?? draft.style;
+  const interval = <DisplayInterval field={draft.serviceLayout ? 'serviceCycleSeconds' : 'cycleSeconds'} />;
+  const content = <>
+    <ServiceContent expanded={info.data?.uiMock} />
+    {info.data?.uiMock ? <Group className="interval" justify="space-between">{interval}</Group> : interval}
+    <UsageLimitSelect />
+  </>;
+  if (info.data?.uiMock) return (
+    <div className="usb overview">
+      <Group justify="space-between" mb="md">
+        <Title order={2}>USB Display</Title>
+        <Group gap="lg" maw="100%">
+          <ScreenProtection />
+          <DisplaySettings connected={!!device?.connected} />
+        </Group>
+      </Group>
+      <PresentationNotice />
+      <ErrorNotice error={draft.errorFor('display') ?? settings.error} />
+      <UsagePreview title="Preview" control={<>
+        <Text size="sm" c="dimmed" ml="auto">{style}</Text>
+        <DeviceOptions />
+      </>} />
+      <div className="columns">
+        <section className="editor" aria-label="Style">
+          <Stack gap="md">
+            <AddStyle heading={<Title order={3} size="h4">Style</Title>} />
+            <StyleList disabled={settings.isError} />
+          </Stack>
+        </section>
+        <section className="editor" aria-label="Content">
+          <Stack gap="md">
+            <Group mih={36}><Title order={3} size="h4">Content</Title></Group>
+            {content}
+          </Stack>
+        </section>
+      </div>
+    </div>
+  );
   const summaries = [
     output,
     style,
@@ -123,13 +176,7 @@ export function DisplayEditor() {
               </>
             )}
             {tab === 'Style' && <StyleList disabled={settings.isError} />}
-            {tab === 'Content' && (
-              <>
-                <ServiceContent />
-                <DisplayInterval field={draft.serviceLayout ? 'serviceCycleSeconds' : 'cycleSeconds'} />
-                <UsageLimitSelect />
-              </>
-            )}
+            {tab === 'Content' && content}
             {tab === 'Screen protection' && <DisplayInterval field="awayMinutes" />}
           </Stack>
         </section>
