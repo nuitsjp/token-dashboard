@@ -47,6 +47,9 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await page.getByRole('link', { name: 'Desktop Widget' }).click();
       const sw = page.getByRole('switch', { name: 'Show desktop widget' });
       await expect(sw).toHaveAttribute('aria-checked', 'false');
+    });
+    await test.step('手順2', async () => {
+      const sw = page.getByRole('switch', { name: 'Show desktop widget' });
       await sw.click();
       await expect(sw).toHaveAttribute('aria-checked', 'true');
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(true);
@@ -59,6 +62,8 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await expect(widget).toContainText('68%');
       await expect(widget.getByText('68%', { exact: true })).toBeInViewport({ ratio: 1 });
       expect(await widget.evaluate(el => el.getBoundingClientRect().height)).toBe(432);
+    });
+    await test.step('手順3', async () => {
       for (const [view, value] of [['Usage', '$0.95'], ['Limits', '68%'], ['Devices', 'Test Node']]) {
         await page.getByRole('combobox', { name: 'Widget view' }).selectOption(view.toLowerCase());
         await expect(page.getByRole('main')).toContainText(value);
@@ -78,31 +83,20 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await page.setViewportSize({ width: 1280, height: 720 });
     });
 
-    await test.step('手順2', async () => {
-      await page.goto(`${server.url}/#/desktop-widget`);
-      await page.getByRole('textbox', { name: 'Widget mode' }).click();
-      await page.getByRole('option', { name: 'Theme preview' }).click();
-      await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.mode).toBe('theme');
-
-      await page.goto(`${server.url}/#/widget`);
-      await page.setViewportSize({ width: 344, height: 192 });
-      await expect(page.getByRole('img', { name: 'Desktop widget theme preview' })).toBeVisible();
-      expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([344, 192]);
-      await page.setViewportSize({ width: 1280, height: 720 });
-    });
-
-    await test.step('手順3', async () => {
+    await test.step('手順4', async () => {
       await server.stop();
       server = await startServer(dataDir, 34183, shortIntervals);
       await page.goto(`${server.url}/#/desktop-widget`);
       await expect(page.getByRole('switch', { name: 'Show desktop widget' })).toHaveAttribute('aria-checked', 'true');
-      await expect(page.getByRole('textbox', { name: 'Widget mode' })).toHaveValue('Theme preview');
+      await expect(page.getByRole('region', { name: 'Desktop widget settings' }).getByRole('textbox')).toHaveCount(0);
     });
 
-    await test.step('受け入れ条件', async () => {
+    await test.step('手順5', async () => {
       const saved = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
-      expect(saved.widget).toEqual({ enabled: true, mode: 'theme', view: 'devices' });
+      expect(saved.widget).toEqual({ enabled: true, view: 'devices' });
       await page.getByRole('switch', { name: 'Show desktop widget' }).click();
+    });
+    await test.step('受け入れ条件', async () => {
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(false);
       await expect(page.getByRole('switch', { name: 'Show desktop widget' })).toHaveAttribute('aria-checked', 'false');
     });

@@ -332,7 +332,6 @@ func run() error {
 		w.Focus()
 	}
 
-	var widgetMode string
 	var refreshMiniMenu func(bool)
 	syncWidgetWindow := func() {
 		if serverMode || app == nil {
@@ -351,21 +350,11 @@ func run() error {
 		}
 		if existing != nil {
 			existing.SetAlwaysOnTop(!wCfg.Unpinned)
-		}
-		if existing != nil && widgetMode == wCfg.Mode {
 			return
 		}
-		widgetMode = wCfg.Mode
 		width, height := 296, 432
 		if wCfg.Width >= 264 && wCfg.Height >= 192 {
 			width, height = wCfg.Width, wCfg.Height
-		}
-		if wCfg.Mode == "theme" {
-			width, height = 344, 192
-		}
-		if existing != nil {
-			existing.SetSize(width, height)
-			return
 		}
 		opts := application.WebviewWindowOptions{
 			Title: "Token Dashboard Widget", Width: width, Height: height, URL: "/#/widget",

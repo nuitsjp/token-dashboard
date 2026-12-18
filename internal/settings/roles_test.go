@@ -17,7 +17,7 @@ func TestWidgetView(t *testing.T) {
 		t.Fatal("new widget should show limits")
 	}
 	for _, view := range []string{"limits", "devices", "usage"} {
-		cfg := &WidgetConfig{Enabled: true, Mode: "compact", View: view}
+		cfg := &WidgetConfig{Enabled: true, View: view}
 		if _, err := svc.Save(SaveRequest{Source: "Local", Widget: cfg}); err != nil || WidgetSetting(svc) != *cfg {
 			t.Fatalf("save %q: %v", view, err)
 		}
@@ -58,7 +58,7 @@ func TestSaveRolesWidgetAndNotificationsEncryptsSecrets(t *testing.T) {
 			UpstreamURL:      "http://100.64.0.1:17321/",
 			UpstreamToken:    "secret-up-ingest",
 		},
-		Widget: &WidgetConfig{Enabled: true, Mode: "compact"},
+		Widget: &WidgetConfig{Enabled: true},
 		Notifications: &NotificationConfig{
 			Enabled: true, LimitWarnPercent: 25, LimitCriticalPercent: 8, NotifyReset: true, DailyCostLimitUSD: 15.5, NodeOfflineMinutes: 12,
 		},

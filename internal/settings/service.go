@@ -358,15 +358,10 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		current := widgetOf(saved)
 		w.X, w.Y = current.X, current.Y
 		w.Width, w.Height = current.Width, current.Height
-		if w.Mode == "" {
-			w.Mode = "compact"
-		}
 		if w.View == "" {
 			w.View = defaultWidget().View
 		}
-		if w.Mode != "compact" && w.Mode != "theme" {
-			fields["widget.mode"] = "Choose compact or theme."
-		} else if !validWidgetView(w.View) {
+		if !validWidgetView(w.View) {
 			fields["widget.view"] = "Choose usage, limits, or devices."
 		} else {
 			next.Widget = &w

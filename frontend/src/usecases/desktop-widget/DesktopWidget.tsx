@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Events, Window } from '@wailsio/runtime';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Badge, Card, Group, Text } from '@mantine/core';
 import type { WidgetView as AnalyticsView } from '@bindings/token-monitor-turzx/internal/analytics/models';
 import type { NodeSummary } from '@bindings/token-monitor-turzx/internal/usage/models';
 import type { ThemeContract, ThemeWindow } from '@bindings/token-monitor-turzx/internal/display/models';
 import type { Summary as TraySummary } from '@bindings/token-monitor-turzx/internal/tray/models';
 import { analyticsKey, getWidget, subscribeAnalytics } from '../../features/analytics/queries';
-import { getPreview, previewKey, subscribePreview } from '../../features/display/queries';
 import { formatCost as cost, formatTokens as compact, totalVisibleTokens } from '../../features/analytics/metrics';
 import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import styles from './DesktopWidget.module.css';
@@ -298,7 +296,7 @@ function DevicesView({ analytics }: { analytics?: AnalyticsView }) {
   );
 }
 
-function CompactWidget({ analytics, view, onViewChange, hint }: {
+function WidgetContent({ analytics, view, onViewChange, hint }: {
   analytics?: AnalyticsView; view: WidgetView; onViewChange: (view: WidgetView) => void; hint?: string;
 }) {
   const tray = hint ? undefined : analytics?.tray;
@@ -330,38 +328,14 @@ export function DesktopWidget() {
   const queryClient = useQueryClient();
   const draft = useSettingsDraft();
   const hint = draft?.displayOffHint;
-  const mode = draft?.widget.mode ?? 'compact';
   const view = normalizeWidgetView(draft?.widget.view);
-  const { data: analytics } = useQuery({ ...getWidget(), enabled: !hint && mode === 'compact' });
-  const { data: preview } = useQuery({ ...getPreview(), enabled: !hint && mode === 'theme' });
+  const { data: analytics } = useQuery({ ...getWidget(), enabled: !hint });
 
-  useEffect(() => {
-    const offA = subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey }));
-    const offD = subscribePreview(() => void queryClient.invalidateQueries({ queryKey: previewKey }));
-    return () => {
-      offA();
-      offD();
-    };
-  }, [queryClient]);
-
-  if (mode === 'theme') {
-    return <Card withBorder padding="xs" className={styles.themeWidget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
-      <Group justify="space-between" wrap="nowrap" gap={6} mb={4} className={styles.themeHeader} style={{ ['--wails-draggable' as string]: 'drag' }}>
-        <Text size="xs" fw={600}>Token Dashboard</Text>
-        <Badge size="xs" color="gray" variant="light" ml="auto">{hint ? 'Display off' : 'Theme'}</Badge>
-        <WindowButtons />
-      </Group>
-      {hint ? <EmptyState>{hint}</EmptyState> : preview ? (
-        <img className={styles.themePreview} src={preview} alt="Desktop widget theme preview" />
-      ) : (
-        <Text size="xs" c="dimmed">Waiting for preview...</Text>
-      )}
-    </Card>;
-  }
+  useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey })), [queryClient]);
 
   function changeView(next: WidgetView) {
     if (next !== view) draft?.setWidget({ view: next });
   }
 
-  return <CompactWidget analytics={analytics} view={view} onViewChange={changeView} hint={hint} />;
+  return <WidgetContent analytics={analytics} view={view} onViewChange={changeView} hint={hint} />;
 }

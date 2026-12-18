@@ -24,7 +24,7 @@
 - 既定は `System tray`。ラジオボタンで常駐方式を選ぶと切り替えを開始する。切り替え中は `Switching...` を表示し、重複操作を受け付けない。
 - 稼働時は `Running`、サービス停止時は `Stopped`、状態取得や処理に失敗したときは `Error` と原因を表示する。切り替えを取り消した場合は元の方式を維持する。失敗を成功と表示せず、復元にも失敗したら実際の状態を示す。通常稼働中にサービスが停止しても自動で方式を変えない。
 - 両ウィンドウを × または Alt+F4 で任意の順に個別に閉じられる。両方閉じても有効な収集、Hub、転送、TURZX 出力、通知を継続する。Quick Summary も閉じている間は WebView2 を常駐させない。
-- Mini mode は Compact と Theme preview のどちらでも右上の Open dashboard の隣に × を置き、右クリックメニューの終了項目を `Close widget` とする。閉じると左メニューの `Mini mode` と Settings の `Show desktop widget` が OFF になり、再起動後も閉じたままとする。モード、表示内容、位置、サイズは保持する。
+- Mini mode は 右上の Open dashboard の隣に × を置き、右クリックメニューの終了項目を `Close widget` とする。閉じるとトレイの `Mini mode` と Desktop Widget の `Show desktop widget` が OFF になり、再起動後も閉じたままとする。表示内容、位置、サイズは保持する。
 - トレイのクリックと `Open` でメインウィンドウを開く。`Mini mode` はチェック付きでウィジェットの表示を切り替える。`Quick Summary` は従来どおり概要を開く。
 - トレイ常駐時の `Exit` は全処理を終了する。サービス常駐時の `Exit desktop app` とサインアウトでは、画面・トレイ・TURZX 出力・通知・本人の認証が必要な照会を終了する。サービスは Windows 再起動後のサインイン前からこの PC の履歴収集・Hub・転送を行う。
 - 両方式とも `%ProgramData%` に PC 単位で設定と集計履歴を保存する。Hub の認証情報は PC 単位で暗号化し、保存先のアクセスを制限する。外部ツールの個人認証情報はコピーしない。旧データは移行・削除しない。

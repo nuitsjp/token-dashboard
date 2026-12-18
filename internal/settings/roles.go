@@ -115,7 +115,6 @@ type rolesSecrets struct {
 // WidgetConfig controls the desktop mini widget.
 type WidgetConfig struct {
 	Enabled bool   `json:"enabled"`
-	Mode    string `json:"mode"`
 	View    string `json:"view"`
 	X       *int   `json:"x,omitempty"`
 	Y       *int   `json:"y,omitempty"`
@@ -145,7 +144,7 @@ func newRoleID() string {
 }
 
 func defaultWidget() WidgetConfig {
-	return WidgetConfig{Mode: "compact", View: "limits"}
+	return WidgetConfig{View: "limits"}
 }
 
 func validWidgetView(view string) bool {
@@ -168,9 +167,6 @@ func widgetOf(saved file) WidgetConfig {
 		return defaultWidget()
 	}
 	w := *saved.Widget
-	if w.Mode != "compact" && w.Mode != "theme" {
-		w.Mode = "compact"
-	}
 	if !validWidgetView(w.View) {
 		w.View = defaultWidget().View
 	}
@@ -500,9 +496,6 @@ func SaveWidgetBounds(s *Service, x, y, width, height int) error {
 	w := widgetOf(saved)
 	if !w.Enabled {
 		return nil
-	}
-	if w.Mode == "theme" {
-		width, height = w.Width, w.Height
 	}
 	if w.X != nil && w.Y != nil && *w.X == x && *w.Y == y && w.Width == width && w.Height == height {
 		return nil
