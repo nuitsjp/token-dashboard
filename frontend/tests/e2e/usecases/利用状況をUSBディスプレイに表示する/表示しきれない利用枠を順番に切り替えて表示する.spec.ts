@@ -140,13 +140,13 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await expect.poll(() => shown(view)).toEqual(danger);
     });
     await test.step('手順3', async () => {
-      // With 10 seconds the server waits 1 second: the second page comes, and the first again after it.
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(normal);
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(danger);
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(normal);
+      // Sample faster than the one-second test cycle so polling cannot repeatedly miss a page.
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(normal);
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(danger);
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(normal);
       // Tokens do not move: the colour at a point of Today's tokens is the same on both pages.
       const left = await colourAt(view, [60, 90]);
-      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(danger);
+      await expect.poll(() => shown(view), { timeout: 10_000, intervals: [150] }).toEqual(danger);
       expect(await colourAt(view, [60, 90])).toEqual(left);
     });
     await test.step('手順4', async () => {
@@ -203,8 +203,8 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await page.goto(server.url);
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       await expect(time()).toHaveValue('5 s');
-      await expect.poll(() => shown(view), { timeout: 30_000 }).toEqual(normal);
-      await expect.poll(() => shown(view), { timeout: 30_000 }).toEqual(danger);
+      await expect.poll(() => shown(view), { timeout: 30_000, intervals: [150] }).toEqual(normal);
+      await expect.poll(() => shown(view), { timeout: 30_000, intervals: [150] }).toEqual(danger);
     });
     await test.step('受け入れ条件', async () => {
       // Gauges cycles too. With everything on one page nothing changes though Cycle is on, and the

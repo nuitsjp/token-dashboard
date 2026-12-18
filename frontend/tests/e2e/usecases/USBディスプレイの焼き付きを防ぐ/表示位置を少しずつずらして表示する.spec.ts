@@ -231,9 +231,11 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
     });
     await test.step('受け入れ条件', async () => {
       const interval = page.getByRole('textbox', { name: 'Page interval', exact: true });
+      await expect(interval).toHaveValue('3600 s');
       await interval.fill('50'); await interval.press('Enter');
+      await expect.poll(() => JSON.parse(readFileSync(settingsFile, 'utf8')).serviceCycleSeconds).toBe(50);
       frames = [];
-      await expect.poll(() => new Set(frames.map(f => f.request.data.service?.key)).size, { timeout: 7_000 }).toBeGreaterThan(1);
+      await expect.poll(() => new Set(frames.map(f => f.request.data.service?.key)).size, { timeout: 7_000, intervals: [150] }).toBeGreaterThan(1);
       expect(new Set(positions()).size).toBeGreaterThan(3); ordered();
       await checkPNGShift(page, frames);
       signal(server!.pid, 'lock'); await page.waitForTimeout(1_200);
