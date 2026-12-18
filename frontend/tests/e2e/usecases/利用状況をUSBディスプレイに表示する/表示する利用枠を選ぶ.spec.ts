@@ -103,7 +103,6 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await expect(page.getByText('Saved.')).toBeVisible({ timeout: 15_000 });
       await expect.poll(() => hub.streams()).toBe(1);
       await page.getByRole('link', { name: 'USB Display' }).click();
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Usage Limits' })).toBeVisible();
       await expect(page.getByText('Waiting for usage.')).toBeVisible();
       await expect(page.getByRole('checkbox')).toHaveCount(0);
@@ -177,7 +176,6 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       hub.send('snapshot', stats());
       page = await context.newPage();
       await page.goto(server.url);
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false');
       await expect(sw('alpha Pro Weekly')).toHaveAttribute('aria-checked', 'true');
       await expect(sw('alpha Pro')).toHaveAttribute('aria-checked', 'mixed');
@@ -187,16 +185,13 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
     });
     await test.step('受け入れ条件', async () => {
       // The same selection applies to Bars, and the Tokens column stays.
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('bars');
       await expect.poll(async () => colourCount(null, [0, 0, 350, 462])).toBeGreaterThan(drawn);
       await expect.poll(() => colourCount(danger)).toBeLessThan(drawn);
       expect(await colourCount(normal)).toBeGreaterThan(drawn);
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await page.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('gauges');
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
 
       // A selection that cannot be saved leaves the list as it was and shows the error.
       copyFileSync(settingsFile, join(dataDir, 'settings.good'));
@@ -212,7 +207,6 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false');
       copyFileSync(join(dataDir, 'settings.good'), settingsFile);
       await page.reload();
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false', { timeout: 20_000 });
       expect(file().hiddenLimits).toEqual([alphaSession]);
 

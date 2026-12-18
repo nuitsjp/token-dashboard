@@ -56,7 +56,7 @@ function definedStyles() {
   return [
     { name: 'Gauges', builtin: true },
     { name: 'Bars', builtin: true },
-    ...['Bars 3.5" Landscape', 'Bars 3.5" Portrait', 'Gauges 3.5" Landscape', 'Gauges 3.5" Portrait'].map(name => ({ name, builtin: true })),
+    ...['Bars Landscape', 'Bars Portrait', 'Gauges Landscape', 'Gauges Portrait'].map(name => ({ name, builtin: true })),
     ...extras.map(style => ({ name: style.name, builtin: false })),
   ];
 }
@@ -84,7 +84,7 @@ async function colours(page: Page, src: string) {
 }
 
 async function cards(page: Page) {
-  return page.getByRole('article').evaluateAll(nodes => nodes.map(article => Array.from(article.querySelectorAll('strong, small span, small b'), el => el.textContent).join(' ')));
+  return page.getByRole('region', { name: 'Style' }).getByRole('article').evaluateAll(nodes => nodes.map(article => Array.from(article.querySelectorAll('strong, small span, small b'), el => el.textContent).join(' ')));
 }
 
 test('定義された表示スタイルを、現在の表示を変えずに見比べる', async ({ page }) => {
@@ -120,8 +120,8 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
     });
     await test.step('手順1', async () => {
       await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Connection', 'Notifications', 'General']);
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Style', exact: true })).toBeVisible();
+      await page.locator('.device-styles summary').click();
       const heading = await page.getByRole('heading', { name: 'Style', exact: true }).boundingBox();
       expect(heading!.height).toBeGreaterThan(20);
       await expect.poll(() => cards(page)).toEqual(definedStyles().map(style => `${style.name} Built-in${style.name === 'Gauges' ? ' In use' : ''}`));
@@ -164,7 +164,6 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       // The list is the manifests compiled into the app. Gauges and Bars stay built-in.
       const expected = definedStyles().map(style => `${style.name}${style.builtin ? ' Built-in' : ''}${style.name === 'Gauges' ? ' In use' : ''}`);
       await page.getByRole('link', { name: 'USB Display' }).click();
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect.poll(() => cards(page)).toEqual(expected);
       await expect(page.getByRole('article', { name: 'Gauges', exact: true }).getByText('Built-in', { exact: true })).toBeVisible();
       await expect(page.getByRole('article', { name: 'Bars', exact: true }).getByText('Built-in', { exact: true })).toBeVisible();

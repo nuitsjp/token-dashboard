@@ -47,6 +47,7 @@ type View struct {
 	ServiceCycleSeconds int  `json:"serviceCycleSeconds"`
 	// AwayMinutes is how long without input counts as away from the PC.
 	AwayMinutes        int                   `json:"awayMinutes"`
+	ScreenProtection   bool                  `json:"screenProtection"`
 	Presentation       *display.Presentation `json:"presentation"`
 	Themes             []display.Theme       `json:"themes"`
 	CompatibleThemeIDs []string              `json:"compatibleThemeIDs"`
@@ -83,7 +84,8 @@ type SaveRequest struct {
 	Cycle        *bool `json:"cycle"`
 	CycleSeconds int   `json:"cycleSeconds"`
 	// A zero ServiceCycleSeconds keeps the current 3.5-inch interval.
-	ServiceCycleSeconds int `json:"serviceCycleSeconds"`
+	ServiceCycleSeconds int   `json:"serviceCycleSeconds"`
+	ScreenProtection    *bool `json:"screenProtection,omitempty"`
 	// A zero AwayMinutes keeps the current value.
 	AwayMinutes   int                   `json:"awayMinutes"`
 	Presentation  *display.Presentation `json:"presentation"`
@@ -106,7 +108,8 @@ type file struct {
 	Cycle        bool `json:"cycle,omitempty"`
 	CycleSeconds int  `json:"cycleSeconds,omitempty"`
 	// ServiceCycleSeconds is shared by the service display layouts, independent of CycleSeconds.
-	ServiceCycleSeconds int `json:"serviceCycleSeconds,omitempty"`
+	ServiceCycleSeconds int   `json:"serviceCycleSeconds,omitempty"`
+	ScreenProtection    *bool `json:"screenProtection,omitempty"`
 	// AwayMinutes absent means DefaultAwayMinutes.
 	AwayMinutes   int                   `json:"awayMinutes,omitempty"`
 	Presentation  *display.Presentation `json:"presentation,omitempty"`
@@ -214,6 +217,17 @@ func serviceCycleSecondsOf(saved file) int {
 	return saved.ServiceCycleSeconds
 }
 
+func screenProtectionOf(saved file) bool {
+	return saved.ScreenProtection == nil || *saved.ScreenProtection
+}
+
+func idleMinutesOf(saved file) int {
+	if !screenProtectionOf(saved) {
+		return 0
+	}
+	return awayMinutesOf(saved)
+}
+
 // awayMinutesOf is the saved time without input that counts as away; a missing or out-of-range value
 // means the default.
 func awayMinutesOf(saved file) int {
@@ -296,7 +310,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		fields["awayMinutes"] = fmt.Sprintf("Enter %d to %d minutes.", MinAwayMinutes, MaxAwayMinutes)
 	}
 	next := file{Source: req.Source, Connection: saved.Connection, DisplayID: req.DisplayID, LimitStyle: saved.LimitStyle, HiddenLimits: saved.HiddenLimits,
-		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, Presentation: display.ClonePresentation(saved.Presentation),
+		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, ScreenProtection: saved.ScreenProtection, Presentation: display.ClonePresentation(saved.Presentation),
 		Roles: saved.Roles, RolesSecrets: saved.RolesSecrets, Widget: saved.Widget, Notifications: saved.Notifications}
 	prevRolesSec, err := s.readRolesSecrets(saved)
 	if err != nil {
@@ -373,6 +387,9 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 			fields["notifications.nodeOfflineMinutes"] = "Enter 0 to 1440 minutes."
 		}
 		next.Notifications = &n
+	}
+	if req.ScreenProtection != nil {
+		next.ScreenProtection = req.ScreenProtection
 	}
 	if req.AwayMinutes != 0 {
 		next.AwayMinutes = req.AwayMinutes
@@ -453,7 +470,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	widgetChanged := !reflect.DeepEqual(widgetOf(next), widgetOf(saved))
 	notificationsChanged := !reflect.DeepEqual(notificationsOf(next), notificationsOf(saved))
 	s.generation++
-	s.awayKnown, s.awayMinutes = true, awayMinutesOf(next)
+	s.awayKnown, s.awayMinutes = true, idleMinutesOf(next)
 	s.logger.Info("settings_saved")
 	// The source is read again only when the source or the connection changed. A new display or style
 	// must not interrupt reading, which would blank the image until the next usage arrives.
@@ -652,7 +669,7 @@ func viewOf(saved file, conn connection, devices []turzx.Device) View {
 	if saved.DisplayID != "" && !slices.ContainsFunc(devices, func(d turzx.Device) bool { return d.ID == saved.DisplayID }) {
 		displays = append(displays, Display{DeviceID: saved.DisplayID, Name: saved.DisplayName})
 	}
-	return View{Source: saved.Source, URL: conn.URL, TokenSet: conn.Token != "", DisplayID: saved.DisplayID, Displays: displays, LimitStyle: styleOf(saved), Cycle: saved.Cycle, CycleSeconds: cycleSecondsOf(saved), ServiceCycleSeconds: serviceCycleSecondsOf(saved), AwayMinutes: awayMinutesOf(saved)}
+	return View{Source: saved.Source, URL: conn.URL, TokenSet: conn.Token != "", DisplayID: saved.DisplayID, Displays: displays, LimitStyle: styleOf(saved), Cycle: saved.Cycle, CycleSeconds: cycleSecondsOf(saved), ServiceCycleSeconds: serviceCycleSecondsOf(saved), AwayMinutes: awayMinutesOf(saved), ScreenProtection: screenProtectionOf(saved)}
 }
 
 // CopyConnectionString keeps saved tokens out of WebView responses. Only share
@@ -727,8 +744,7 @@ func CycleSetting(s *Service) (bool, int) {
 	return saved.Cycle, cycleSecondsOf(saved)
 }
 
-// AwayMinutesSetting returns how many minutes without input count as away, the default when the file
-// cannot be read. It is a function, not a method, so Wails does not bind it.
+// AwayMinutesSetting returns the idle threshold in minutes, or zero when disabled.
 func AwayMinutesSetting(s *Service) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -737,7 +753,7 @@ func AwayMinutesSetting(s *Service) int {
 		if err != nil {
 			return DefaultAwayMinutes
 		}
-		s.awayKnown, s.awayMinutes = true, awayMinutesOf(saved)
+		s.awayKnown, s.awayMinutes = true, idleMinutesOf(saved)
 	}
 	return s.awayMinutes
 }

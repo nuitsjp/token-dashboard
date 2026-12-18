@@ -223,7 +223,6 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
     return list?.filter(item => !item.error).at(-1)?.request;
   };
   const selectStyle = async (style: typeof samples[number]) => {
-    await page.getByRole('button', { name: 'Style', exact: true }).click();
     await page.getByRole('button', { name: style.name, exact: true }).click();
     await expect.poll(() => saved().limitStyle).toBe(style.id);
     await expect.poll(() => page.getByRole('img', { name: 'Display preview', exact: true }).evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]), { timeout: 20_000 }).toEqual([style.width, style.height]);
@@ -242,7 +241,8 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
     hub.send('snapshot', stats(20));
     await test.step('開始条件', async () => {
       await openStyles(page);
-      await expect(page.getByRole('article')).toHaveCount(6);
+      await page.locator('.device-styles summary').click();
+      await expect(page.getByRole('region', { name: 'Style' }).getByRole('article')).toHaveCount(6);
       for (const style of [...samples, ...largeStyles]) await expect(page.getByRole('article', { name: style.name, exact: true })).toHaveCount(0);
     });
     const initialSettings = saved();
@@ -264,16 +264,15 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
           await expect.poll(() => card.getByRole('img').evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]), { timeout: 20_000 }).toEqual([style.width, style.height]);
         } catch (error) { throw new Error(`${style.id}: ${await card.innerText()}`, { cause: error }); }
       }
-      await expect(page.getByRole('article')).toHaveCount(12);
+      await expect(page.getByRole('region', { name: 'Style' }).getByRole('article')).toHaveCount(12);
       const largeNames = ['Gauges', 'Bars', ...largeStyles.map(s => s.name).sort()];
-      const smallNames = ['Bars 3.5" Landscape', 'Bars 3.5" Portrait', 'Gauges 3.5" Landscape', 'Gauges 3.5" Portrait', ...samples.map(s => s.name).sort()];
-      await expect.poll(() => page.getByRole('article').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual([
+      const smallNames = ['Bars Landscape', 'Bars Portrait', 'Gauges Landscape', 'Gauges Portrait', ...samples.map(s => s.name).sort()];
+      await expect.poll(() => page.getByRole('region', { name: 'Style' }).getByRole('article').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual([
         ...(small ? smallNames : largeNames), ...(small ? largeNames : smallNames),
       ]);
     });
     await test.step('手順3', async () => {
       await page.getByRole('link', { name: 'USB Display', exact: true }).click();
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('article')).toHaveCount(small ? 8 : 4);
       for (const style of small ? largeStyles : samples) await expect(page.getByRole('button', { name: style.name, exact: true })).toBeDisabled();
       await page.keyboard.press('Escape');
@@ -295,7 +294,6 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       await expect.poll(() => page.getByRole('img', { name: 'Display preview', exact: true }).getAttribute('src')).not.toBe(oldImage);
       const updated = (await latestFrame(page))!;
       expect(updated.theme).toBe(selected.at(-1)!.id);
-      await page.getByRole('button', { name: 'Content', exact: true }).click();
       if (small) {
         expect(updated.data.service?.key).toBe(previous.data.service?.key);
         expect(updated.data.service?.count).toBe(2);
@@ -324,7 +322,6 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       expect(saved()).toEqual(before);
     });
     await test.step('受け入れ条件', async () => {
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       const before = saved();
       const ids = stored();
       await addStyle(page, pid, 'cancel');
@@ -347,8 +344,6 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
       const file = join(dataDir, 'settings.json');
       chmodSync(file, 0o444);
       try {
-        await page.getByRole('button', { name: 'Content', exact: true }).click();
-        await page.getByRole('button', { name: 'Style', exact: true }).click();
         await page.getByRole('button', { name: selected[0].name, exact: true }).click();
         await expect(page.getByRole('alert')).toBeVisible();
         expect(saved()).toEqual(before);
@@ -416,7 +411,6 @@ for (const small of [true, false]) test(`未選択スタイルの画像欠損が
       ? completed?.data.service?.circles?.[0]?.windows?.[0]?.remainingPercent
       : completed?.data.gaugePanels?.[0]?.circles?.[0]?.windows?.[0]?.remainingPercent).toBe(50);
     expect(renderError).toBe('');
-    await page.getByRole('button', { name: 'Style', exact: true }).click();
     await page.getByRole('button', { name: healthy.name, exact: true }).click();
     await waitForFrame(healthy.id, healthy.width, healthy.height);
 
@@ -433,7 +427,6 @@ for (const small of [true, false]) test(`未選択スタイルの画像欠損が
     expect(renderError).toBe('');
 
     if (small) {
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(page.getByRole('button', { name: healthy.name, exact: true })).toBeVisible();
       await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('article').and(page.getByRole('button',{name:broken.name,exact:true}))).toHaveCount(0);
       await page.keyboard.press('Escape');

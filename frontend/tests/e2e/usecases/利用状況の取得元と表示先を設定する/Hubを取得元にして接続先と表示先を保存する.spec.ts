@@ -17,7 +17,6 @@ test('保存した接続先と表示先を、再起動後も復元する', async
   const device = page.getByRole('textbox', { name: 'Output device' });
   const open = async (name: 'Display' | 'Connection') => {
     await page.getByRole('link', { name }).click();
-    if (name === 'Display') await page.getByRole('button', { name: 'Device', exact: true }).click();
   };
   try {
     await test.step('分岐条件', async () => {
@@ -31,7 +30,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       await expect(usageTokens.getByText('Not set', { exact: true })).toHaveCount(2);
       await expect(token).toHaveValue('');
       await open('Display');
-      await expect(page.getByRole('heading', { name: 'Display settings' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Preview' })).toBeVisible();
       await expect(device).toHaveValue('Automatic');
     });
     await test.step('手順2', async () => {
@@ -130,7 +129,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       expect(savedRoles).not.toContain('read-secret-e2e');
       expect(savedRoles).not.toContain('upstream-secret-e2e');
       await open('Display');
-      await expect(page.getByRole('heading', { name: 'Output' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Output device' })).toBeVisible();
     });
   } finally {
     await server.stop();

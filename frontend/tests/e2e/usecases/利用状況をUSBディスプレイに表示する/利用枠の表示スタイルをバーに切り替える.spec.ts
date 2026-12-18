@@ -190,7 +190,6 @@ test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page 
     await page.getByRole('link', { name: 'USB Display' }).click();
     await checkRotation();
 
-    await page.getByRole('button', { name: 'Style', exact: true }).click();
     await page.getByRole('button', { name: 'Bars', exact: true }).click();
     await expect.poll(async () => (await colours(page, await preview(page))).divider, { timeout: 20_000 }).toEqual(line);
     await checkRotation();
@@ -230,7 +229,7 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
     let requests = 0;
     await test.step('手順1', async () => {
       await expect(page.getByRole('heading', { name: 'USB Display' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Device', exact: true })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Output device', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Style', exact: true })).toBeVisible();
       await expect(style()).toHaveText('Gauges');
       await expect.poll(async () => (await preview(page)).length).toBeGreaterThan(5000);
@@ -242,7 +241,6 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
     await test.step('手順2', async () => {
       // The choice is applied at once: no Save button, no message, and the Hub is not interrupted.
       await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect(page.getByText('Saved.')).toHaveCount(0);
       await expect.poll(() => file().limitStyle).toBe('bars');
@@ -305,7 +303,6 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       expect(ordered.secondColumnTop).toEqual(normal);
       expect(ordered.fourthColumnTop).toEqual(normal);
       // Choosing Gauges again saves it, draws the gauges and leaves the connection as it was.
-      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await page.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(async () => (await colours(page, await preview(page))).firstColumnTop).not.toEqual(danger);
       await expect.poll(() => file().limitStyle).toBe('gauges');

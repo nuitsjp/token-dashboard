@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Group, Stack, Text } from '@mantine/core';
-import { appInfo } from '../../features/application/queries';
 import { stylePreview, subscribePreview } from '../../features/display/queries';
 import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import { compiledStyles, loadStyleCatalog, type StyleDefinition } from '../../features/styles/catalog';
@@ -26,7 +25,6 @@ function styleCards(catalog: StyleDefinition[], presentation: boolean) {
 
 export function StyleList({ disabled }: { disabled: boolean }) {
   const draft = useSettingsDraft();
-  const { data: info } = useQuery(appInfo());
   const catalog = useQuery({
     queryKey: ['styles', 'catalog'],
     queryFn: loadStyleCatalog,
@@ -95,7 +93,7 @@ export function StyleList({ disabled }: { disabled: boolean }) {
   const selectedID = themed ? draft.style : draft.style.toLowerCase();
   const tile = (card: StyleDefinition & { builtin: boolean }) => {
     const selected = card.id === selectedID;
-    const name = info?.uiMock && card.builtin ? card.name.replace(' 3.5"', '') : card.name;
+    const name = card.builtin ? card.name.replace(' 3.5"', '') : card.name;
     return <article key={card.id} aria-label={name}>
       <button type="button" className="choose" aria-label={name} aria-pressed={selected}
         disabled={!canUse(card) || draft.saving || disabled}
@@ -115,39 +113,27 @@ export function StyleList({ disabled }: { disabled: boolean }) {
     <ErrorNotice error={catalog.error}/>
     {draft.fields.limitStyle && <Text c="red">{draft.fields.limitStyle}</Text>}
   </>;
-  if (info?.uiMock) {
-    const sizes = new Map(draft.saved.themes?.map(theme => [theme.id, Math.max(theme.width, theme.height)]));
-    const devices = [
-      { name: 'TURZX 3.5-inch', styles: cards.filter(card => sizes.get(card.id) === 480) },
-      { name: 'TURZX 9.2-inch', styles: cards.filter(card => sizes.get(card.id) === 1920) },
-    ];
-    const current = devices.filter(device => device.styles.some(canUse));
-    const unavailable = cards.filter(card => !sizes.has(card.id));
-    return <Stack gap="md">
-      {errors}
-      {current.map(({ name, styles }) => <Stack key={name} gap="xs">
-        <Group justify="space-between" gap="xs">
-          <Text component="h4" size="sm" fw={600}>{name} ({styles.length})</Text>
-          {current.length === 1 && <Text size="xs" fw={600} c="var(--dashboard-mint)">Current device</Text>}
-        </Group>
-        <div className="tiles" role="group" aria-label={name}>{styles.map(tile)}</div>
-      </Stack>)}
-      {devices.filter(device => !current.includes(device)).map(({ name, styles }) =>
-        <details key={name} className="device-styles">
-          <summary>{name} ({styles.length})</summary>
-          <div className="tiles" role="group" aria-label={name}>{styles.map(tile)}</div>
-        </details>)}
-      {unavailable.length > 0 && <div className="tiles">{unavailable.map(tile)}</div>}
-    </Stack>;
-  }
-  const available = cards.filter(canUse);
-  const other = cards.filter(card => !canUse(card));
+  const sizes = new Map(draft.saved.themes?.map(theme => [theme.id, Math.max(theme.width, theme.height)]));
+  const devices = [
+    { name: 'TURZX 3.5-inch', styles: cards.filter(card => sizes.get(card.id) === 480) },
+    { name: 'TURZX 9.2-inch', styles: cards.filter(card => sizes.get(card.id) === 1920) },
+  ];
+  const current = devices.filter(device => device.styles.some(canUse));
+  const unavailable = cards.filter(card => !devices.some(device => device.styles.includes(card)));
   return <Stack gap="md">
     {errors}
-    {available.length ? <div className="tiles" aria-label="Compatible styles" role="group">{available.map(tile)}</div> : <Text>No compatible styles</Text>}
-    {other.length > 0 && <details open>
-      <summary style={{ cursor: 'pointer', marginBottom: 12 }}>Other styles ({other.length})</summary>
-      <div className="tiles">{other.map(tile)}</div>
-    </details>}
+    {current.map(({ name, styles }) => <Stack key={name} gap="xs">
+      <Group justify="space-between" gap="xs">
+        <Text component="h4" size="sm" fw={600}>{name} ({styles.length})</Text>
+        {current.length === 1 && <Text size="xs" fw={600} c="var(--dashboard-mint)">Current device</Text>}
+      </Group>
+      <div className="tiles" role="group" aria-label="Compatible styles">{styles.map(tile)}</div>
+    </Stack>)}
+    {devices.filter(device => !current.includes(device)).map(({ name, styles }) =>
+      <details key={name} className="device-styles">
+        <summary>{name} ({styles.length})</summary>
+        <div className="tiles" role="group" aria-label={name}>{styles.map(tile)}</div>
+      </details>)}
+    {unavailable.length > 0 && <div className="tiles">{unavailable.map(tile)}</div>}
   </Stack>;
 }

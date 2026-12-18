@@ -3,74 +3,25 @@
   container-type: inline-size;
   .columns {
     display: grid;
-    grid-template-columns: minmax(0, 1.38fr) minmax(410px, 1fr);
-    align-items: start;
     gap: 20px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    margin-top: 20px;
   }
-  .left {
-    display: grid;
-    min-width: 0;
-    gap: 18px;
-    position: sticky;
-    top: 0;
-  }
-  .categories,
   .editor,
-  &.overview > .mantine-Card-root,
-  .left > .mantine-Card-root {
+  & > .mantine-Card-root {
     background: var(--dashboard-surface);
     border: 1px solid #303a47;
     border-radius: 14px;
     padding: 20px;
     min-width: 0;
   }
-  &.overview .columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: stretch;
-    margin-top: 20px;
-  }
-  &.overview .editor > .mantine-Stack-root > .mantine-Card-root {
+  .editor > .mantine-Stack-root > .mantine-Card-root {
     min-height: 0;
   }
-  &.overview .interval > .mantine-Group-root:only-child {
+  .interval > .mantine-Group-root:only-child {
     flex: 1;
   }
-  .category {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    padding: 12px;
-    gap: 10px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: #c2cddd;
-    font: inherit;
-    font-size: 14px;
-    cursor: pointer;
-    text-align: left;
-    white-space: nowrap;
-  }
-  .category span {
-    margin-left: auto;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--dashboard-sub);
-    font-weight: 400;
-    font-size: 13px;
-  }
-  .category svg {
-    flex: none;
-  }
-  .category:hover {
-    background: #ffffff0d;
-  }
-  .category[aria-pressed='true'] {
-    background: #193a36;
-    color: var(--dashboard-mint);
-    font-weight: 600;
-  }
-  .category:focus-visible,
   .device-styles summary:focus-visible,
   .choose:focus-visible {
     outline: 2px solid var(--dashboard-mint);
@@ -162,27 +113,13 @@
   }
 }
 @container (max-width: 850px) {
-  .usb.overview .columns,
   .usb .columns {
     grid-template-columns: minmax(0, 1fr);
   }
-  .usb .left {
-    position: static;
-  }
 }
 @container (max-width: 500px) {
-  .usb.overview > .mantine-Card-root,
-  .usb .categories,
+  .usb > .mantine-Card-root,
   .usb .editor {
     padding: 12px;
-  }
-  .usb .category {
-    padding: 9px 4px;
-    gap: 6px;
-  }
-}
-@media (max-height: 700px) {
-  .usb .left {
-    position: static;
   }
 }

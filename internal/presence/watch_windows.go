@@ -98,7 +98,7 @@ func Watch(ctx context.Context, c *Conditions, idleAfter func() int) {
 			case <-timer.C:
 				threshold := idleAfter()
 				idle := idleSeconds()
-				isIdle := idle >= threshold
+				isIdle := threshold > 0 && idle >= threshold
 				c.Set(Idle, isIdle)
 				next := time.Second
 				if !isIdle && threshold > idle {

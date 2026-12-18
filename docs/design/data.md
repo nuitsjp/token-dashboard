@@ -24,6 +24,7 @@ Windows 版は `%ProgramData%\io.github.nuitsjp.token-dashboard\settings.json` �
 | `cycle` | 真偽値 | 任意 | 9.2インチ用スタイルで表示しきれない利用枠を順番に切り替えるか。既存ファイルにない場合は `false` として扱う。3.5インチ用スタイルには適用しない |
 | `cycleSeconds` | 整数 | 任意 | 9.2インチ用スタイルで各ページを表示する秒数（5〜3600）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `serviceCycleSeconds` | 整数 | 任意 | 3.5インチ用スタイルで各ページを表示する秒数（5〜3600）。4つの標準スタイルと、同じサービス表示データを使う追加スタイルで共通とし、取得元や表示先ごとには分けない。既存ファイルにない場合、または範囲外の場合は 10 として扱い、`cycleSeconds`から引き継がない |
+| `screenProtection` | 真偽値 | 任意 | 無操作による消灯の有効状態。未設定は true。false でも `awayMinutes` を保持する |
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`upstreamEnabled`・`displayEnabled`・`allowRemoteUpdate`・`allowRemoteConfig`）。他の端末による更新・設定変更の許可はそれぞれ既定で無効。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
 | `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken`、管理用の `hubUpdateToken`・`upstreamUpdateToken` と許可先の `updateUrl` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |

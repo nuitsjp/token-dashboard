@@ -13,7 +13,7 @@ const template = 'template.svg.tmpl';
 const cases = [
   { reason: 'loaded', port: 34161, id: 'gauges', label: 'Gauges', other: 'Bars',
     themeFolder: 'gauges', output: 'USB\\VID_1CBE&PID_0092\\E2E92', size: [1920, 462], format: 'jpeg' },
-  { reason: 'rendered', port: 34162, id: 'gauges-35-landscape', label: 'Gauges 3.5" Landscape', other: 'Bars 3.5" Landscape',
+  { reason: 'rendered', port: 34162, id: 'gauges-35-landscape', label: 'Gauges 3.5" Landscape', other: 'Bars Landscape',
     themeFolder: 'services/gauges-35-landscape', output: 'USB\\VID_1A86&PID_5722&E2E\\USB35INCHIPSV2', size: [480, 320], format: 'rgb565' },
 ] as const;
 
@@ -97,7 +97,7 @@ for (const scenario of cases) {
         await expect.poll(() => readSettings().limitStyle).toBe(scenario.id);
       });
       await test.step('手順2', async () => {
-        await expect(style).toHaveText(scenario.label);
+        await expect(style).toHaveText(scenario.label.replace(' 3.5"', ''));
         await expect(page.getByRole('alert')).toContainText(warning);
         await hasFrame(scenario.id, liveFailure ? '22,222' : '11,111');
         await expect.poll(() => preview.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual(scenario.size);
@@ -111,13 +111,12 @@ for (const scenario of cases) {
         await page.goto(server.url);
         await expect.poll(hub.streams).toBe(1);
         hub.send('snapshot', usage(44_444));
-        await expect(style).toHaveText(scenario.label);
+        await expect(style).toHaveText(scenario.label.replace(' 3.5"', ''));
         await hasFrame(scenario.id, '44,444');
       });
       await test.step('受け入れ条件', async () => {
         expect(readSettings()).toEqual({ ...saved, limitStyle: scenario.id });
         expect(readFileSync(manifestFile, 'utf8')).toBe(manifestText);
-        await page.getByRole('button', { name: 'Style', exact: true }).click();
         await page.getByRole('button', { name: scenario.other, exact: true }).click();
         await expect(style).toHaveText(scenario.other);
       });
