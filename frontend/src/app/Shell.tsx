@@ -7,8 +7,8 @@ import { appInfo, confirmQuit, ready, subscribeClose } from '../features/applica
 import { ErrorNotice } from '../shared/ErrorNotice';
 import { ExitProvider, useExit } from '../shared/ExitContext';
 import { SettingsDraftProvider, useSettingsDraft } from '../usecases/configure-hub/SettingsDraft';
-import { CheckUpdates } from '../usecases/update-app/CheckUpdates';
-import { UpdateFooter } from '../usecases/update-app/UpdateFooter';
+import { useUpdates } from '../features/updates/queries';
+import { UpdateFooter, MockUpdateFooter } from '../usecases/update-app/UpdateFooter';
 import { UpdateApp } from '../usecases/update-app/UpdateApp';
 import styles from './Shell.module.css';
 
@@ -26,6 +26,7 @@ function Content() {
       if (data === '/dashboard' || data === '/desktop-widget') void navigate({ to: data });
     });
   }, [main, navigate]);
+  const updates = useUpdates(main && !!info.data && !info.data.uiMock);
   const { dirty } = useExit();
   const busy = useIsMutating() > 0;
   const [closing, setClosing] = useState(false);
@@ -44,7 +45,7 @@ function Content() {
     if (!draft.widget.enabled && !await draft.setWidget({ enabled: true })) return;
     await Window.Minimise();
   }
-  const desktop = info.data && !info.data.server;
+  const desktop = !!info.data && !info.data.server;
   return <div className={styles.shell}>
     <header className={styles.titlebar} style={{ ['--wails-draggable' as string]: 'drag' }}
       onDoubleClick={e => { if (desktop && e.target === e.currentTarget) void Window.ToggleMaximise(); }}>
@@ -83,14 +84,13 @@ function Content() {
         <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
         <NavLink component={Link} to="/notifications" label="Notifications" leftSection={icon('M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0')} />
         <NavLink component={Link} to="/general" label="General" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />
-        {info.data?.uiMock ? <UpdateFooter version={info.data.version} /> :
-          <div className={styles.version}>
-            {info.data && (desktop ? <CheckUpdates version={info.data.version} /> : <Text size="xs" c="dimmed">Version {info.data.version}</Text>)}
-          </div>}
+        {info.data && (info.data.uiMock
+          ? <MockUpdateFooter version={info.data.version} />
+          : <UpdateFooter version={info.data.version} updates={updates} desktop={desktop} />)}
       </nav>
       <main className={styles.main}>
         <Stack gap="md" className={styles.page}>
-          {info.data && !info.data.uiMock && <UpdateApp />}
+          {info.data && !info.data.uiMock && <UpdateApp updates={updates} />}
           <ErrorNotice error={info.error || error} />
           {info.data && !info.data.diagnosticsAvailable && <Alert color="yellow">Diagnostic logs cannot be saved. Check the access rights and free space of the data folder.</Alert>}
           <div className={styles.content} key={pathname}><Outlet /></div>

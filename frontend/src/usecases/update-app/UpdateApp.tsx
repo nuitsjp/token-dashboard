@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import { Button, Card, Group, Modal, Stack, Text, Title } from '@mantine/core';
 import type { Device, Overview } from '@bindings/token-monitor-turzx/internal/fleet/models';
-import { useUpdates } from '../../features/updates/queries';
-import { ErrorNotice } from '../../shared/ErrorNotice';
+import type { useUpdates } from '../../features/updates/queries';
 import { useExit } from '../../shared/ExitContext';
-import { publicError } from '../../shared/errors';
 import styles from './UpdateApp.module.css';
 
 const labels: Record<string, string> = {
@@ -30,15 +28,14 @@ function countDevices(count: number) {
   return count + (count === 1 ? ' device' : ' devices');
 }
 
-export function UpdateApp() {
-  const { status, apply, network, begin, startingDevice } = useUpdates();
+export function UpdateApp({ updates }: { updates: ReturnType<typeof useUpdates> }) {
+  const { status, apply, network, begin, startingDevice } = updates;
   const { dirty } = useExit();
   const [review, setReview] = useState<Overview | null>(null);
   const [results, setResults] = useState(false);
   const [dismissed, setDismissed] = useState('');
   const local = status.data;
   const ready = local?.available && local.phase === 'ready';
-  const untrusted = local?.available && local.phase === 'untrusted';
   const view = network.data;
   const job = view?.job;
   const active = job?.running;
@@ -48,7 +45,7 @@ export function UpdateApp() {
   const targets = review?.devices?.filter(d => d.state === 'ready') ?? [];
   const excluded = review?.devices?.filter(d => d.state !== 'ready') ?? [];
   const changed = !!review && (network.isError || review.plan !== view?.plan || review.version !== view.version || !canReview);
-  if (!ready && !untrusted && !otherUpdates && !showJob && !review && !results) return null;
+  if (!(canReview && ready) && !otherUpdates && !showJob && !review && !results) return null;
 
   function openReview() {
     begin.reset();
@@ -61,22 +58,15 @@ export function UpdateApp() {
       <div>
         {showJob
           ? <Text fw={600} role="status">{active ? 'Updating devices' : 'Update results'} · v{job.version}</Text>
-          : untrusted
-            ? <Text c="red" role="alert">The update could not be verified. Checks run at startup and every 6 hours.</Text>
-            : <Text fw={600}>{ready ? 'Version ' + local.version + ' is ready to install.' : 'Version ' + view?.version + ' is available for other devices.'}</Text>}
-        {ready && !active && <Text size="sm" c="dimmed">Updating this PC restarts only Token Dashboard.</Text>}
+          : <Text fw={600}>Device updates · v{view?.version}</Text>}
         {dirty && <Text size="sm" c="yellow">Save or discard your changes before updating.</Text>}
-        {!showJob && ready && view && view.access !== 'admin' && view.access !== 'local' &&
-          <Text size="sm" c="dimmed">{view.access === 'offline' ? 'Hub disconnected.' : 'To update all devices, set the update token in Connection.'}</Text>}
       </div>
       <Group gap="xs">
-        {!active && ready && <Button disabled={dirty || begin.isPending || startingDevice} loading={apply.isPending} onClick={() => apply.mutate()}>Update this PC</Button>}
         {showJob
           ? <Button variant="default" onClick={() => setResults(true)}>{active ? 'View progress' : 'View results'}</Button>
-          : canReview && <Button variant="default" disabled={apply.isPending || startingDevice} onClick={openReview}>Review all devices</Button>}
+          : canReview && <Button variant="default" disabled={apply.isPending || updates.check.isPending || startingDevice} onClick={openReview}>Review all devices</Button>}
       </Group>
     </Group>
-    {apply.error && publicError(apply.error).code !== 'UPDATE_UNTRUSTED' && <ErrorNotice error={apply.error} />}
     <Modal opened={!!review} onClose={() => { if (!begin.isPending) setReview(null); }} centered size="lg"
       title={<Title order={4}>Review all devices · v{review?.version}</Title>}>
       {review && <Stack gap="sm">

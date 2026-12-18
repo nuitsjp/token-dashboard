@@ -94,7 +94,6 @@
 }
 .side :global(.mantine-NavLink-section) { margin-right: 11px; }
 .side :global(.mantine-NavLink-root:not([aria-current]):hover) { background: #ffffff0a; color: #eef4f7; }
-.version { margin-top: auto; padding: 16px 12px 0; border-top: 1px solid #ffffff12; }
 .main {
   display: flex;
   flex-direction: column;
@@ -112,7 +111,7 @@
 @media(max-width: 860px) {
   .frame { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .side { flex-direction: row; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid #ffffff10; }
-  .version, .group { display: none; }
+  .group { display: none; }
   .side :global(.mantine-NavLink-root) { flex: 1 0 auto; width: auto; padding: 6px 8px; min-height: 34px; font-size: 13px; }
   .side :global(.mantine-NavLink-section) { margin-right: 6px; }
   .main { padding: 14px; height: 100%; }
