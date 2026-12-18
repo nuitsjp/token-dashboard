@@ -7,6 +7,7 @@ import { appInfo, confirmQuit, ready, subscribeClose } from '../features/applica
 import { ErrorNotice } from '../shared/ErrorNotice';
 import { ExitProvider, useExit } from '../shared/ExitContext';
 import { SettingsDraftProvider, useSettingsDraft } from '../usecases/configure-hub/SettingsDraft';
+import { CheckUpdates } from '../usecases/update-app/CheckUpdates';
 import { UpdateApp } from '../usecases/update-app/UpdateApp';
 import styles from './Shell.module.css';
 
@@ -81,7 +82,9 @@ function Content() {
         <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
         <NavLink component={Link} to="/notifications" label="Notifications" leftSection={icon('M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0')} />
         <NavLink component={Link} to="/general" label="General" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />
-        <Text size="xs" c="dimmed" className={styles.version}>{info.data ? `Version ${info.data.version}` : ''}</Text>
+        <div className={styles.version}>
+          {info.data && (desktop ? <CheckUpdates version={info.data.version} /> : <Text size="xs" c="dimmed">Version {info.data.version}</Text>)}
+        </div>
       </nav>
       <main className={styles.main}>
         <Stack gap="md" className={styles.page}>

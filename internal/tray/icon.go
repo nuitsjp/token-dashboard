@@ -1,4 +1,4 @@
-// Package tray renders dynamic system tray icons and concise status tooltips from usage stats.
+// Package tray renders the system tray icon and concise status tooltips from usage stats.
 package tray
 
 import (
@@ -102,25 +102,16 @@ func Summarize(stats *usage.Stats) Summary {
 	return out
 }
 
-// RenderIconICO generates the 32x32 tray icon: the brand mark, with an amber or red
-// badge when the lowest remaining quota is low.
-func RenderIconICO(summary Summary) []byte {
-	var badge *color.NRGBA
-	switch summary.Severity {
-	case "warn":
-		badge = &color.NRGBA{R: 245, G: 158, B: 11, A: 255}
-	case "critical":
-		badge = &color.NRGBA{R: 239, G: 68, B: 68, A: 255}
-	}
-	return EncodeICO(RenderBrand(32, badge))
+// RenderIconICO generates the 32x32 tray icon, the same brand mark as the app icon.
+func RenderIconICO() []byte {
+	return EncodeICO(RenderBrand(32))
 }
 
 // RenderBrand draws the brand mark (green rounded tile with three bars, the same
-// shape as the app's sidebar logo) at size x size, optionally with a status badge.
-func RenderBrand(size int, badge *color.NRGBA) *image.NRGBA {
+// shape as the app's title bar logo) at size x size.
+func RenderBrand(size int) *image.NRGBA {
 	tile := color.NRGBA{R: 0x53, G: 0xd4, B: 0xad, A: 255}
 	bar := color.NRGBA{R: 0x11, G: 0x29, B: 0x22, A: 255}
-	ring := color.NRGBA{R: 0x11, G: 0x18, B: 0x26, A: 255}
 	// Bars in the 28-unit logo coordinate space: x, y1, y2.
 	bars := [3][3]float64{{7, 13, 18}, {14, 7, 21}, {21, 10, 16}}
 	const halfStroke = 1.75
@@ -143,14 +134,6 @@ func RenderBrand(size int, badge *color.NRGBA) *image.NRGBA {
 						cy := math.Max(l[1], math.Min(l[2], y))
 						if math.Hypot(x-l[0], y-cy) <= halfStroke {
 							c = bar
-						}
-					}
-					if badge != nil {
-						d := math.Hypot(x-21.5, y-21.5)
-						if d <= 6.5 {
-							c = *badge
-						} else if d <= 8 {
-							c = ring
 						}
 					}
 					r += float64(c.R)

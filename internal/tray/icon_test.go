@@ -26,7 +26,7 @@ func TestSummarizeAndRenderIconICO(t *testing.T) {
 		t.Fatalf("unexpected tooltip: %q", s.Tooltip)
 	}
 
-	ico := RenderIconICO(s)
+	ico := RenderIconICO()
 	// ICO header starts with 00 00 01 00 01 00 and embeds PNG magic bytes.
 	if len(ico) < 30 || !bytes.HasPrefix(ico, []byte{0, 0, 1, 0, 1, 0}) || !bytes.Contains(ico, []byte{0x89, 'P', 'N', 'G'}) {
 		t.Fatalf("invalid PNG-in-ICO output (len=%d)", len(ico))

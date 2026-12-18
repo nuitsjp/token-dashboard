@@ -345,6 +345,9 @@ func run() error {
 			}
 			return
 		}
+		if existing != nil {
+			existing.SetAlwaysOnTop(!wCfg.Unpinned)
+		}
 		if existing != nil && widgetMode == wCfg.Mode {
 			return
 		}
@@ -363,7 +366,7 @@ func run() error {
 		opts := application.WebviewWindowOptions{
 			Title: "Token Dashboard Widget", Width: width, Height: height, URL: "/#/widget",
 			MinWidth: 264, MinHeight: 192,
-			AlwaysOnTop: true,
+			AlwaysOnTop: !wCfg.Unpinned,
 			Frameless:   true,
 			// The main window owns the single taskbar button; Mini mode stays reachable from the tray.
 			Windows: application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350, HiddenOnTaskbar: true},
@@ -591,7 +594,7 @@ func run() error {
 		sysTray := app.SystemTray.New()
 		initial := tray.Summarize(usageState.Latest())
 		sysTray.SetTooltip(initial.Tooltip)
-		sysTray.SetIcon(tray.RenderIconICO(initial))
+		sysTray.SetIcon(tray.RenderIconICO())
 		sysTray.SetMenu(menu)
 		sysTray.OnClick(func() { application.InvokeSync(openWindow) })
 
@@ -626,20 +629,16 @@ func run() error {
 			}
 		})
 
-		// Wait for tray registration before changing the native icon.
+		// Wait for tray registration before changing the tooltip.
 		watchTray := func() {
 			ch, unsub := usageState.Subscribe()
 			defer unsub()
 			last := initial
 			for {
 				sum := tray.Summarize(usageState.Latest())
-				if sum.Tooltip != last.Tooltip || sum.Severity != last.Severity {
+				if sum.Tooltip != last.Tooltip {
 					last = sum
-					iconBytes := tray.RenderIconICO(sum)
-					application.InvokeAsync(func() {
-						sysTray.SetTooltip(sum.Tooltip)
-						sysTray.SetIcon(iconBytes)
-					})
+					application.InvokeAsync(func() { sysTray.SetTooltip(sum.Tooltip) })
 				}
 				select {
 				case <-ctx.Done():
