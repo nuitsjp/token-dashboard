@@ -17,6 +17,7 @@ type Info struct {
 	Version              string `json:"version"`
 	AppID                string `json:"appID"`
 	Server               bool   `json:"server"`
+	PreviewUpdates       bool   `json:"previewUpdates,omitempty"`
 	UpdateConfigured     bool   `json:"updateConfigured"`
 }
 type Service struct {

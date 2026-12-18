@@ -165,6 +165,10 @@ func run() error {
 	})
 	settingsService := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, deviceMonitor.List, logger)
 	info := desktop.Info{Name: cfg.Name, Version: cfg.Version, AppID: cfg.ID, Server: serverMode, UpdateConfigured: cfg.UpdateSource != "" && cfg.UpdatePublicKey != "", DiagnosticsAvailable: diagnosticsAvailable}
+	if serverMode && os.Getenv("WAILS_UI_MOCK") == "1" {
+		info.PreviewUpdates = true
+		info.Version = "2.0.8"
+	}
 	appService := desktop.New(info, state, controls, logger)
 	styleService := styles.New(filepath.Join(dir, "styles"), logger)
 	updateConfig := updates.Config{
@@ -673,7 +677,7 @@ func run() error {
 			})
 		}
 	}
-	{
+	if !info.PreviewUpdates {
 		if serverMode {
 			go updates.Run(ctx, updateService, updateReady)
 		} else {
