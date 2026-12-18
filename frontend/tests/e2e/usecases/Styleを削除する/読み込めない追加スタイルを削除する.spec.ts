@@ -141,8 +141,11 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       await expect(style).toHaveText('Healthy Style');
       await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(card('Healthy Style').getByText('In use')).toBeVisible();
+      // In use is optimistic. Remove the file only after the style is committed.
+      await expect(page.getByRole('button', { name: 'Healthy Style', exact: true })).toBeEnabled();
+      expect(JSON.parse(readFileSync(settingsFile, 'utf8')).limitStyle).toBe('healthy');
       unlinkSync(join(healthy, 'style.css'));
-      await expect(card('Healthy Style').getByText('Style unavailable', { exact: true })).toBeVisible();
+      await expect(card('Healthy Style').getByText('Style unavailable', { exact: true })).toBeVisible({ timeout: 20_000 });
       await expect(card('Healthy Style').getByRole('img')).toHaveCount(0);
       await expect(card('Gauges').getByText('In use')).toBeVisible();
     });
