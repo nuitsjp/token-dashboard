@@ -21,7 +21,7 @@ function Icon({ name, size = 15 }: { name: keyof typeof icons; size?: number }) 
 }
 
 const roles: Role[] = ['Hub', 'Collector', 'Display'];
-function Card({ item, onSelect, selected }: { item: GraphNode; onSelect: SelectNode; selected?: string }) {
+function Card({ item, onSelect, selected, children }: { children: ReactNode; item: GraphNode; onSelect: SelectNode; selected?: string }) {
   const { title, status, edit, local } = item;
   const hub = item.roles.Hub !== undefined;
   const active = roles.filter(role => item.roles[role] !== undefined);
@@ -50,8 +50,11 @@ function Card({ item, onSelect, selected }: { item: GraphNode; onSelect: SelectN
       </span>;
     })}
   </>;
-  return <button type="button" {...props} aria-label={action} aria-description={label}
-    onClick={() => onSelect(item)}>{content}</button>;
+  return <div {...props}>
+    <button type="button" className={styles.inspect} aria-label={action} aria-description={label}
+      onClick={() => onSelect(item)}>{content}</button>
+    {children}
+  </div>;
 }
 
 function Arrow({ id, color }: { id: string; color: string }) {
@@ -128,9 +131,10 @@ function zoom(view: View, factor: number, x: number, y: number, min: number) {
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-export function NetworkMap({ graph, onSelect, header, preview, selected }: {
+export function NetworkMap({ graph, onSelect, header, preview, selected, renderUpdate }: {
   graph: ReturnType<typeof connectionGraph>; onSelect: SelectNode; header: ReactNode; preview: boolean;
   selected?: string;
+  renderUpdate?: (item: GraphNode) => ReactNode;
 }) {
   const prefix = useId();
   const viewport = useRef<HTMLDivElement>(null);
@@ -146,8 +150,10 @@ export function NetworkMap({ graph, onSelect, header, preview, selected }: {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const fit = size.width > 24 && size.height > 24 ?
+  const available = size.width > 24 && size.height > 24 ?
     Math.min(1.2, (size.width - 24) / graph.width, (size.height - 24) / graph.height) : 1;
+  // Keep scaled card edges on binary fractions to avoid subpixel clipping.
+  const fit = Math.floor(available * 256) / 256 || available;
   const min = Math.min(.25, fit);
   const view = useMemo(() => manual ?? {
     x: (size.width - graph.width * fit) / 2, y: (size.height - graph.height * fit) / 2, scale: fit,
@@ -179,7 +185,8 @@ export function NetworkMap({ graph, onSelect, header, preview, selected }: {
     </div>
     <div ref={viewport} className={styles.viewport} role="group" aria-label="Device network"
       onPointerDown={event => {
-        if (event.button !== 0 || (event.target as HTMLElement).closest('[data-kind]')) return;
+        const target = event.target as HTMLElement;
+        if (event.button !== 0 || !event.currentTarget.contains(target) || target.closest('[data-kind]')) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = { id: event.pointerId, x: event.clientX - view.x, y: event.clientY - view.y };
       }}
@@ -200,7 +207,7 @@ export function NetworkMap({ graph, onSelect, header, preview, selected }: {
           {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id}
             edge={edge} prefix={prefix} preview={preview} />)}
         </svg>
-        {graph.nodes.map(item => <Card key={item.id} item={item} onSelect={onSelect} selected={selected} />)}
+        {graph.nodes.map(item => <Card key={item.id} item={item} onSelect={onSelect} selected={selected}>{renderUpdate?.(item)}</Card>)}
       </div>
     </div>
     {graph.edges.length > 0 && <Legend prefix={prefix} />}

@@ -222,6 +222,7 @@ func (b *BurnRate) clone() *BurnRate {
 
 // Host identifies a Hub's physical device separately from its routing ID.
 type Host struct {
+	Version          string `json:"version,omitempty"`
 	CollectorEnabled bool   `json:"collectorEnabled,omitempty"`
 	NodeID           string `json:"nodeId,omitempty"`
 	NodeName         string `json:"nodeName"`
@@ -231,6 +232,7 @@ type Host struct {
 
 // NodeSnapshot represents one node's persisted or transmitted state.
 type NodeSnapshot struct {
+	Version         string                `json:"version,omitempty"`
 	DisplaySource   string                `json:"displaySource,omitempty"`
 	ViaHosts        map[string]Host       `json:"viaHosts,omitempty"`
 	SchemaVersion   int                   `json:"schemaVersion"`
@@ -259,7 +261,7 @@ func (n NodeSnapshot) SeenAt() time.Time {
 
 func (n NodeSnapshot) clone() NodeSnapshot {
 	out := NodeSnapshot{
-		DisplaySource: n.DisplaySource,
+		Version: n.Version, DisplaySource: n.DisplaySource,
 		ViaHosts:      maps.Clone(n.ViaHosts),
 		SchemaVersion: n.SchemaVersion,
 		NodeID:        n.NodeID,

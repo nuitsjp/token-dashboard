@@ -185,3 +185,36 @@ func TestInterruptedHubDoesNotResumeQueuedUpdates(t *testing.T) {
 		t.Fatal("absent child available after restart")
 	}
 }
+
+func TestSingleUpdateRejectsChangedScopeOrSession(t *testing.T) {
+	root := New(t.Context(), Config{HubID: "top", Dir: t.TempDir(), Version: "2.0.0"})
+	link := root.Connect(false, true)
+	device := Device{ID: "node:one", Version: "1.0.0", Instance: "first", Enabled: true, Supported: true}
+	other := device
+	other.ID, other.Instance = "node:other", "second"
+	link.Handle(message(t, devicesType, "", []Device{device, other}))
+	view := root.overview("2.0.0")
+	req := request{Origin: root.self.ID, Version: view.Version, Plan: scopedPlan(view.Plan, device.ID)}
+	for _, target := range []string{"", other.ID} {
+		req.Target = target
+		if root.begin("wrong", req) {
+			t.Fatal("changed scope was accepted")
+		}
+	}
+	req.Target = device.ID
+	device.Instance = "replacement"
+	link.Handle(message(t, devicesType, "", []Device{device, other}))
+	if root.begin("stale", req) {
+		t.Fatal("changed session was accepted")
+	}
+	for _, target := range []string{root.self.ID, "node:missing"} {
+		req.Target = target
+		req.Plan = scopedPlan(root.overview(view.Version).Plan, target)
+		if root.begin("invalid", req) {
+			t.Fatal("ineligible or absent target was accepted")
+		}
+	}
+	if root.job != nil || len(link.out) != 0 {
+		t.Fatal("a rejected request dispatched an update")
+	}
+}

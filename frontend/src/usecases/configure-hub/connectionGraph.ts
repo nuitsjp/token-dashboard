@@ -18,6 +18,7 @@ export type RemotePreview = {
 export type GraphNode = {
   id: string;
   title: string;
+  version?: string;
   status?: string;
   local?: boolean;
   edit?: EditTarget;
@@ -41,7 +42,7 @@ export type Edge = {
 
 export const cardWidth = 206;
 const column = cardWidth + 86;
-export const cardHeight = (item: GraphNode) => 74 + 30 * Object.keys(item.roles).length;
+export const cardHeight = (item: GraphNode) => 108 + 30 * Object.keys(item.roles).length;
 
 function node(id: string, title: string, edit?: EditTarget, targetId?: string): GraphNode {
   return { id, title, edit, targetId, roles: {}, children: [], x: 0, y: 0 };
@@ -83,6 +84,7 @@ export function connectionGraph(
   const upstreamTargetId = remote?.hubId ? 'hub:' + remote.hubId : undefined;
   const upstream = send || stream ? node('root', details?.nodeName || upstreamName, 'read', upstreamTargetId) : undefined;
   if (upstream) {
+    upstream.version = details?.version;
     upstream.roles.Hub = remote?.todayTokens ?? null;
     if (details?.collectorEnabled) upstream.roles.Collector = null;
     const ok = remote?.readOK ?? data?.sendOK;
@@ -124,6 +126,7 @@ export function connectionGraph(
       if (!relay) {
         const info = data?.hubs?.[hop];
         relay = node(path, info?.nodeName || info?.hubName || hop, undefined, 'hub:' + hop);
+        relay.version = info?.version;
         relay.roles.Hub = 0;
         if (info?.collectorEnabled) relay.roles.Collector = null;
         if (info?.displaySource) displays.set(relay, info.displaySource);
@@ -141,6 +144,7 @@ export function connectionGraph(
       ? parent
       : node('device:' + device.nodeId, device.nodeName || device.nodeId, undefined, 'node:' + device.nodeId);
     if (hosted && device.nodeName) item.title = device.nodeName;
+    item.version ||= device.version;
     item.roles.Collector = device.todayTokens;
     if (item !== upstream) item.status = device.status;
     if (!hosted) attach(item, parent, device.status === 'online' ? true : null);

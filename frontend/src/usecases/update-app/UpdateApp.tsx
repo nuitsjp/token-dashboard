@@ -31,7 +31,7 @@ function countDevices(count: number) {
 }
 
 export function UpdateApp() {
-  const { status, apply, network, begin } = useUpdates();
+  const { status, apply, network, begin, startingDevice } = useUpdates();
   const { dirty } = useExit();
   const [review, setReview] = useState<Overview | null>(null);
   const [results, setResults] = useState(false);
@@ -70,10 +70,10 @@ export function UpdateApp() {
           <Text size="sm" c="dimmed">{view.access === 'offline' ? 'Hub disconnected.' : 'To update all devices, set the update token in Connection.'}</Text>}
       </div>
       <Group gap="xs">
-        {!active && ready && <Button disabled={dirty || begin.isPending} loading={apply.isPending} onClick={() => apply.mutate()}>Update this PC</Button>}
+        {!active && ready && <Button disabled={dirty || begin.isPending || startingDevice} loading={apply.isPending} onClick={() => apply.mutate()}>Update this PC</Button>}
         {showJob
           ? <Button variant="default" onClick={() => setResults(true)}>{active ? 'View progress' : 'View results'}</Button>
-          : canReview && <Button variant="default" disabled={apply.isPending} onClick={openReview}>Review all devices</Button>}
+          : canReview && <Button variant="default" disabled={apply.isPending || startingDevice} onClick={openReview}>Review all devices</Button>}
       </Group>
     </Group>
     {apply.error && publicError(apply.error).code !== 'UPDATE_UNTRUSTED' && <ErrorNotice error={apply.error} />}
