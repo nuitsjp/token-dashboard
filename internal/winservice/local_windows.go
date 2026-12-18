@@ -1,11 +1,10 @@
 // Package winservice connects to the local Service Control Manager and the
-// private pipe used by Token Dashboard in the current Windows account.
+// private pipe between the LocalSystem service and the registered desktop.
 package winservice
 
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -14,11 +13,16 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-// Local derives all names from the process token, never from a node ID, a
-// network address, or an identifier supplied by the WebView.
+// There is one worker per PC. The SID identifies the interactive owner.
+const serviceName = "TokenDashboard"
+
+// Stable service SID from "sc.exe showsid TokenDashboard". The data directory
+// must have its ACL even before the service is installed or can be looked up.
+const serviceSID = "S-1-5-80-1967178238-15548282-2577738124-2447988969-4258842471"
+
 type Local struct {
-	sid    *windows.SID
-	groups []windows.SIDAndAttributes
+	sid  *windows.SID
+	home string
 }
 
 func Current() (Local, error) {
@@ -30,11 +34,15 @@ func forToken(token windows.Token) (Local, error) {
 	if err != nil {
 		return Local{}, fmt.Errorf("read Windows account: %w", err)
 	}
-	return Local{sid: user.User.Sid}, nil
+	home, err := token.GetUserProfileDirectory()
+	if err != nil {
+		return Local{}, fmt.Errorf("locate Windows profile: %w", err)
+	}
+	return Local{sid: user.User.Sid, home: home}, nil
 }
 
 func (l Local) Name() string {
-	return "TokenDashboard-" + l.sid.String()
+	return serviceName
 }
 
 func (l Local) Executable() (string, error) {
@@ -42,7 +50,7 @@ func (l Local) Executable() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "Token Dashboard", l.sid.String(), serviceFile), nil
+	return filepath.Join(root, "Token Dashboard", "Service", serviceFile), nil
 }
 
 type Status struct {
@@ -98,23 +106,22 @@ func (l Local) open(access uint32) (*mgr.Service, mgr.Config, error) {
 	return s, config, nil
 }
 
-func (l Local) checkAccount(name string) error {
-	// SCM can return a local account with "." in place of the computer name.
-	if strings.HasPrefix(name, ".\\") {
-		host, err := os.Hostname()
-		if err != nil {
-			return err
-		}
-		name = host + name[1:]
-	}
-	account, _, _, err := windows.LookupSID("", name)
+// ForService is called before Wails starts, with the arguments written by
+// the administrator during registration.
+func ForService(dir, operator, home string) (Local, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return fmt.Errorf("resolve service account: %w", err)
+		return Local{}, err
 	}
-	if !l.sid.Equals(account) {
-		return errors.New("the service account is not the current Windows user")
+	if !user.User.Sid.IsWellKnown(windows.WinLocalSystemSid) || !filepath.IsAbs(home) {
+		return Local{}, windows.ERROR_ACCESS_DENIED
 	}
-	return nil
+	sid, err := windows.StringToSid(operator)
+	if err != nil {
+		return Local{}, err
+	}
+	l := Local{sid: sid, home: home}
+	return l, l.checkDataDir(dir)
 }
 
 func (l Local) checkConfig(config mgr.Config) error {
@@ -124,9 +131,15 @@ func (l Local) checkConfig(config mgr.Config) error {
 	}
 	args, err := windows.DecomposeCommandLine(config.BinaryPathName)
 	if err != nil || config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS ||
-		len(args) != 3 || !strings.EqualFold(args[0], exe) || args[1] != "--service" ||
+		len(args) != 5 || !strings.EqualFold(args[0], exe) || args[1] != "--service" ||
 		!filepath.IsAbs(args[2]) || !strings.EqualFold(config.BinaryPathName, windows.ComposeCommandLine(args)) {
 		return errors.New("unexpected Token Dashboard service executable")
 	}
-	return l.checkAccount(config.ServiceStartName)
+	if !strings.EqualFold(config.ServiceStartName, "LocalSystem") || config.SidType != windows.SERVICE_SID_TYPE_RESTRICTED {
+		return errors.New("unexpected service account or permissions")
+	}
+	if args[3] != l.sid.String() || !strings.EqualFold(args[4], l.home) {
+		return errors.New("the service is registered for another Windows profile")
+	}
+	return nil
 }

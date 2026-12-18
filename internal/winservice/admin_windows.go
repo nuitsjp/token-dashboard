@@ -160,16 +160,7 @@ func parentAccount(conn net.Conn) (Local, error) {
 		return Local{}, err
 	}
 	defer token.Close()
-	user, err := forToken(token)
-	if err != nil {
-		return Local{}, err
-	}
-	groups, err := token.GetTokenGroups()
-	if err != nil {
-		return Local{}, err
-	}
-	user.groups = groups.AllGroups()
-	return user, nil
+	return forToken(token)
 }
 
 func ServeAdmin(id, toolHash string) error {

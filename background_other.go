@@ -4,8 +4,16 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+
 	"token-monitor-turzx/internal/desktop"
 )
+
+func defaultDataDirectory(id string) (string, error) {
+	base, err := os.UserConfigDir()
+	return filepath.Join(base, id), err
+}
 
 func backgroundCommand(appConfig) (bool, error) { return false, nil }
 

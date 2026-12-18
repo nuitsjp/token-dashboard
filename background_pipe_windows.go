@@ -13,9 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"token-monitor-turzx/internal/collector"
 	"token-monitor-turzx/internal/diagnostics"
 	"token-monitor-turzx/internal/fault"
 	"token-monitor-turzx/internal/fleet"
+	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/settings"
 	"token-monitor-turzx/internal/usage"
 	"token-monitor-turzx/internal/winservice"
@@ -27,6 +29,7 @@ type workerRequest struct {
 	Watch  bool
 	Commit *settings.Commit
 	Fleet  *fleet.Request
+	Limits *hubstore.Limits
 }
 
 type workerReply struct {
@@ -51,7 +54,7 @@ type pipeServer struct {
 	install chan installRequest
 }
 
-func runService(local winservice.Local, cfg appConfig, dir string) error {
+func runService(local winservice.Local, cfg appConfig, dir, home string) error {
 	return local.Run(func(ctx context.Context, ready func()) error {
 		// The service has no console, even when testing a development build.
 		logger, logs, err := diagnostics.Open(filepath.Join(dir, "logs", "service"), true)
@@ -78,7 +81,11 @@ func runService(local winservice.Local, cfg appConfig, dir string) error {
 		}
 		store := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, nil, logger)
 		changed := make(chan struct{}, 1)
-		s.worker = usageWorker{store, usage.NewState(), logger, changed, dir, fleet.NewWorker(cfg.Version, install), cfg.Version}
+		s.worker = usageWorker{
+			settings: store, state: usage.NewState(), logger: logger, changed: changed,
+			dir: dir, fleet: fleet.NewWorker(cfg.Version, install), version: cfg.Version,
+			historyHome: home, limits: make(chan hubstore.Limits, 1),
+		}
 		store.OnSaved = func() {
 			s.worker.state.InvalidateConnection()
 			select {
@@ -155,6 +162,12 @@ func (s *pipeServer) handle(ctx context.Context, conn net.Conn) {
 		return
 	case req.Commit != nil:
 		err = settings.ApplyCommit(s.worker.settings, *req.Commit)
+	case req.Limits != nil:
+		select {
+		case s.worker.limits <- *req.Limits:
+		default:
+			err = fault.New("BUSY", "A limits update is still pending.")
+		}
 	case req.Fleet != nil:
 		var result fleet.Reply
 		result, err = fleet.Dispatch(ctx, s.worker.fleet, *req.Fleet)
@@ -187,6 +200,8 @@ func (s *pipeServer) installOnDesktop(ctx context.Context, version string) error
 }
 
 func (s *pipeServer) watch(ctx context.Context, conn net.Conn) {
+	disconnect := fleet.DesktopConnected(s.worker.fleet)
+	defer disconnect()
 	state := s.worker.state
 	ch, unsub := state.Subscribe()
 	defer unsub()
@@ -328,6 +343,12 @@ func (b *background) receive(ctx context.Context, report func(error)) error {
 		return err
 	}
 	in := json.NewDecoder(conn)
+	var stopPersonal func()
+	defer func() {
+		if stopPersonal != nil {
+			stopPersonal()
+		}
+	}()
 	for {
 		conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 		var event workerReply
@@ -341,6 +362,10 @@ func (b *background) receive(ctx context.Context, report func(error)) error {
 		}
 		if event.Reload {
 			b.controls.Emit("settings:changed", nil)
+			if stopPersonal != nil {
+				stopPersonal()
+			}
+			stopPersonal = b.startPersonal(ctx)
 		}
 		if event.Install != "" {
 			applyCtx, cancel := context.WithDeadline(ctx, event.Deadline)
@@ -351,4 +376,22 @@ func (b *background) receive(ctx context.Context, report func(error)) error {
 			}
 		}
 	}
+}
+
+func (b *background) startPersonal(ctx context.Context) func() {
+	roles, err := settings.Roles(b.worker.settings)
+	if err != nil || !roles.CollectorEnabled {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		collector.RunDesktop(ctx, tokscaleSiblingPath(), b.worker.dir, roles.CollectLimits, func(limits hubstore.Limits) {
+			if _, err := b.request(ctx, workerRequest{Limits: &limits}); err != nil && ctx.Err() == nil {
+				b.worker.logger.Warn("service_limits_failed", "cause", err)
+			}
+		}, b.worker.logger)
+	}()
+	return func() { cancel(); <-done }
 }

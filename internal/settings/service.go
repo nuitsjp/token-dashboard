@@ -512,7 +512,7 @@ func (s *Service) read() (file, connection, error) {
 func (s *Service) decode(data []byte) (file, connection, error) {
 	var saved file
 	var conn connection
-	unreadable := fault.New("SETTINGS_UNREADABLE", "The saved settings cannot be read. They may belong to another Windows user.")
+	unreadable := fault.New("SETTINGS_UNREADABLE", "The saved settings cannot be read. They may belong to another PC.")
 	if err := json.Unmarshal(data, &saved); err != nil {
 		return saved, conn, unreadable
 	}

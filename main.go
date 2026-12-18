@@ -105,11 +105,11 @@ func run() error {
 	}
 	dir := os.Getenv("WAILS_DATA_DIR")
 	if dir == "" {
-		base, err := os.UserConfigDir()
+		var err error
+		dir, err = defaultDataDirectory(cfg.ID)
 		if err != nil {
 			return err
 		}
-		dir = filepath.Join(base, cfg.ID)
 	}
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("WAILS_DATA_DIR must be absolute")
@@ -532,7 +532,10 @@ func run() error {
 		}
 	}
 
-	worker := usageWorker{settingsService, usageState, logger, sourceChanged, dir, networkUpdates, cfg.Version}
+	worker := usageWorker{
+		settings: settingsService, state: usageState, logger: logger, changed: sourceChanged,
+		dir: dir, fleet: networkUpdates, version: cfg.Version,
+	}
 	var setServiceMenu func(bool)
 	updateReady := func(string) {}
 	if !serverMode {
@@ -723,13 +726,15 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 }
 
 type usageWorker struct {
-	settings *settings.Service
-	state    *usage.State
-	logger   *slog.Logger
-	changed  <-chan struct{}
-	dir      string
-	fleet    *fleet.Service
-	version  string
+	settings    *settings.Service
+	state       *usage.State
+	logger      *slog.Logger
+	changed     <-chan struct{}
+	dir         string
+	fleet       *fleet.Service
+	version     string
+	historyHome string
+	limits      chan hubstore.Limits
 }
 
 // run runs the display data source (Local or Remote Hub) independently from
@@ -755,7 +760,10 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 			child, stop := context.WithCancel(ctx)
 			cancel = stop
 
-			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled || roles.CollectorEnabled && !roles.DisplayEnabled)
+			// Without a desktop, keep the local history durable even when the
+			// PC only displays its own usage and has no upstream connection.
+			serviceCollector := w.historyHome != "" && roles.CollectorEnabled
+			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled || roles.CollectorEnabled && !roles.DisplayEnabled || serviceCollector)
 			var store *hubstore.Store
 			if needStore {
 				storeHubID := ""
@@ -910,6 +918,8 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 					DataDir:           dataDir,
 					TokscalePath:      tokPath,
 					CollectLimits:     roles.CollectLimits,
+					HistoryHome:       w.historyHome,
+					DesktopLimits:     w.limits,
 					LocalReaderActive: roles.DisplayEnabled && source != "Hub" && !roles.HubEnabled,
 					PollInterval:      pollInt,
 					LimitsInterval:    limitsInt,
@@ -926,7 +936,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 			}
 
 			// 4. Keep the local topology available independently of the displayed totals.
-			showStore := roles.DisplayEnabled && roles.HubEnabled && source == "Local"
+			showStore := roles.DisplayEnabled && (roles.HubEnabled || serviceCollector) && source == "Local"
 			if store != nil {
 				wg.Go(func() {
 					snap, updatesCh, unsub := store.Subscribe()
@@ -934,6 +944,19 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 					publishStore := func(s hubstore.StreamSnapshot) {
 						if !showStore {
 							state.SetLocalSnapshot(s)
+							return
+						}
+						if !roles.HubEnabled {
+							// Do not display other devices left over from a former Hub role.
+							for _, node := range s.Nodes {
+								if node.NodeID == roles.NodeID {
+									s.Nodes = []hubstore.NodeSnapshot{node}
+									s.Limits = hubstore.MergeLimits(map[string]hubstore.NodeSnapshot{node.NodeID: node})
+									state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
+									state.ReadResult(true)
+									return
+								}
+							}
 							return
 						}
 						state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
@@ -956,7 +979,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 			switch {
 			case !roles.DisplayEnabled || source == "Hub":
 				// A remote display is served by the parent link above.
-			case roles.HubEnabled:
+			case roles.HubEnabled || serviceCollector:
 				if store == nil {
 					state.ReadResult(false)
 				}

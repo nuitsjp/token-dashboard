@@ -21,9 +21,17 @@ import (
 	"token-monitor-turzx/internal/winservice"
 )
 
-// The signed-off desktop build is also the service image. Service and
+// The desktop build is also the service image. Service and
 // installer entry points return before Wails, WebView, USB and notifications.
 var buildTokscaleSHA256 string
+
+func defaultDataDirectory(id string) (string, error) {
+	local, err := winservice.Current()
+	if err != nil {
+		return "", err
+	}
+	return local.DataDirectory(id)
+}
 
 func backgroundCommand(cfg appConfig) (bool, error) {
 	if len(os.Args) < 2 {
@@ -36,14 +44,14 @@ func backgroundCommand(cfg appConfig) (bool, error) {
 		}
 		return true, winservice.ServeAdmin(os.Args[2], buildTokscaleSHA256)
 	case "--service":
-		local, err := winservice.Current()
+		if len(os.Args) != 5 {
+			return true, windows.ERROR_INVALID_PARAMETER
+		}
+		local, err := winservice.ForService(os.Args[2], os.Args[3], os.Args[4])
 		if err != nil {
 			return true, err
 		}
-		if len(os.Args) != 3 || !filepath.IsAbs(os.Args[2]) {
-			return true, windows.ERROR_INVALID_PARAMETER
-		}
-		return true, runService(local, cfg, os.Args[2])
+		return true, runService(local, cfg, os.Args[2], os.Args[4])
 	case "--update-service", "--uninstall-service":
 		local, err := winservice.Current()
 		if err != nil {
@@ -278,7 +286,7 @@ func (b *background) transfer(mode string) error {
 }
 
 func (b *background) toService(admin *winservice.Admin) error {
-	// Registration and credential verification happen before the tray is stopped.
+	// Registration happens before the tray is stopped.
 	if err := admin.Register(b.worker.dir); err != nil {
 		return err
 	}

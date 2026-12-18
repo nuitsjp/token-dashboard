@@ -12,6 +12,35 @@ func NewWorker(version string, install func(context.Context, string) error) *Ser
 	return &Service{version: version, install: install}
 }
 
+// Only an attached desktop can run the per-user installer. The Hub and
+// remote settings stay available when the user signs out.
+func DesktopConnected(s *Service) func() {
+	s.desktops.Add(1)
+	s.refreshInstaller()
+	return func() {
+		s.desktops.Add(-1)
+		s.refreshInstaller()
+	}
+}
+
+func (s *Service) refreshInstaller() {
+	m := s.active.Load()
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	available := s.install != nil && s.desktops.Load() > 0
+	if m.self.Supported == available {
+		return
+	}
+	m.self.Supported = available
+	if m.parent != nil {
+		m.parent.signal()
+	}
+	m.publish()
+}
+
 type Request struct {
 	Method, Target, Instance, Version, Plan string
 	Save                                    *RemoteConfigSave

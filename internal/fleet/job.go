@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
@@ -40,7 +41,15 @@ func (m *Manager) save() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), m.path)
+	// Windows can refuse a replace while a reader has the previous result open.
+	// Keep the same synced file and never send a command until it is committed.
+	for attempt := 0; ; attempt++ {
+		err = os.Rename(f.Name(), m.path)
+		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrPermission) || attempt == 9 {
+			return err
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
 }
 
 func (m *Manager) restore() {
@@ -232,7 +241,7 @@ func (m *Manager) route(id string, cmd command) bool {
 		return true
 	}
 	cmp, err := updates.CompareVersion(cmd.Version, m.self.Version)
-	if err != nil || cmp <= 0 || m.installing || m.cfg.Install == nil || cmd.Instance != m.self.Instance ||
+	if err != nil || cmp <= 0 || m.installing || !m.self.Supported || cmd.Instance != m.self.Instance ||
 		(!m.cfg.Allow && (m.consent != id || m.approvedVersion != cmd.Version)) {
 		return false
 	}

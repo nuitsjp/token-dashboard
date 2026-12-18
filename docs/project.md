@@ -16,7 +16,7 @@
 - **動作環境**: デスクトップアプリは Windows 11（x64）と WebView2 Runtime、TURZX 9.2インチ（USB `1CBE:0092`、WinUSB）または対応3.5インチ USB シリアル機種を対象とします。Headless / Hub デーモンは Linux（x64 / arm64）および Windows（x64 / arm64）を対象とし、GUI ランタイムや USB ドライバーを要求しません。
 - **独自収集（Collector）**: 対象 OS 用の `tokscale` 実行ファイルから日別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）、ツール別・モデル別のトークン数と推定コスト、および利用枠を取得します。利用枠ポーリングの有効・無効はノードごとに切り替えられます。
 - **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は WebSocket で行い、切断時は1秒から倍（上限60秒）で再接続します。
-- **秘密情報の保護**: 接続先の Hub URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows デスクトップでは DPAPI でユーザー単位に暗号化して保存し、デーモンでは環境変数または所有者権限の設定ファイルで扱います。
+- **秘密情報の保護**: 接続先の Hub URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows 版のデスクトップとサービスは DPAPI で PC 単位に暗号化し、アクセスを制限した ProgramData 配下に保存します。デーモンでは環境変数または所有者権限の設定ファイルで扱います。
 - **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
 - **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
 - **配布と更新**: デスクトップ版は NSIS インストーラー、Agent は Linux・Windows の OS・CPU 別 ZIP を公開し、各配布物の情報に Ed25519 で署名します。Windows の更新通知からこの PC だけ、指定した1台だけ、または最上位 Hub の配下を含む全体を選べます。更新する端末の事前確認、専用の管理権限、各端末の許可と検証が必要です。
@@ -70,9 +70,9 @@
 Windows で環境構築後、プロジェクト直下で `node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev` を順に実行します。別のデスクトップ版を終了し、確認用 PowerShell で `WAILS_WEBVIEW_DEBUG_PORT` に空きポートを指定して `.\bin\token-dashboard.exe --show` を起動します。普段の設定で実 Hub のデータを受信できることを確認します。Web 検証サーバーには常駐方式の操作を表示しません。
 
 1. `http://wails.localhost/#/settings` で常駐方式と稼働状態を確認します。Mini mode の `http://wails.localhost/#/widget` を開き、両ウィンドウを別々に閉じてトレイから再表示します。
-2. `Windows service` の選択で実際のサービス登録を開始します。管理者の承認後、現在の Windows ユーザーのパスワードを Windows の画面に入力します。管理者にも「サービスとしてログオン」の権限が必要です。未付与の場合は別の確認画面が開きます。許可すると、このユーザーで動くすべてのサービスに適用されます。キャンセル時には元の方式を維持します。
-3. `Running` を確認し、トレイの `Exit desktop app` 後も Windows のサービス管理画面で稼働を確認します。アプリを再度起動し、同じ Hub のデータと設定を確認します。配布版はインストーラーでサインイン時の自動起動を登録します。
-4. `System tray` に戻し、サービス登録が消えたことを確認します。今回の登録でログオン権限を追加した場合は、この権限も解除されます。トレイの `Exit` で終了します。開発版と配布版はどちらも Windows の実際の登録状態を照会し、失敗時に固定値を表示しません。
+2. `Windows service` を選び、Windows で管理者の承認を行います。サービス実行用の個人パスワードや本人へのログオン権限付与を求めず、`TokenDashboard` が LocalSystem で自動起動する設定になります。承認を取り消すと元の方式を維持します。
+3. `Running` を確認し、トレイの `Exit desktop app` 後もサービスが新しい利用履歴を取り込むことを確認します。本人の認証が必要な照会は休止し、再度アプリを起動すると同じ Hub に接続して照会を再開します。配布版はサインイン時にデスクトップアプリを自動起動します。
+4. `System tray` に戻し、設定と履歴を維持してサービス登録が消えたことを確認します。トレイの `Exit` で終了します。開発版と配布版はどちらも実際の登録状態を照会し、失敗時は原因を表示します。
 
 ### 共通の実行環境
 
@@ -83,7 +83,7 @@ Windows で環境構築後、プロジェクト直下で `node scripts/run.mjs g
 ```powershell
 $auditDir = Join-Path (Get-Location) '.test-data/gauge-real-app'
 New-Item -ItemType Directory -Path $auditDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $env:APPDATA 'io.github.nuitsjp.token-dashboard/settings.json') -Destination (Join-Path $auditDir 'settings.json')
+Copy-Item -LiteralPath (Join-Path $env:ProgramData 'io.github.nuitsjp.token-dashboard/settings.json') -Destination (Join-Path $auditDir 'settings.json')
 $env:WAILS_DATA_DIR = $auditDir
 $env:WAILS_WEBVIEW_DEBUG_PORT = '9347'
 try {
@@ -117,7 +117,7 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 
 デスクトップ版と Agent のビルドでは、環境変数 `BUILD_APP_VERSION`・`BUILD_UPDATE_SOURCE`・`BUILD_UPDATE_PUBLIC_KEY` を指定すると、版番号・更新元・公開鍵を、`build/app.json` の代わりにその値にします（指定しない項目は `build/app.json` の値のまま）。値はビルド時に実行ファイルへ埋め込み、実行時の環境変数では変わりません。リリースの CI は `BUILD_APP_VERSION` だけをタグの版にし、更新の E2E は3つとも指定して、手元の更新元を使う版を作ります。
 
-接続設定は `%APPDATA%\io.github.nuitsjp.token-dashboard\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
+接続設定は `%ProgramData%\io.github.nuitsjp.token-dashboard\settings.json` に保存します（形式は [データ設計](design/data.md)）。環境変数 `WAILS_DATA_DIR` に絶対パスを指定すると、そのディレクトリを使います。サービス登録時は [ProgramData 配下のアクセス制限](design/data.md#設定ファイル)が必要です。設定の保存・再起動後の復元は、`dev` で起動し、トレイのアイコンからウィンドウを開いて保存し、トレイのメニューの `Exit` で終了してから再び起動して確かめます。
 
 E2E（`frontend/tests/e2e/`）はブラウザーから検証用サーバー（`-tags server` のビルド）を操作します。検証用サーバーにはタスクトレイがないため、ページを開くことでトレイからウィンドウを開く操作に、プロセスの停止と起動で `Exit` と再起動に代えます。実際の時間の経過を待たないよう、E2E は検証用サーバーを環境変数 `WAILS_TEST_INTERVALS=short` で起動し、表示画像の描き直しを1分ごとから1秒ごとに、ローカル取得のまとめ待ち・集計の間隔・周期・利用枠の周期を2秒・10秒・45秒・2分から0.2秒・1秒・1秒・1秒に縮めます。利用枠のページ切り替えは、保存した `Cycle time` の10分の1の秒数ごとにします。TURZX へ送る画像のずらしは3分ごとから1秒ごとにします。E2E は互いに別のポートとデータフォルダーを使い、4本まで並列に実行します。この環境変数は検証用サーバーだけが読みます。ローカル取得の E2E は、検証用サーバーの `HOME`・`USERPROFILE`・`APPDATA`・`LOCALAPPDATA` を一時フォルダーに向け、ログの置き場所を変えうる環境変数（名前が `_HOME`・`_DIR`・`_PATH` で終わるもの、`XDG_` などで始まるもの）を除いて、そこに置いた Claude Code のログを同梱の tokscale に読ませます。この PC の利用状況と Cursor のログイン情報は使いません。利用記録の変更がない間に利用枠だけを取得し直すことと、取得元の変更後に tokscale が止まることは、サーバーの子プロセスを0.25秒ごとに調べて確かめます。短い実行を見逃すことがあるため、集計の重なりと間隔、利用枠の周期、取得の失敗時に前回の値を保つこと、tokscale が起動したプロセスを待たずに停止すること、探索先ファイルを使って起動時に `clients --json` を省き、新しいツールが現れたときだけ取り直すことは、テストの実行ファイルを tokscale の代わりにしてすべての実行を記録する Go の結合テスト（`internal/localusage`）で、待ち時間を縮めて並列に検証します。表示先の選択と `(Disconnected)` の保持は機器の接続状態に依存するため、機器の一覧を差し替えられる Go の単体テスト（`internal/settings`）で検証し、タスクトレイの操作は実機で確認します。この PC の更新を検証する E2E は、インストールした本番ビルドのウィンドウを Windows の UI オートメーションで操作します。アプリをもう一度起動して既存のウィンドウを表示させることで、トレイからウィンドウを開く操作に代えます。タスクトレイのメニューの更新項目は実機で確認します。署名・対象・ハッシュが一致しない場合と、適用前の再検証の失敗は、Go の単体テスト（`internal/updates`）で検証します。「Styleを追加する」の E2E は、開発用デスクトップビルドのフォルダー選択ダイアログを操作し、一時データフォルダーへコピーします。コピー失敗と、画面で操作しない検査の不合格条件は、Go のテスト（`internal/styles`）で検証します。この E2E は `verify` に含めません。
 

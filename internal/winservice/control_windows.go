@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -35,12 +36,6 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	sent := false
-	var process windows.Handle
-	defer func() {
-		if process != 0 {
-			windows.CloseHandle(process)
-		}
-	}()
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("wait for service state %d: %w", want, err)
@@ -50,8 +45,8 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 			return err
 		}
 		if status.State == want {
-			if process != 0 {
-				return waitForExit(ctx, process)
+			if want == svc.Stopped {
+				return l.waitForImageRelease(ctx)
 			}
 			return nil
 		}
@@ -69,10 +64,6 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 			sent = true
 		case svc.Running:
 			if !sent {
-				process, err = windows.OpenProcess(windows.SYNCHRONIZE, false, status.ProcessId)
-				if err != nil {
-					return fmt.Errorf("observe service shutdown: %w", err)
-				}
 				if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
 					return fmt.Errorf("stop service: %w", err)
 				}
@@ -84,6 +75,30 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 		select {
 		case <-ctx.Done():
 		case <-tick.C:
+		}
+	}
+}
+
+// SCM may report Stopped before Windows releases the mapped image. Probe the
+// installed file without writing or truncating it. Even an administrator may
+// not be able to open a restricted LocalSystem process for synchronization.
+func (l Local) waitForImageRelease(ctx context.Context) error {
+	exe, err := l.Executable()
+	if err != nil {
+		return err
+	}
+	for {
+		f, err := os.OpenFile(exe, os.O_WRONLY, 0)
+		if err == nil {
+			return f.Close()
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for service executable to be released: %w", err)
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }

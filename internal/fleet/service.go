@@ -11,12 +11,13 @@ import (
 // Service is the desktop boundary. The UI can return a reviewed plan hash,
 // never a command, installer name, release URL or a version of its own choice.
 type Service struct {
-	active  atomic.Pointer[Manager]
-	relay   atomic.Pointer[Relay]
-	install func(context.Context, string) error
-	updater *updates.Service
-	version string
-	quit    func()
+	active   atomic.Pointer[Manager]
+	relay    atomic.Pointer[Relay]
+	desktops atomic.Int32
+	install  func(context.Context, string) error
+	updater  *updates.Service
+	version  string
+	quit     func()
 }
 
 func NewService(updater *updates.Service, version string, quit func()) *Service {
@@ -35,6 +36,9 @@ func Attach(s *Service, ctx context.Context, cfg Config) *Manager {
 	}
 	m := New(ctx, cfg)
 	s.active.Store(m)
+	if s.install != nil {
+		s.refreshInstaller()
+	}
 	return m
 }
 
@@ -127,7 +131,7 @@ func (s *Service) startDevice(ctx context.Context, plan, target, version string)
 	}
 	if plan == "" {
 		m.mu.Lock()
-		local := target == m.self.ID && m.overview(version).Access != "admin" && m.cfg.Install != nil && m.ctx.Err() == nil
+		local := target == m.self.ID && m.overview(version).Access != "admin" && m.self.Supported && m.ctx.Err() == nil
 		m.mu.Unlock()
 		if !local {
 			return fault.New("UPDATE_REJECTED", "Review this PC before updating.")

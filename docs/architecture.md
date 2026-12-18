@@ -34,8 +34,8 @@ flowchart LR
 
 | コンテナ | 技術 | 責務 | リポジトリ内パス |
 | --- | --- | --- | --- |
-| デスクトップアプリ本体 | Go・Wails v3、同梱した `resvg.dll`・`tokscale.exe` | トレイ、ウィジェット、TURZX 出力、離席判定、Windows 通知、設定操作、新版の確認・取得・検証。トレイ常駐時は収集・集約・転送・表示購読と設定保存を担当する | `cmd/`、`main.go`、`internal/`、`native/resvg/`、`themes/` |
-| Windows サービス | Go・同梱の `tokscale.exe` | `token-dashboard-service.exe` が Windows 起動時からサインアウト後も収集・集約・転送・表示購読と設定保存を担当する。デスクトップと同じ実行ファイルをサービス用に配置し、Wails や USB 機器の初期化前に処理を分ける | `main.go`、`background_windows.go`、`background_pipe_windows.go`、`internal/winservice/` |
+| デスクトップアプリ本体 | Go・Wails v3、同梱した `resvg.dll`・`tokscale.exe` | トレイ、ウィジェット、TURZX 出力、離席判定、Windows 通知、設定操作、新版の確認・取得・検証、本人の認証が必要な照会と同期。トレイ常駐時は収集・集約・転送・表示購読と設定保存を担当する | `cmd/`、`main.go`、`internal/`、`native/resvg/`、`themes/` |
+| Windows サービス | Go・同梱の `tokscale.exe` | `token-dashboard-service.exe` が Windows 起動時からサインアウト後も履歴収集・集約・転送・表示購読と設定保存を担当する。デスクトップと同じ実行ファイルをサービス用に配置し、Wails や USB 機器の初期化前に処理を分ける | `main.go`、`background_windows.go`、`background_pipe_windows.go`、`internal/winservice/` |
 | デスクトップ画面・ウィジェット | React・TypeScript（WebView2） | トレイから開いた時に起動するメインウィンドウ（分析ダッシュボード、ノード構成、TURZXプレビュー、Style管理、接続・ロール・通知設定、更新適用）と、有効時のみ常駐するデスクトップミニウィジェットを提供する。両方閉じている間は WebView2 を破棄する | `frontend/` |
 | Headless / Hub デーモン | Pure Go CLI（Linux・Windows、`CGO_ENABLED=0`）、Collector有効時のみ対象OS用 `tokscale` | GUI・`resvg`・USB非依存で動作するバックグラウンドプロセス。設定ファイルと環境変数に従い、Collector、Hub（収集なし純粋Hubを含む）、Upstream Link（Nest Hub中継を含む）を実行する | `cmd/`、`internal/` |
 | 更新インストーラー | NSIS | デスクトップアプリと登録済みサービスの停止後にプログラムを更新し、現在の常駐方式で再開する。アンインストール時にサービスを停止・登録解除する | `build/windows/nsis/` |
@@ -64,7 +64,7 @@ flowchart LR
 <a id="design-constraints"></a>
 ## 4. 設計上の制約
 
-- Windows サービスは設定したユーザーのアカウントで実行し、同じプロファイルの利用履歴とユーザー単位の DPAPI を使います。登録・解除には管理者権限が必要です。サービスとしてのログオン権限と資格情報を確認し、パスワードを画面の WebView、引数、アプリの保存領域やログに渡しません。サービス本体と収集ツールは管理者のみが変更できる場所に配置します。
+- Windows サービスは LocalSystem で動作し、登録した利用者のプロファイルから利用履歴を読み取ります。本人の認証が必要な同期・利用枠照会はデスクトップアプリで行います。登録・解除とサービスの更新には管理者の承認が必要です。サービス本体と収集ツールの配置、PC 単位の暗号化と保存先のアクセス制限は[データ設計](design/data.md#設定ファイル)に従います。
 - サインイン時にはどちらの方式でもデスクトップアプリを起動します。サービスとの名前付きパイプは対象ユーザーにアクセスを限定し、リモート接続を拒否します。Hub の管理経路にはサービス操作を公開しません。[処理の引き継ぎ](design/UCP-2.md#background-operation)に従って二重実行を防ぎます。
 - Collector、Upstream Link、Hub 受信・配信、表示購読元の受信、TURZX 送信、新版確認はそれぞれ独立した goroutine で動かし、いずれかの失敗や待機が他の処理や UI・トレイ応答を止めないようにします。
 - 上位 Hub ごとに子から開いた WebSocket 1本を共有し、利用量の送信・表示購読・管理（全体更新とリモート設定変更）を別々の権限で扱います。収集・上位転送と表示購読元の選択は独立しています。リモート Hub を表示購読元に選んだ状態でも、自端末の Collector と Upstream Link を継続できます。

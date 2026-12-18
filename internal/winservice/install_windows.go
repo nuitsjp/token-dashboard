@@ -57,7 +57,7 @@ func checkDirectory(path string) error {
 }
 
 func (l Local) copyBinaries(dir, source, toolHash string) error {
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;" + l.sid.String() + ")")
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;" + serviceSID + ")(A;OICI;GRGX;;;" + l.sid.String() + ")")
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ func cleanBinaries(dir string) error {
 	if err := checkDirectory(dir); err != nil {
 		return err
 	}
-	for _, name := range []string{serviceFile, "tokscale.exe", grantFile} {
+	for _, name := range []string{serviceFile, "tokscale.exe"} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -117,14 +117,7 @@ func (l Local) removeFiles() error {
 	if err := checkDirectory(filepath.Dir(filepath.Dir(exe))); err != nil {
 		return err
 	}
-	dir := filepath.Dir(exe)
-	if err := checkDirectory(dir); err != nil {
-		return err
-	}
-	if err := l.releaseLogonRight(dir); err != nil {
-		return err
-	}
-	return cleanBinaries(dir)
+	return cleanBinaries(filepath.Dir(exe))
 }
 
 func (l Local) install(dataDir, toolHash string) error {
@@ -163,15 +156,6 @@ func (l Local) update(ctx context.Context, toolHash string) error {
 	if err := checkDirectory(dir); err != nil {
 		return errors.Join(err, cleanBinaries(staged))
 	}
-	owned, err := l.ownsGrant(dir)
-	if err != nil {
-		return errors.Join(err, cleanBinaries(staged))
-	}
-	if owned {
-		if err := os.WriteFile(filepath.Join(staged, grantFile), []byte(l.sid.String()), 0600); err != nil {
-			return errors.Join(err, cleanBinaries(staged))
-		}
-	}
 	running := status.State != svc.Stopped
 	if running {
 		if err := l.Stop(ctx); err != nil {
@@ -207,20 +191,4 @@ func (l Local) update(ctx context.Context, toolHash string) error {
 		return errors.Join(err, restore())
 	}
 	return cleanBinaries(old)
-}
-
-// StopPending may end just before Windows releases the executable image.
-func waitForExit(ctx context.Context, process windows.Handle) error {
-	for {
-		status, err := windows.WaitForSingleObject(process, 200)
-		if err != nil {
-			return err
-		}
-		if status == windows.WAIT_OBJECT_0 {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("wait for service process: %w", err)
-		}
-	}
 }

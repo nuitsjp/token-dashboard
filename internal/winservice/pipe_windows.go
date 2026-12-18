@@ -19,7 +19,7 @@ func (l Local) pipe() string {
 // accounts on the same machine, including users of other desktop sessions.
 func (l Local) Listen() (net.Listener, error) {
 	return winio.ListenPipe(l.pipe(), &winio.PipeConfig{
-		SecurityDescriptor: "D:P(A;;GA;;;" + l.sid.String() + ")",
+		SecurityDescriptor: "D:P(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")(A;;0x12008b;;;" + l.sid.String() + ")",
 	})
 }
 
