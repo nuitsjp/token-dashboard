@@ -102,80 +102,109 @@ func Summarize(stats *usage.Stats) Summary {
 	return out
 }
 
-// RenderIconICO generates a 32x32 PNG-in-ICO dynamic gauge icon reflecting remaining quota and severity.
+// RenderIconICO generates the 32x32 tray icon: the brand mark, with an amber or red
+// badge when the lowest remaining quota is low.
 func RenderIconICO(summary Summary) []byte {
-	const size = 32
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-
-	bg := color.NRGBA{R: 18, G: 24, B: 38, A: 255}
-	track := color.NRGBA{R: 51, G: 65, B: 85, A: 255}
-	accent := color.NRGBA{R: 100, G: 116, B: 139, A: 255}
+	var badge *color.NRGBA
 	switch summary.Severity {
-	case "ok":
-		accent = color.NRGBA{R: 34, G: 197, B: 94, A: 255}
 	case "warn":
-		accent = color.NRGBA{R: 245, G: 158, B: 11, A: 255}
+		badge = &color.NRGBA{R: 245, G: 158, B: 11, A: 255}
 	case "critical":
-		accent = color.NRGBA{R: 239, G: 68, B: 68, A: 255}
+		badge = &color.NRGBA{R: 239, G: 68, B: 68, A: 255}
 	}
-	pct := 100.0
-	if summary.WorstLimitRemaining != nil {
-		pct = *summary.WorstLimitRemaining
-	} else if !summary.Ready {
-		pct = 0
-	}
+	return EncodeICO(RenderBrand(32, badge))
+}
 
-	cx, cy := 15.5, 15.5
-	outerR := 14.5
-	ringOut := 13.0
-	ringIn := 8.5
-	sweep := (pct / 100.0) * 2 * math.Pi
-
-	for y := range size {
-		for x := range size {
-			dx := float64(x) - cx
-			dy := float64(y) - cy
-			dist := math.Hypot(dx, dy)
-			if dist > outerR {
+// RenderBrand draws the brand mark (green rounded tile with three bars, the same
+// shape as the app's sidebar logo) at size x size, optionally with a status badge.
+func RenderBrand(size int, badge *color.NRGBA) *image.NRGBA {
+	tile := color.NRGBA{R: 0x53, G: 0xd4, B: 0xad, A: 255}
+	bar := color.NRGBA{R: 0x11, G: 0x29, B: 0x22, A: 255}
+	ring := color.NRGBA{R: 0x11, G: 0x18, B: 0x26, A: 255}
+	// Bars in the 28-unit logo coordinate space: x, y1, y2.
+	bars := [3][3]float64{{7, 13, 18}, {14, 7, 21}, {21, 10, 16}}
+	const halfStroke = 1.75
+	scale := 28 / float64(size)
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	const ss = 4
+	for py := range size {
+		for px := range size {
+			var r, g, b, a float64
+			for sy := range ss {
+				for sx := range ss {
+					x := (float64(px) + (float64(sx)+0.5)/ss) * scale
+					y := (float64(py) + (float64(sy)+0.5)/ss) * scale
+					var c color.NRGBA
+					if roundedRect(x, y, 28, 28, 8) > 0 {
+						continue
+					}
+					c = tile
+					for _, l := range bars {
+						cy := math.Max(l[1], math.Min(l[2], y))
+						if math.Hypot(x-l[0], y-cy) <= halfStroke {
+							c = bar
+						}
+					}
+					if badge != nil {
+						d := math.Hypot(x-21.5, y-21.5)
+						if d <= 6.5 {
+							c = *badge
+						} else if d <= 8 {
+							c = ring
+						}
+					}
+					r += float64(c.R)
+					g += float64(c.G)
+					b += float64(c.B)
+					a++
+				}
+			}
+			if a == 0 {
 				continue
 			}
-			c := bg
-			if dist >= ringIn && dist <= ringOut {
-				// Angle clockwise starting from 12 o'clock.
-				angle := math.Atan2(dx, -dy)
-				if angle < 0 {
-					angle += 2 * math.Pi
-				}
-				if angle <= sweep {
-					c = accent
-				} else {
-					c = track
-				}
-			} else if dist <= 4.0 {
-				c = accent
-			}
-			img.SetNRGBA(x, y, c)
+			img.SetNRGBA(px, py, color.NRGBA{
+				R: uint8(r / a), G: uint8(g / a), B: uint8(b / a), A: uint8(a * 255 / (ss * ss)),
+			})
 		}
 	}
+	return img
+}
 
-	var pngBuf bytes.Buffer
-	_ = png.Encode(&pngBuf, img)
-	pngBytes := pngBuf.Bytes()
+// roundedRect returns a signed distance from (x, y) to a w x h rectangle at the origin with corner radius rad.
+func roundedRect(x, y, w, h, rad float64) float64 {
+	dx := math.Max(math.Abs(x-w/2)-(w/2-rad), 0)
+	dy := math.Max(math.Abs(y-h/2)-(h/2-rad), 0)
+	return math.Hypot(dx, dy) - rad
+}
 
-	// Wrap PNG directly in a single-entry ICO container (standard Windows Vista+ format).
+// EncodeICO wraps PNG images in an ICO container (Windows Vista+ format).
+func EncodeICO(images ...*image.NRGBA) []byte {
+	pngs := make([][]byte, len(images))
+	for i, img := range images {
+		var buf bytes.Buffer
+		_ = png.Encode(&buf, img)
+		pngs[i] = buf.Bytes()
+	}
 	var ico bytes.Buffer
 	_ = binary.Write(&ico, binary.LittleEndian, uint16(0)) // reserved
 	_ = binary.Write(&ico, binary.LittleEndian, uint16(1)) // type: icon
-	_ = binary.Write(&ico, binary.LittleEndian, uint16(1)) // count: 1
-	ico.WriteByte(size)                                    // width
-	ico.WriteByte(size)                                    // height
-	ico.WriteByte(0)                                       // color palette
-	ico.WriteByte(0)                                       // reserved
-	_ = binary.Write(&ico, binary.LittleEndian, uint16(1)) // planes
-	_ = binary.Write(&ico, binary.LittleEndian, uint16(32))
-	_ = binary.Write(&ico, binary.LittleEndian, uint32(len(pngBytes)))
-	_ = binary.Write(&ico, binary.LittleEndian, uint32(6+16)) // offset
-	ico.Write(pngBytes)
+	_ = binary.Write(&ico, binary.LittleEndian, uint16(len(images)))
+	offset := 6 + 16*len(images)
+	for i, img := range images {
+		size := img.Bounds().Dx()
+		ico.WriteByte(uint8(size % 256)) // 0 means 256
+		ico.WriteByte(uint8(size % 256))
+		ico.WriteByte(0)                                       // color palette
+		ico.WriteByte(0)                                       // reserved
+		_ = binary.Write(&ico, binary.LittleEndian, uint16(1)) // planes
+		_ = binary.Write(&ico, binary.LittleEndian, uint16(32))
+		_ = binary.Write(&ico, binary.LittleEndian, uint32(len(pngs[i])))
+		_ = binary.Write(&ico, binary.LittleEndian, uint32(offset))
+		offset += len(pngs[i])
+	}
+	for _, p := range pngs {
+		ico.Write(p)
+	}
 	return ico.Bytes()
 }
 

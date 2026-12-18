@@ -277,7 +277,8 @@ func run() error {
 		title := cfg.Name + " v" + cfg.Version
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Title: title, Width: 1330, Height: 880, URL: "/#" + route,
-			Windows: application.WindowsWindow{Theme: application.Dark},
+			Frameless: true,
+			Windows:   application.WindowsWindow{Theme: application.Dark},
 		})
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			windowMu.Lock()
@@ -364,7 +365,8 @@ func run() error {
 			MinWidth: 264, MinHeight: 192,
 			AlwaysOnTop: true,
 			Frameless:   true,
-			Windows:     application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350},
+			// The main window owns the single taskbar button; Mini mode stays reachable from the tray.
+			Windows: application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350, HiddenOnTaskbar: true},
 		}
 		if screen := app.Screen.GetPrimary(); screen != nil {
 			area := screen.WorkArea
