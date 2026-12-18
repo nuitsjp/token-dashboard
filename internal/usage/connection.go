@@ -39,6 +39,7 @@ type Connection struct {
 func (s *State) InvalidateConnection() {
 	s.mu.Lock()
 	s.links = Connection{}
+	s.serviceConnection = nil
 	s.localDetails = nil
 	s.mu.Unlock()
 }
@@ -147,6 +148,10 @@ func (v *Connection) devices(d *Details) []ConnectionDevice {
 
 func (s *State) Connection() Connection {
 	s.mu.Lock()
+	if remote := s.serviceConnection; remote != nil {
+		s.mu.Unlock()
+		return *remote
+	}
 	view, latest, local := s.links, s.latest, s.localDetails
 	s.mu.Unlock()
 	if view.Source == "" {

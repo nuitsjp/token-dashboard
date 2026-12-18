@@ -65,11 +65,14 @@
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
-### Windows の常駐方式の画面確認
+### Windows の常駐方式の確認
 
-プロジェクト直下で環境構築後、`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev` を順に実行します。別のデスクトップ版が起動していない状態で、確認用 PowerShell に限って `WAILS_DATA_DIR` に専用ディレクトリの絶対パス、`WAILS_BACKGROUND_PREVIEW` に `1`、`WAILS_WEBVIEW_DEBUG_PORT` に空きポートを指定し、`.\bin\token-dashboard.exe --show` を起動します。
+Windows で環境構築後、プロジェクト直下で `node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev` を順に実行します。別のデスクトップ版を終了し、確認用 PowerShell で `WAILS_WEBVIEW_DEBUG_PORT` に空きポートを指定して `.\bin\token-dashboard.exe --show` を起動します。普段の設定で実 Hub のデータを受信できることを確認します。Web 検証サーバーには常駐方式の操作を表示しません。
 
-開発版の常駐方式の取得・変更だけが固定応答になります。Windows サービスの登録、権限の変更、資格情報の入力はありません。Settings で両方式に切り替え、切り替え中と稼働中の表示、トレイの終了項目を確認します。Mini mode で両表示を試し、両ウィンドウをそれぞれ閉じてトレイから再表示します。画面は `http://wails.localhost/#/settings` と `http://wails.localhost/#/widget` です。トレイで終了し、確認用 PowerShell を閉じます。通常起動と配布版では固定応答を使いません。
+1. `http://wails.localhost/#/settings` で常駐方式と稼働状態を確認します。Mini mode の `http://wails.localhost/#/widget` を開き、両ウィンドウを別々に閉じてトレイから再表示します。
+2. `Windows service` の選択で実際のサービス登録を開始します。管理者の承認後、現在の Windows ユーザーのパスワードを Windows の画面に入力します。管理者にも「サービスとしてログオン」の権限が必要です。未付与の場合は別の確認画面が開きます。許可すると、このユーザーで動くすべてのサービスに適用されます。キャンセル時には元の方式を維持します。
+3. `Running` を確認し、トレイの `Exit desktop app` 後も Windows のサービス管理画面で稼働を確認します。アプリを再度起動し、同じ Hub のデータと設定を確認します。配布版はインストーラーでサインイン時の自動起動を登録します。
+4. `System tray` に戻し、サービス登録が消えたことを確認します。今回の登録でログオン権限を追加した場合は、この権限も解除されます。トレイの `Exit` で終了します。開発版と配布版はどちらも Windows の実際の登録状態を照会し、失敗時に固定値を表示しません。
 
 ### 共通の実行環境
 

@@ -1,4 +1,4 @@
-import { Badge, Card, Group, Radio, Stack, Title } from '@mantine/core';
+import { Badge, Card, Group, Radio, Stack, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { backgroundState, useSwitchBackground } from '../../features/application/queries';
 import { ErrorNotice } from '../../shared/ErrorNotice';
@@ -11,7 +11,7 @@ export function BackgroundOperation() {
   const busy = change.isPending || current.data?.status === 'switching';
   const error = current.error ?? change.error;
   const running = current.data?.status === 'running';
-  const status = busy ? 'Switching...' : error ? 'Error' : running ? 'Running' : 'Stopped';
+  const status = busy ? 'Switching...' : error || current.data?.status === 'error' ? 'Error' : running ? 'Running' : 'Stopped';
   const mode = change.isPending ? change.variables : current.data?.mode;
 
   return <Card component="section" aria-label="Background operation" withBorder padding="md">
@@ -31,6 +31,7 @@ export function BackgroundOperation() {
         </Stack>
       </Radio.Group>
       <ErrorNotice error={error} />
+      {!busy && current.data?.detail && <Text role="alert" c="red" size="sm">{current.data.detail}</Text>}
     </Stack>
   </Card>;
 }

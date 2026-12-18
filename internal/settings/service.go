@@ -125,6 +125,7 @@ type Service struct {
 	WriteClipboard func(string) bool
 	mu             sync.Mutex
 	path           string
+	commit         func(Commit) error
 	nodeID, hubID  string
 	entropy        []byte
 	list           func() ([]turzx.Device, error)
@@ -493,11 +494,24 @@ func (s *Service) read() (file, connection, error) {
 	var conn connection
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return file{Source: "Local"}, conn, nil
+		s.cacheValid = false
+		s.cachedFile = file{Source: "Local"}
+		return s.cachedFile, conn, nil
 	}
 	if err != nil {
 		return saved, conn, err
 	}
+	saved, conn, err = s.decode(data)
+	if err != nil {
+		return saved, conn, err
+	}
+	s.storeCache(info, saved, conn, true)
+	return cloneFile(saved), conn, nil
+}
+
+func (s *Service) decode(data []byte) (file, connection, error) {
+	var saved file
+	var conn connection
 	unreadable := fault.New("SETTINGS_UNREADABLE", "The saved settings cannot be read. They may belong to another Windows user.")
 	if err := json.Unmarshal(data, &saved); err != nil {
 		return saved, conn, unreadable
@@ -516,8 +530,7 @@ func (s *Service) read() (file, connection, error) {
 		if saved.Source == "Hub" {
 			return saved, conn, unreadable
 		}
-		s.storeCache(info, saved, conn, true)
-		return cloneFile(saved), conn, nil
+		return saved, conn, nil
 	}
 	sealed, err := base64.StdEncoding.DecodeString(saved.Connection)
 	if err != nil {
@@ -530,8 +543,7 @@ func (s *Service) read() (file, connection, error) {
 	if err := json.Unmarshal(plain, &conn); err != nil {
 		return saved, conn, unreadable
 	}
-	s.storeCache(info, saved, conn, true)
-	return cloneFile(saved), conn, nil
+	return saved, conn, nil
 }
 
 func (s *Service) storeCache(info fs.FileInfo, saved file, conn connection, connSet bool) {
@@ -590,6 +602,14 @@ func (s *Service) write(saved file) error {
 	data, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
 		return err
+	}
+	if s.commit != nil {
+		base, err := fingerprint(s.cachedFile)
+		if err != nil {
+			return err
+		}
+		s.cacheValid = false
+		return s.commit(Commit{Base: base, Data: data})
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err

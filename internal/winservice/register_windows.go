@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"unsafe"
 
@@ -13,7 +14,10 @@ import (
 // Register is only called in an elevated process. Windows prompts for the
 // service account password there, so it never crosses a process boundary in
 // application messages, settings, arguments or environment variables.
-func (l Local) Register() error {
+func (l Local) Register(dataDir string) error {
+	if !filepath.IsAbs(dataDir) || len(filepath.VolumeName(dataDir)) != 2 {
+		return errors.New("the service needs a local absolute data directory")
+	}
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CREATE_SERVICE)
 	if err != nil {
 		return fmt.Errorf("open local service manager for registration: %w", err)
@@ -40,13 +44,21 @@ func (l Local) Register() error {
 	defer clear(password)
 	// Verify both the password and the effective service logon right. Do not
 	// silently change local or domain security policy.
-	if err := verifyServiceLogon(user, domain, &password[0]); err != nil {
-		return err
+	if err := l.verifyServiceLogon(user, domain, &password[0]); err != nil {
+		if !errors.Is(err, windows.ERROR_LOGON_TYPE_NOT_GRANTED) {
+			return err
+		}
+		if err := l.requestLogonRight(account, filepath.Dir(exe)); err != nil {
+			return err
+		}
+		if err := l.verifyServiceLogon(user, domain, &password[0]); err != nil {
+			return err
+		}
 	}
 	s, err := windows.CreateService(scm, windows.StringToUTF16Ptr(l.Name()),
 		windows.StringToUTF16Ptr("Token Dashboard ("+account+")"), windows.SERVICE_QUERY_STATUS,
 		windows.SERVICE_WIN32_OWN_PROCESS, windows.SERVICE_DEMAND_START, windows.SERVICE_ERROR_NORMAL,
-		windows.StringToUTF16Ptr(windows.ComposeCommandLine([]string{exe})), nil, nil, nil,
+		windows.StringToUTF16Ptr(windows.ComposeCommandLine([]string{exe, "--service", dataDir})), nil, nil, nil,
 		windows.StringToUTF16Ptr(account), &password[0])
 	if err != nil {
 		return fmt.Errorf("register local service: %w", err)
@@ -109,15 +121,14 @@ func (l Local) password(account string) ([]uint16, error) {
 	if group := windows.UTF16ToString(domain); group != "" {
 		name = group + `\` + name
 	}
-	sid, _, _, err := windows.LookupSID("", name)
-	if err != nil || !l.sid.Equals(sid) || len(password) == 0 || password[0] == 0 {
+	if l.checkAccount(name) != nil || len(password) == 0 || password[0] == 0 {
 		clear(password)
 		return nil, errors.New("enter the password for the current Windows account")
 	}
 	return password, nil
 }
 
-func verifyServiceLogon(user, domain string, password *uint16) error {
+func (l Local) verifyServiceLogon(user, domain string, password *uint16) error {
 	const logon32LogonService = 5
 	var token windows.Token
 	ok, _, err := logonUser.Call(uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(user))),
@@ -127,5 +138,13 @@ func verifyServiceLogon(user, domain string, password *uint16) error {
 	if ok == 0 {
 		return fmt.Errorf("verify Windows service logon: %w", err)
 	}
-	return token.Close()
+	defer token.Close()
+	info, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if !l.sid.Equals(info.User.Sid) {
+		return errors.New("Windows logged on a different service account")
+	}
+	return nil
 }

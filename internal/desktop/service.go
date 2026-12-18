@@ -39,6 +39,7 @@ type Controls struct {
 type BackgroundState struct {
 	Mode   string `json:"mode"`
 	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
 }
 
 func (s *Service) GetBackground() (BackgroundState, error) {

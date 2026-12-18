@@ -5,6 +5,7 @@ package winservice
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,11 +17,16 @@ import (
 // Local derives all names from the process token, never from a node ID, a
 // network address, or an identifier supplied by the WebView.
 type Local struct {
-	sid *windows.SID
+	sid    *windows.SID
+	groups []windows.SIDAndAttributes
 }
 
 func Current() (Local, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	return forToken(windows.GetCurrentProcessToken())
+}
+
+func forToken(token windows.Token) (Local, error) {
+	user, err := token.GetTokenUser()
 	if err != nil {
 		return Local{}, fmt.Errorf("read Windows account: %w", err)
 	}
@@ -36,12 +42,13 @@ func (l Local) Executable() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, "Token Dashboard", l.sid.String(), "token-dashboard-service.exe"), nil
+	return filepath.Join(root, "Token Dashboard", l.sid.String(), serviceFile), nil
 }
 
 type Status struct {
 	Registered bool
 	StartType  uint32
+	DataDir    string
 	svc.Status
 }
 
@@ -60,7 +67,11 @@ func (l Local) Status() (Status, error) {
 	if err != nil {
 		return Status{}, fmt.Errorf("query local service: %w", err)
 	}
-	return Status{Registered: true, StartType: config.StartType, Status: state}, nil
+	args, err := windows.DecomposeCommandLine(config.BinaryPathName)
+	if err != nil {
+		return Status{}, err
+	}
+	return Status{Registered: true, StartType: config.StartType, Status: state, DataDir: args[2]}, nil
 }
 
 func (l Local) open(access uint32) (*mgr.Service, mgr.Config, error) {
@@ -87,21 +98,35 @@ func (l Local) open(access uint32) (*mgr.Service, mgr.Config, error) {
 	return s, config, nil
 }
 
+func (l Local) checkAccount(name string) error {
+	// SCM can return a local account with "." in place of the computer name.
+	if strings.HasPrefix(name, ".\\") {
+		host, err := os.Hostname()
+		if err != nil {
+			return err
+		}
+		name = host + name[1:]
+	}
+	account, _, _, err := windows.LookupSID("", name)
+	if err != nil {
+		return fmt.Errorf("resolve service account: %w", err)
+	}
+	if !l.sid.Equals(account) {
+		return errors.New("the service account is not the current Windows user")
+	}
+	return nil
+}
+
 func (l Local) checkConfig(config mgr.Config) error {
 	exe, err := l.Executable()
 	if err != nil {
 		return err
 	}
-	if config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS ||
-		!strings.EqualFold(config.BinaryPathName, windows.ComposeCommandLine([]string{exe})) {
+	args, err := windows.DecomposeCommandLine(config.BinaryPathName)
+	if err != nil || config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS ||
+		len(args) != 3 || !strings.EqualFold(args[0], exe) || args[1] != "--service" ||
+		!filepath.IsAbs(args[2]) || !strings.EqualFold(config.BinaryPathName, windows.ComposeCommandLine(args)) {
 		return errors.New("unexpected Token Dashboard service executable")
 	}
-	account, _, _, err := windows.LookupSID("", config.ServiceStartName)
-	if err != nil {
-		return fmt.Errorf("resolve service account: %w", err)
-	}
-	if !l.sid.Equals(account) {
-		return errors.New("the service is registered for a different Windows account")
-	}
-	return nil
+	return l.checkAccount(config.ServiceStartName)
 }

@@ -497,6 +497,7 @@ type State struct {
 	pending           string
 	source            string
 	links             Connection
+	serviceConnection *Connection
 	localDetails      *Details
 	connectionChanged chan struct{}
 	changed           chan struct{}
@@ -585,6 +586,7 @@ func (s *State) SetSource(source string) {
 	s.latest = nil
 	s.initial, s.pending = nil, ""
 	s.links = Connection{Source: source}
+	s.serviceConnection = nil
 	s.localDetails = nil
 	s.notifyLocked()
 	s.mu.Unlock()
@@ -605,3 +607,39 @@ func (s *State) Touch() {
 
 // Changed receives after one or more Set calls; only the newest value matters.
 func (s *State) Changed() <-chan struct{} { return s.changed }
+
+// Publication is the desktop projection of the worker. Nodes are needed for
+// per-device and per-Hub queries, but are never part of the public Stats JSON.
+type Publication struct {
+	Source          string
+	Latest, Initial *Stats
+	Pending         string
+	Nodes           []hubstore.NodeSnapshot
+}
+
+func (s *State) Publish() Publication {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := Publication{Source: s.source, Latest: s.latest, Initial: s.initial, Pending: s.pending}
+	if p.Latest != nil {
+		p.Nodes = p.Latest.nodes
+	}
+	return p
+}
+
+// Receive keeps connection-only changes independent of the display and alerts.
+func (s *State) Receive(p *Publication, connection *Connection) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if connection != nil {
+		s.serviceConnection = connection
+		s.notifyConnectionLocked()
+	}
+	if p != nil {
+		if p.Latest != nil {
+			p.Latest.nodes = p.Nodes
+		}
+		s.source, s.latest, s.initial, s.pending = p.Source, p.Latest, p.Initial, p.Pending
+		s.notifyLocked()
+	}
+}

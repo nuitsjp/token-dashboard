@@ -114,6 +114,20 @@ Section "Application"
     Abort
   ${EndIf}
   SetRegView 64
+  ; Update the protected service copy before replacing the desktop files.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  ClearErrors
+  File "..\..\..\bin\${APP_EXE}"
+  File "..\..\..\bin\tokscale.exe"
+  IfErrors failed
+  ExecWait '"$PLUGINSDIR\${APP_EXE}" --update-service' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    MessageBox MB_ICONSTOP "Windows サービスの更新を完了できなかったため、デスクトップ版の更新を中止しました。"
+    SetErrorLevel 14
+    Abort
+  ${EndIf}
   SetOutPath "$INSTDIR"
   ClearErrors
   File "..\..\..\bin\${APP_EXE}"
@@ -186,10 +200,21 @@ FunctionEnd
 Section "Uninstall"
   SetShellVarContext current
   SetRegView 64
-  Delete "$INSTDIR\${APP_EXE}"
-  IfErrors 0 +3
-    MessageBox MB_ICONSTOP "アプリを終了してからアンインストールしてください。"
+  IfFileExists "$INSTDIR\${APP_EXE}" 0 unremove
+  ClearErrors
+  FileOpen $0 "$INSTDIR\${APP_EXE}" a
+  IfErrors unbusy
+  FileClose $0
+  ExecWait '"$INSTDIR\${APP_EXE}" --uninstall-service' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    MessageBox MB_ICONSTOP "Windows サービスの停止と登録解除を完了できなかったため、アンインストールを中止しました。"
+    SetErrorLevel 15
     Abort
+  ${EndIf}
+unremove:
+  Delete "$INSTDIR\${APP_EXE}"
+  IfErrors unbusy
   Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$INSTDIR\resvg.dll"
   Delete "$INSTDIR\resvg-LICENSE.txt"
@@ -202,4 +227,10 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\${APP_ID}"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
   ; Never remove the separate AppData directory.
+  Goto unend
+unbusy:
+  MessageBox MB_ICONSTOP "アプリを終了してからアンインストールしてください。"
+  SetErrorLevel 11
+  Abort
+unend:
 SectionEnd

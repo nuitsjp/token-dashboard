@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,8 @@ try {
     buildTokscale(arch);
     bundleResvg();
     const production = command === 'desktop';
+    const toolHash = createHash('sha256').update(readFileSync('bin/tokscale.exe')).digest('hex');
+    overrides.push(['buildTokscaleSHA256', toolHash]);
     // Identity and version come from app.json; the manifest file is a template.
     const manifest = readFileSync('build/windows/app.manifest', 'utf8').replaceAll('__APP_ID__', app.id).replaceAll('__APP_VERSION__', app.version);
     writeFileSync('bin/app.manifest', manifest);

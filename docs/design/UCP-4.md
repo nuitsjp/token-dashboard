@@ -4,6 +4,7 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
+| Windows のバックグラウンド処理 | トレイとサービスで収集、Hub、上位接続の処理を共用する。サービスから利用状況と接続状態をデスクトップへ送り、既存の端末管理要求をサービス側の接続に中継する | `main.go`、`background_windows.go`、`background_pipe_windows.go`、`internal/usage/usage.go`、`internal/usage/connection.go`、`internal/fleet/relay.go`、`internal/fleet/link.go` |
 | デーモン構成読込 | 設定ファイルと環境変数から自身のロール（Collector・Hub・Upstream Link）、`hubId`・`nodeId`、データ保存先、認証トークンを読み込み、必須項目とファイル権限（Linux `0600`）を検証して対象ロールを起動する | `internal/agentconfig/config.go`、`internal/agentconfig/perm_unix.go`、`internal/agentconfig/perm_other.go`、`cmd/token-dashboard-agent/main.go` |
 | Hub の稼働確認 | `status` は自身の設定と `GET /healthz` の Hub ID を照合し、待受アドレスと Tailscale Serve の転送設定から接続先を表示する。保存済みのノードファイルを読み取り、Dashboard と同じオンライン判定を使う。デーモンの起動、ストアの初期化、トークンの送信は行わない | `cmd/token-dashboard-agent/status.go`、`cmd/token-dashboard-agent/serve.go`、`internal/hubstore/store.go` |
 | Collector 収集 | 自端末の `tokscale` から日別のトークン5種内訳、ツール別・モデル別内訳、推定コスト、利用枠（有効時）、直近消費速度を収集し、自ノードのスナップショットを生成する | `internal/collector/collector.go`、`internal/collector/tokscale.go`、`internal/collector/platform_windows.go`、`internal/collector/platform_other.go`、`cmd/token-dashboard-agent/main.go` |
@@ -39,3 +40,5 @@ sequenceDiagram
 UC 固有の逸脱として、純粋 Hub は Collector と上位転送を起動せず、階層中継では上位転送を有効にする。Headless の送信専用端末は待受も表示用の購読も行わない。
 
 Windows 版は[常駐方式の切り替え](UCP-2.md#background-operation)で、既存のロール構成、表示購読、Hub 管理経路をまとめて引き継ぐ。サービス稼働中にデスクトップアプリを開いても上位 Hub との接続を追加せず、サービスから最新の集計と接続状態を受け取る。表示側の切断でサービスの収集や配信を止めない。
+
+リモート設定の反映で接続を作り直す場合は、設定結果を送った後で同じ WebSocket に Ping を送り、相手が先行するメッセージを受け取ったことを Pong で確認する。応答待ちの上限は5秒とし、通信障害時も保存済みの変更を実行中の処理に反映する。更新インストーラーの検証と起動はサインイン中のデスクトップが担当する。

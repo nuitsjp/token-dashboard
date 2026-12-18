@@ -35,6 +35,12 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	sent := false
+	var process windows.Handle
+	defer func() {
+		if process != 0 {
+			windows.CloseHandle(process)
+		}
+	}()
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("wait for service state %d: %w", want, err)
@@ -44,6 +50,9 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 			return err
 		}
 		if status.State == want {
+			if process != 0 {
+				return waitForExit(ctx, process)
+			}
 			return nil
 		}
 		switch status.State {
@@ -60,6 +69,10 @@ func (l Local) transition(ctx context.Context, want svc.State) error {
 			sent = true
 		case svc.Running:
 			if !sent {
+				process, err = windows.OpenProcess(windows.SYNCHRONIZE, false, status.ProcessId)
+				if err != nil {
+					return fmt.Errorf("observe service shutdown: %w", err)
+				}
 				if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
 					return fmt.Errorf("stop service: %w", err)
 				}
