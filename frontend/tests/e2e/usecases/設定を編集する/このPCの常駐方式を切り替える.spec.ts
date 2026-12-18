@@ -152,9 +152,10 @@ test('このPCの常駐方式を切り替える @background', async () => {
       page = await app.attach();
       expect(page.context().pages().some(p => p.url().endsWith('/#/widget'))).toBe(false);
       await expect(page.getByLabel('All-time usage')).toContainText('294 tokens', { timeout: 20_000 });
+      await page.getByRole('link', { name: 'Desktop Widget' }).click();
+      await expect(showWidget()).toHaveAttribute('aria-checked', 'false');
       await openSettings();
       await expect(mode('Windows service')).toBeChecked();
-      await expect(showWidget()).toHaveAttribute('aria-checked', 'false');
       await expect.poll(remaining, { timeout: 20_000 }).toBe(42);
       expect(service(id)?.pid).toBe(servicePID);
     });
