@@ -48,6 +48,39 @@ func TestRequireManagementAndExactReviewedConnection(t *testing.T) {
 	}
 }
 
+func TestWorkerRequiresAnAttachedDesktopOnlyForInstallation(t *testing.T) {
+	s := NewWorker("1.0.0", func(context.Context, string) error {
+		t.Error("started installer without a desktop")
+		return nil
+	})
+	cfg := Config{
+		NodeID: "pc", Allow: true, AllowConfig: true,
+		GetConfig: func() (RemoteConfigView, error) { return RemoteConfigView{}, nil },
+		SetConfig: func(RemoteConfigSave) (RemoteConfigView, func(), error) { return RemoteConfigView{}, nil, nil },
+	}
+	m := Attach(s, t.Context(), cfg)
+	check := func(available bool) {
+		t.Helper()
+		if m.self.Supported != available || !m.self.ConfigSupported || !m.self.ConfigEnabled {
+			t.Fatalf("installer available = %t, device = %+v", available, m.self)
+		}
+	}
+	check(false)
+	first := DesktopConnected(s)
+	check(true)
+	// A reconnect can overlap the preceding session and a settings reload.
+	second := DesktopConnected(s)
+	m = Attach(s, t.Context(), cfg)
+	first()
+	check(true)
+	second()
+	check(false)
+	cmd := command{Target: m.self.ID, Instance: m.self.Instance, Version: "2.0.0", Deadline: time.Now().Add(time.Minute).Unix()}
+	if m.route("after-disconnect", cmd) {
+		t.Fatal("accepted update after the last desktop disconnected")
+	}
+}
+
 func TestApplyRequiresParentConsentVersionAndLiveSession(t *testing.T) {
 	called := make(chan string, 2)
 	m := New(t.Context(), Config{Parent: true, NodeID: "pc", Version: "1.0.0", Install: func(_ context.Context, version string) error {

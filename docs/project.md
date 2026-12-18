@@ -106,6 +106,7 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 | 全体検証 | `node scripts/run.mjs verify` | 生成、型検査、Lint、単体テスト、Go のテストと vet、文書検査、E2E がすべて合格します。Windows では同梱版 tokscale の Antigravity 関連テストも実行します。生成のあと、画面の検査と検証用サーバーのビルド、Go のテスト、vet、文書検査を並列に実行し、出力の各行に `[check:go]` のようにタスク名を付けます |
 | TURZX 実機の列挙 | `$env:TURZX_DEVICE_TEST='1'; go test -run TestListConnected -v ./internal/turzx` | 接続中の TURZX が `TURZX1.0 (633A6E01)` の形式の表示名で列挙されます。TURZX を接続した PC で手動で実行します |
 | 文書検査 | `python scripts/doc_check.py .` | NG が0件です |
+| Windows の常駐方式の E2E | `node scripts/run.mjs test:background` | `TokenDashboard` サービスとその配置先がない Windows で実行します。管理者の承認が必要です。専用のアプリ ID と一時データを使い、実際にサービスを登録し、トレイに戻して解除します。外部 CLI の応答はテスト用に固定し、履歴と利用枠を変化させます。サインアウトの代わりにデスクトップアプリを終了し、サービスによる履歴の取り込み、Hub の受信と転送、再接続後の利用枠の照会を検証します。通常の `verify` には含めず、Windows CI の独立したステップで実行します |
 | 全体更新の E2E | `node scripts/run.mjs verify` | 「接続中の端末を確認して全体を更新する」では、一時ディレクトリ内の署名鍵と配布物を使います。利用量の権限だけでは更新できず、対象変更時は再確認を求めます。中継と最上位の Agent が順に更新し、失敗した端末を含む結果を再起動後にも表示します |
 | この PC の更新の E2E | `node scripts/run.mjs test:desktop` | 「起動時に取得した新版で更新して再起動する」の E2E が合格します。v0.1.0 と v0.2.0 のインストーラーを作り、実際にインストールして更新し、最後にアンインストールします。動いている Token Dashboard をすべて止め、インストールしていない状態で、手元で実行します。`verify` には含めません |
 | Styleを追加する E2E | `node scripts/run.mjs test:styles` | Windows上でサーバー版・開発版をビルドし、ネイティブのフォルダー選択、4サンプルと9.2インチ旧形式の取り込み・適用・再起動を検証します。一時データフォルダーと切断済みの機器識別子を使います。動いている Token Dashboard を止めてから実行します。`verify`には含めません |

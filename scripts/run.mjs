@@ -76,7 +76,7 @@ try {
     // Needs gh to read the latest release. The result is site/dist.
     run(process.execPath, ['site/build.mjs']);
   } else if (command === 'help') {
-    console.log('node scripts/run.mjs setup | dev | build | package | server | verify | test:core | test:desktop | test:styles | tag [version] | release <args> | site');
+    console.log('node scripts/run.mjs setup | dev | build | package | server | verify | test:core | test:desktop | test:styles | test:background | tag [version] | release <args> | site');
   } else {
     if (!existsSync(cli)) throw new Error('先に node scripts/run.mjs setup を実行してください。');
     if (command === 'dev') {
@@ -88,6 +88,12 @@ try {
       if (!windows) throw new Error('Native style import verification is Windows-only.');
       run(cli, ['task', 'build:dev']);
       run('npm', ['--prefix', 'frontend', 'run', 'test:e2e', '--', '--grep', '@style-import', '--workers=1'], root, { STYLE_E2E: '1' });
+    } else if (command === 'test:background') {
+      if (!windows) throw new Error('The background operation test requires Windows.');
+      // Uses the real local service manager. Never run as part of a user's normal verify.
+      run(cli, ['task', 'frontend:build']);
+      run(cli, ['task', 'build:agent']);
+      run('npm', ['--prefix', 'frontend', 'run', 'test:e2e', '--', '--grep', '@background', '--workers=1'], root, { BACKGROUND_E2E: '1' });
     } else if (command === 'test:desktop') {
       // Installs, updates and uninstalls the desktop app; never part of verify.
       run('npm', ['--prefix', 'frontend', 'run', 'test:e2e', '--', '--grep', '@desktop'], root, { DESKTOP_E2E: '1' });

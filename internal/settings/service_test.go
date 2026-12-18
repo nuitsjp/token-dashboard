@@ -36,6 +36,39 @@ func fieldErrors(t *testing.T, err error) map[string]string {
 	return public.FieldErrors
 }
 
+func TestServiceRejectsDesktopEditBasedOnStaleSettings(t *testing.T) {
+	worker, path := newService(t, &[]turzx.Device{})
+	desktop := New(path, "test.app", nil, slog.Default())
+	if err := PreserveIdentity(worker); err != nil {
+		t.Fatal(err)
+	}
+	var edit Commit
+	RouteWrites(desktop, func(c Commit) error { edit = c; return nil })
+	if err := SetWidgetEnabled(desktop, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.Save(SaveRequest{Source: "Hub", URL: "https://hub.example.com", Token: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	var stale *fault.Error
+	if err := ApplyCommit(worker, edit); !errors.As(err, &stale) || stale.Code != "SETTINGS_CHANGED" {
+		t.Fatalf("stale edit returned %v", err)
+	}
+	view, err := worker.Get()
+	if err != nil || view.Source != "Hub" || view.Widget.Enabled {
+		t.Fatalf("concurrent save was overwritten: %v, %v", view, err)
+	}
+	// Reloading the desktop and repeating the edit must keep the Hub change.
+	RouteWrites(desktop, func(c Commit) error { return ApplyCommit(worker, c) })
+	if err := SetWidgetEnabled(desktop, true); err != nil {
+		t.Fatal(err)
+	}
+	view, err = worker.Get()
+	if err != nil || view.Source != "Hub" || !view.Widget.Enabled {
+		t.Fatalf("reloaded edit failed: %v, %v", view, err)
+	}
+}
+
 func TestSaveKeepsSelectedDisplayWhileUnplugged(t *testing.T) {
 	devices := []turzx.Device{{ID: first, Name: "TURZX1.0 (633A6E01)"}, {ID: second, Name: "TURZX1.0 (8F21C4D0)"}}
 	s, _ := newService(t, &devices)
