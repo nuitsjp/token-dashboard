@@ -37,7 +37,7 @@ for (const scenario of cases) {
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     let saved: ReturnType<typeof readSettings>;
     let manifestText: string;
-    const style = page.getByRole('textbox', { name: 'Display style' });
+    const style = page.locator('button.choose[aria-pressed="true"] strong');
     const preview = page.getByRole('img', { name: 'Display preview' });
     const warning = `The selected style could not be ${scenario.reason}. Switched to ${scenario.label}.`;
     const frames = async () => (await fetchRecordedFrames(server!.url)) ?? [];
@@ -79,14 +79,14 @@ for (const scenario of cases) {
         await expect.poll(hub.streams).toBe(1);
         hub.send('snapshot', usage(11_111));
         if (liveFailure) {
-          await expect(style).toHaveValue('Additional style');
+          await expect(style).toHaveText('Additional style');
           await hasFrame(external, '11,111');
           chmodSync(settingsFile, 0o444);
           try {
             hub.send('stats', usage(22_222));
             await expect(page.getByRole('alert')).toContainText('Could not switch to the default style.');
             expect(readSettings()).toEqual(saved);
-            await expect(style).toHaveValue('Additional style');
+            await expect(style).toHaveText('Additional style');
             const captured = await frames();
             expect(captured.some(frame => frame.request.theme === external && Boolean(frame.error))).toBe(true);
             expect(captured.some(frame => frame.request.theme === scenario.id)).toBe(false);
@@ -97,7 +97,7 @@ for (const scenario of cases) {
         await expect.poll(() => readSettings().limitStyle).toBe(scenario.id);
       });
       await test.step('手順2', async () => {
-        await expect(style).toHaveValue(scenario.label);
+        await expect(style).toHaveText(scenario.label);
         await expect(page.getByRole('alert')).toContainText(warning);
         await hasFrame(scenario.id, liveFailure ? '22,222' : '11,111');
         await expect.poll(() => preview.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual(scenario.size);
@@ -111,15 +111,15 @@ for (const scenario of cases) {
         await page.goto(server.url);
         await expect.poll(hub.streams).toBe(1);
         hub.send('snapshot', usage(44_444));
-        await expect(style).toHaveValue(scenario.label);
+        await expect(style).toHaveText(scenario.label);
         await hasFrame(scenario.id, '44,444');
       });
       await test.step('受け入れ条件', async () => {
         expect(readSettings()).toEqual({ ...saved, limitStyle: scenario.id });
         expect(readFileSync(manifestFile, 'utf8')).toBe(manifestText);
-        await style.click();
-        await page.getByRole('option', { name: scenario.other, exact: true }).click();
-        await expect(style).toHaveValue(scenario.other);
+        await page.getByRole('button', { name: 'Style', exact: true }).click();
+        await page.getByRole('button', { name: scenario.other, exact: true }).click();
+        await expect(style).toHaveText(scenario.other);
       });
     } finally {
       await server?.stop();

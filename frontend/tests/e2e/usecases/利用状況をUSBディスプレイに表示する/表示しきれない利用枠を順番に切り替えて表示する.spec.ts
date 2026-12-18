@@ -7,7 +7,7 @@ import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening the
-// window and stopping the process for Exit. Cycle is set on the Settings page of `page`, and the image is
+// window and stopping the process for Exit. Cycle is set under Content of `page`, and the image is
 // watched on the Display page of `view`, a second window onto the same server. The server waits a tenth of the saved Cycle time, and the
 // page on show is told by the colour of the first bar of the Bars style: ten contracts of two windows
 // put eight on the first page, led by the lowest remaining (red), and two on the second (violet).
@@ -55,7 +55,6 @@ test('Cycle を入れると、表示しきれない契約をページとして C
   saveLargeDisplayFixture(dataDir);
   const hub = await startHub();
   let server = await startServer(dataDir, 34140, shortIntervals);
-  const style = () => view.getByRole('textbox', { name: 'Display style' });
   const cycle = () => page.getByRole('switch', { name: 'Cycle' });
   const time = () => page.getByRole('textbox', { name: 'Cycle time' });
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
@@ -98,21 +97,19 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       hub.send('snapshot', stats());
       view = await context.newPage();
       await view.goto(server.url);
-      await style().click();
-      await view.getByRole('option', { name: 'Bars', exact: true }).click();
+      await view.getByRole('button', { name: 'Style', exact: true }).click();
+      await view.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('bars');
       await expect.poll(() => shown(view)).toEqual(danger);
     });
     await test.step('手順1', async () => {
-      // Cycle and Cycle time sit in one row of the card on the Settings page, the switch left of
-      // the time, which is right-aligned. The switch has the design of the Usage Limits contracts.
       // The window of `page` reads the saved style again, as the one window of the app always has it.
-      await page.reload();
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.goto(server.url);
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
+      await view.getByRole('button', { name: 'Content', exact: true }).click();
       const sw = (await cycle().boundingBox())!;
       const input = (await time().boundingBox())!;
-      expect(input.x).toBeGreaterThan(sw.x + sw.width);
-      expect(Math.abs(sw.y + sw.height / 2 - (input.y + input.height / 2))).toBeLessThan(8);
+      expect(input.y).toBeGreaterThan(sw.y);
       expect(await time().evaluate(e => getComputedStyle(e).textAlign)).toBe('right');
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('10 s');
@@ -130,7 +127,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       // The image is redrawn for the first page, which then stays.
       await expect.poll(() => shown(view)).toEqual(danger);
       await stays(danger, 1_500);
-      // The Display page no longer has them.
+      await view.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(view.getByRole('switch', { name: 'Cycle' })).toHaveCount(0);
       await expect(view.getByRole('textbox', { name: 'Cycle time' })).toHaveCount(0);
     });
@@ -207,7 +204,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       view = await context.newPage();
       await view.goto(server.url);
       await page.goto(server.url);
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       await expect(time()).toHaveValue('5 s');
       await expect.poll(() => shown(view), { timeout: 30_000 }).toEqual(normal);
@@ -216,8 +213,8 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     await test.step('受け入れ条件', async () => {
       // Gauges cycles too. With everything on one page nothing changes though Cycle is on, and the
       // other saved values stay as they were.
-      await style().click();
-      await view.getByRole('option', { name: 'Gauges', exact: true }).click();
+      await view.getByRole('button', { name: 'Style', exact: true }).click();
+      await view.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('gauges');
       expect(await changes(4_000)).toBeGreaterThanOrEqual(3);
       hub.send('stats', stats(3));

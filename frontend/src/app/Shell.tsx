@@ -12,16 +12,6 @@ import styles from './Shell.module.css';
 
 const icon = (path: string) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={path} /></svg>;
 
-function MiniMode() {
-  const draft = useSettingsDraft();
-  const enabled = !!draft?.widget.enabled;
-  return <button className={styles.mini} type="button" aria-pressed={enabled}
-    disabled={!draft || draft.saving} onClick={() => draft?.setWidget({ enabled: !enabled })}>
-    {icon('M3 4h18v16H3zM11 11h7v6h-7z')} Mini mode
-    <span aria-hidden className={styles.toggle} />
-  </button>;
-}
-
 function Content() {
   const pathname = useRouterState({ select: s => s.location.pathname });
   const info = useQuery(appInfo());
@@ -31,7 +21,7 @@ function Content() {
   useEffect(() => {
     if (!main) return;
     return Events.On('main:navigate', ({ data }) => {
-      if (data === '/dashboard' || data === '/settings') void navigate({ to: data });
+      if (data === '/dashboard' || data === '/desktop-widget') void navigate({ to: data });
     });
   }, [main, navigate]);
   const { dirty } = useExit();
@@ -68,12 +58,13 @@ function Content() {
       </div>
       <span className={styles.group}>Monitor</span>
       <NavLink component={Link} to="/dashboard" label="Dashboard" leftSection={icon('M3 3v18h18M8 16v-4m5 4V6m5 10V9')} />
-      <NavLink component={Link} to="/" label="Display" leftSection={icon('M3 4h18v12H3zM8 20h8M12 16v4')} activeOptions={{ exact: true }} />
-      <MiniMode />
-      <span className={styles.group}>Manage</span>
-      <NavLink component={Link} to="/styles" label="Styles" leftSection={icon('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z')} />
+      <span className={styles.group}>Display</span>
+      <NavLink component={Link} to="/" label="USB Display" leftSection={icon('M3 4h18v12H3zM8 20h8M12 16v4')} activeOptions={{ exact: true }} />
+      <NavLink component={Link} to="/desktop-widget" label="Desktop Widget" leftSection={icon('M3 4h18v16H3zM3 9h18M10 9v11')} />
+      <span className={styles.group}>System</span>
       <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
-      <NavLink component={Link} to="/settings" label="Settings" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />
+      <NavLink component={Link} to="/notifications" label="Notifications" leftSection={icon('M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0')} />
+      <NavLink component={Link} to="/general" label="General" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />
       <Text size="xs" c="dimmed" className={styles.version}>{info.data ? `Version ${info.data.version}` : ''}</Text>
     </nav>
     <main className={styles.main}>

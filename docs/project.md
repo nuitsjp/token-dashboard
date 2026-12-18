@@ -65,20 +65,16 @@
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
-### USB Display のモックを確認する
+### USB Display を確認する
 
-リポジトリ直下で環境構築後に `node scripts/run.mjs generate`、`npm --prefix frontend run dev -- --port 18762` を実行する。
-http://127.0.0.1:18762/settings.html を開き、左下の MOCK · Sample data を確認する。
-[表示と離席の設定を編集する](usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)の手順で操作する。
-Add style は機種ごとにサンプルを1件追加する。同じタブの再読み込みで編集値を保持し、Reset sample で初期値に戻す。
-Ctrl+C で停止する。通常のアプリは別の入口から実処理を呼び出し、配布ビルドに settings.html を含めない。接続失敗でモックに切り替えない。
-以下の実機確認手順は現行の本番画面が対象。
+環境構築後、下記のデスクトップ版の起動手順で実 Hub の利用状況を受信し、[表示と離席の設定を編集する](usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)の操作と表示を確認する。
+USB Display の設定は通常の起動で実機・実設定を使用する。固定データを使用する画面は配布しない。
 
 ### Windows の常駐方式の確認
 
 Windows で環境構築後、プロジェクト直下で `node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev` を順に実行します。別のデスクトップ版を終了し、確認用 PowerShell で `WAILS_WEBVIEW_DEBUG_PORT` に空きポートを指定して `.\bin\token-dashboard.exe --show` を起動します。普段の設定で実 Hub のデータを受信できることを確認します。Web 検証サーバーには常駐方式の操作を表示しません。
 
-1. `http://wails.localhost/#/settings` で常駐方式と稼働状態を確認します。Mini mode の `http://wails.localhost/#/widget` を開き、両ウィンドウを別々に閉じてトレイから再表示します。
+1. `http://wails.localhost/#/general` で常駐方式と稼働状態を確認します。Mini mode の `http://wails.localhost/#/widget` を開き、両ウィンドウを別々に閉じてトレイから再表示します。
 2. `Windows service` を選び、Windows で管理者の承認を行います。サービス実行用の個人パスワードや本人へのログオン権限付与を求めず、`TokenDashboard` が LocalSystem で自動起動する設定になります。承認を取り消すと元の方式を維持します。
 3. `Running` を確認し、トレイの `Exit desktop app` 後もサービスが新しい利用履歴を取り込むことを確認します。本人の認証が必要な照会は休止し、再度アプリを起動すると同じ Hub に接続して照会を再開します。配布版はサインイン時にデスクトップアプリを自動起動します。
 4. `System tray` に戻し、設定と履歴を維持してサービス登録が消えたことを確認します。トレイの `Exit` で終了します。開発版と配布版はどちらも実際の登録状態を照会し、失敗時は原因を表示します。
@@ -102,7 +98,7 @@ try {
 }
 ```
 
-トレイからウィンドウを開き、`Connection` で利用者の実 Hub から自端末に向かう表示用の矢印と、受信状態 `Receiving from Hub` を確認します。`Display` の `Gauges` で受信した利用枠の選択を切り替え、契約や円の数が変わっても円の位置が7列の格子に固定されていること、円が7つを超える契約が飛ばされて収まる契約が表示されること、Tokens の左端が先頭のパネルの左端にそろうことを確認します。自動確認は `playwright-cli attach --cdp=http://127.0.0.1:9347` でアプリの WebView2 に接続して行い、操作後は元の選択状態に戻します。アプリをトレイの `Exit` で終了し、開発起動のターミナルで Ctrl+C を押して監視プロセスも止めます。元の設定ファイルは変更しません。
+トレイからウィンドウを開き、`Connection` で利用者の実 Hub から自端末に向かう表示用の矢印と、受信状態 `Receiving from Hub` を確認します。`USB Display` の `Style` で Gauges を選び、Content で受信した利用枠の選択を切り替え、契約や円の数が変わっても円の位置が7列の格子に固定されていること、円が7つを超える契約が飛ばされて収まる契約が表示されること、Tokens の左端が先頭のパネルの左端にそろうことを確認します。自動確認は `playwright-cli attach --cdp=http://127.0.0.1:9347` でアプリの WebView2 に接続して行い、操作後は元の選択状態に戻します。アプリをトレイの `Exit` で終了し、開発起動のターミナルで Ctrl+C を押して監視プロセスも止めます。元の設定ファイルは変更しません。
 
 mise を使う場合は、`mise install` で `mise.toml` の版のツールを導入し、下表の `node scripts/run.mjs <コマンド>` の代わりに `mise run <コマンド>` を実行できます（例: `mise run dev`、`mise run verify`）。`mise run release` に続けて書いた引数は、`scripts/run.mjs release` へそのまま渡します。
 
@@ -143,7 +139,7 @@ WindowsでE2Eを実行するときは、モニターを点灯させ、実行中�
 固定応答は外部tokscale CLI境界だけで供給し、設定保存、巡回、Canvas描画、Windows離席検知には本番処理を使います。
 一時設定とプロセスIDは起動時に表示します。
 巡回時間は既存の検証用短縮設定を使い、Cycle timeの50秒を実時間5秒として確認します。
-SettingsでAway timeを保存し、対象プロセスへのロック・復帰通知でプレビューの保持と最新ページからの巡回再開を確認します。
+USB Display の Screen protection で Away timeを保存し、対象プロセスへのロック・復帰通知でプレビューの保持と最新ページからの巡回再開を確認します。
 Ctrl+Cで終了し、一時設定も削除します。
 検証用サーバーはUSB送信を行いません。
 
@@ -182,7 +178,7 @@ Page intervalを短くして、ページ切り替えと位置ずらしが独立�
 自動操作で完成系を確認する場合は、同じ画面を使う開発用デスクトップ版を`node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs desktop-dev`の順にビルドし、`WAILS_WEBVIEW_DEBUG_PORT`へ空いているポートを設定して起動します。Playwright CLIのCDP接続でWebView2を操作します。URLは`http://wails.localhost/`です。
 選択した実取得元からの受信とプレビューが更新されたことを確認してから操作します。固定データや検証用Hubで完成系監査を代替しません。
 
-DisplayのStyle区画でPage intervalを変更し、Settingsの9.2-inch onlyのBoxにあるCycle timeが変わらないことを確認します。逆方向の変更でも3.5インチ用の値と巡回が変わらないことを確認します。
+USB Display の Content で Page interval を変更し、Device で9.2インチに切り替えてから Content を開き、Cycle time が変わらないことを確認します。逆方向の変更でも3.5インチ用の値と巡回が変わらないことを確認します。
 CycleがOFFでも3.5インチは複数ページを巡回すること、1ページなら静止すること、1サービスの複数契約や利用枠も巡回することを確認します。
 入力の範囲、Enterとフォーカス移動による保存、保存失敗時の復元とエラー表示、狭い画面の配置を確認します。
 スタイルや取得元を変更しても専用間隔を保持し、終了・再起動後も両方の間隔が独立して復元されることを確認します。現在ページは先頭から再開します。
@@ -193,16 +189,16 @@ CycleがOFFでも3.5インチは複数ページを巡回すること、1ペー�
 
 [外部スタイルのサンプル一覧](../examples/styles/README.md)から、機種に合う取り込み元のフォルダーを確認します。
 開発版は`node scripts/run.mjs dev`で起動します。既に同じアプリが動いている場合は先に終了します。
-`Styles`の`Add style`で各サンプルフォルダーを指定し、名前と縦横比に合うプレビューを確認します。
+`USB Display` の `Style` の`Add style`で各サンプルフォルダーを指定し、名前と縦横比に合うプレビューを確認します。
 `Display`で対応するOutputと追加スタイルを選ぶと、保存後に実機とプレビューへ反映します。
 選択中の追加スタイルは削除できません。別の対応スタイルへ切り替えると削除できます。
-再起動後はStylesを開かずに選択を復元し、同じスタイルで最新データを表示します。
+再起動後は Style を開かずに選択を復元し、同じスタイルで最新データを表示します。
 WebView2の自動確認は`WAILS_WEBVIEW_DEBUG_PORT`を指定し、Playwright CLIで`http://127.0.0.1:9347`のCDPへ接続します。
 デスクトップ画面のURLは`http://wails.localhost/`です。ブラウザー用サーバーではフォルダー選択とUSB出力を実行しません。
 通常起動は実処理を使います。固定の取り込み応答やブラウザー入力ダイアログへ切り替える処理はありません。
 
 追加スタイルのフォールバックは、保存済みの実 Hub 設定を複製した監査用ディレクトリで確認します。使用中の追加スタイルを含む複製で、アプリを終了してからそのスタイルの `theme.json` の形式版を非対応の値に変え、開発用デスクトップ版を起動します。Display の通知、Style 欄、実 Hub のデータを表示するプレビューを確認します。再起動後も既定スタイルが選ばれていることを確認します。
-読み込めないスタイルの削除は、同じ監査用ディレクトリで Styles を開き、対象カードの警告と Delete の確認ダイアログを確認します。削除後にカードと内部コピーが消え、Display が実 Hub のデータで更新されることを確認します。
+読み込めないスタイルの削除は、同じ監査用ディレクトリで USB Display の Style を開き、対象カードの警告と Delete の確認ダイアログを確認します。削除後にカードと内部コピーが消え、Display が実 Hub のデータで更新されることを確認します。
 
 <a id="blank-update-audit"></a>
 ### 3.5インチの更新方式を確認する

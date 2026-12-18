@@ -61,7 +61,7 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
       hub.send('snapshot', stats(40));
       await expect.poll(() => lastProvider, { timeout: 15_000 }).toBe('alpha');
       await watcher.sync();
-      await page.getByRole('link', { name: 'Display' }).click();
+      await page.getByRole('link', { name: 'USB Display' }).click();
       await expect(page.getByRole('img', { name: 'Display preview' })).toBeVisible();
     });
     await test.step('手順1', async () => {
@@ -185,6 +185,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
     server = await startServer(dataDir, 34154, isolated.env, executable);
     await test.step('開始条件', async () => {
       await page.goto(server!.url);
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(page.getByText('Pro', { exact: true })).toBeVisible();
       await expect(page.getByText('Plus', { exact: true })).toBeVisible();
       await expect.poll(() => frames.at(-1)?.request.data.service?.key).toBeTruthy();
@@ -196,10 +197,9 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
         ['Bars 3.5" Landscape', 'bars-35-landscape', 480, 320],
         ['Bars 3.5" Portrait', 'bars-35-portrait', 320, 480],
       ] as const) for (const reverse of [false, true]) {
-        const style = page.getByRole('textbox', { name: 'Display style' });
-        if (await style.inputValue() !== label) {
-          await style.click(); await page.getByRole('option', { name: label, exact: true }).click();
-        }
+        await page.getByRole('button', { name: 'Style', exact: true }).click();
+        await page.getByRole('button', {name:label, exact:true}).click();
+        await page.getByRole('button', { name: 'Device', exact: true }).click();
         const rotate = page.getByRole('switch', { name: 'Rotate 180°', exact: true });
         await expect(rotate).toBeEnabled();
         if ((await rotate.getAttribute('aria-checked') === 'true') !== reverse) await rotate.click();
@@ -233,6 +233,7 @@ test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Lo
       await checkPNGShift(page, frames);
     });
     await test.step('受け入れ条件', async () => {
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       const interval = page.getByRole('textbox', { name: 'Page interval', exact: true });
       await interval.fill('50'); await interval.press('Enter');
       frames = [];

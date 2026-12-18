@@ -105,7 +105,4 @@
   .saveHeader { gap: 6px; flex-wrap: wrap; }
   .saveHeader h2 { font-size: 20px; }
 }
-.styleInput:not(:disabled) { color: var(--mantine-color-text); background: var(--mantine-color-dark-6); border-color: var(--mantine-color-dark-3); cursor: pointer; }
-.styleInput:not(:disabled):hover { border-color: var(--mantine-color-violet-4); }
-.styleInput:not(:disabled):focus { border-color: var(--mantine-color-violet-4); outline: 2px solid var(--mantine-color-violet-4); outline-offset: 2px; }
 @media(max-width: 760px) { .row { grid-template-columns: 1fr; gap: 8px; } }

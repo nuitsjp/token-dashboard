@@ -15,7 +15,10 @@ test('保存した接続先と表示先を、再起動後も復元する', async
   const send = page.getByLabel('Send token', { exact: true });
   const details = page.getByText('Connection details', { exact: true });
   const device = page.getByRole('textbox', { name: 'Output device' });
-  const open = (name: 'Display' | 'Connection') => page.getByRole('link', { name }).click();
+  const open = async (name: 'Display' | 'Connection') => {
+    await page.getByRole('link', { name }).click();
+    if (name === 'Display') await page.getByRole('button', { name: 'Device', exact: true }).click();
+  };
   try {
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
@@ -71,7 +74,7 @@ test('保存した接続先と表示先を、再起動後も復元する', async
       expect(saved).not.toContain('hub.example.com');
       expect(saved).not.toContain('e2e-secret-token');
       // Two pages in a side menu. Input is kept across pages. A choice on Display saves at once and does not save the Connection input.
-      await expect(page.getByRole('link', { name: 'Display' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'USB Display' })).toBeVisible();
       await expect(page.getByRole('link', { name: 'Connection' })).toBeVisible();
       await open('Connection');
       await details.click();

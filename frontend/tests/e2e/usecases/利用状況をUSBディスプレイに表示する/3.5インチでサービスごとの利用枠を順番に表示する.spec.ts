@@ -71,15 +71,17 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
     await expect(interval()).toBeEnabled();
   };
   const selectStyle = async (label: string, id: string, width: number, height: number) => {
-    await page.getByRole('textbox', { name: 'Display style' }).click();
-    await page.getByRole('option', { name: label, exact: true }).click();
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
+    await page.getByRole('button', { name: label, exact: true }).click();
     await expect.poll(() => file().limitStyle).toBe(id);
     // Reopening the server page can leave one old Canvas request pending until its 10s deadline.
     await expect.poll(() => completed?.request.theme, { timeout: 20_000 }).toBe(id);
     await expect.poll(() => preview().evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([width, height]);
+    await page.getByRole('button', { name: 'Content', exact: true }).click();
     await expect(interval()).toHaveValue(`${file().serviceCycleSeconds ?? 10} s`);
   };
   const openServices = async () => {
+    await page.getByRole('button', { name: 'Content', exact: true }).click();
     const summary = page.locator('summary').filter({ hasText: 'Service content' });
     if (!(await summary.locator('..').evaluate(el => el.hasAttribute('open')))) await summary.click();
   };
@@ -95,24 +97,25 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
-      await page.getByRole('link', { name: 'Display', exact: true }).click();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click();
     });
     await test.step('手順1', async () => {
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(page.getByRole('textbox', { name: 'Output device' })).toHaveValue(/3.5.*Disconnected/);
-      await page.getByRole('textbox', { name: 'Display style' }).click();
-      await expect(page.getByRole('option')).toHaveCount(4);
-      await expect(page.getByRole('option', { name: 'Gauges', exact: true })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('button')).toHaveCount(4);
+      await expect(page.getByRole('button', {name:'Gauges',exact:true})).toBeDisabled();
       await page.keyboard.press('Escape');
       await expect(page.getByText(/Selected style size is not supported/)).toHaveCount(0);
-      await expect(page.getByRole('textbox', { name: 'Display style' })).toHaveValue('Gauges 3.5" Landscape');
+      await expect(page.locator('button.choose[aria-pressed="true"] strong')).toHaveText('Gauges 3.5" Landscape');
       expect(file().limitStyle).toBe('gauges-35-landscape');
-      const select = page.getByRole('textbox', { name: 'Display style' });
+      const select = page.getByRole('group', { name: 'Compatible styles' }).getByRole('button').first();
       await expect(select).toBeEnabled();
       const appearance = await select.evaluate(input => ({ color: getComputedStyle(input).color, text: getComputedStyle(document.body).color, cursor: getComputedStyle(input).cursor }));
-      expect(appearance.color).toBe(appearance.text);
+      expect(appearance.color).not.toBe('transparent');
       expect(appearance.cursor).toBe('pointer');
-      await select.focus(); await select.press('ArrowDown');
-      await expect(page.getByRole('option')).toHaveCount(4);
+      await select.focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
+      await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('button')).toHaveCount(4);
       expect(await select.evaluate(input => getComputedStyle(input).outlineStyle)).toBe('solid');
       await page.keyboard.press('Escape');
       const saved = readFileSync(settingsFile);
@@ -129,12 +132,11 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await selectStyle(...styles[0]);
       // The dedicated default is available before any usage, independent of the old 37-second setting.
       await expect(interval()).toHaveValue('10 s');
-      await expect(page.getByText('Pages switch automatically when there is more than one page.', { exact: true })).toBeVisible();
-      const selectBox = (await page.getByRole('textbox', { name: 'Display style' }).boundingBox())!;
       const intervalBox = (await interval().boundingBox())!;
-      const previewBox = (await preview().boundingBox())!;
-      expect(intervalBox.y).toBeGreaterThan(selectBox.y + selectBox.height);
-      expect(intervalBox.y + intervalBox.height).toBeLessThan(previewBox.y);
+      const limitsBox = (await page.getByRole('heading', {name:'Usage Limits'}).boundingBox())!;
+      expect(intervalBox.y).toBeLessThan(limitsBox.y);
+      await expect(preview()).toBeVisible();
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await page.getByRole('switch', { name: 'Rotate 180°', exact: true }).click();
       await expect.poll(() => file().presentation.reverse180).toBe(true);
       await expect.poll(() => completed?.request.reverse180).toBe(true);
@@ -153,6 +155,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await expect.poll(() => frame?.data.service?.key, { timeout: 5_000 }).not.toBe(firstPage);
     });
     await test.step('手順4', async () => {
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       const summary = page.locator('summary').filter({ hasText: 'Service content' });
       await expect(summary.locator('..')).not.toHaveAttribute('open');
       await summary.focus(); await page.keyboard.press('Enter');
@@ -177,6 +180,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await setPageInterval(3600);
       for (const [label, id, width, height] of styles) {
         await selectStyle(label, id, width, height);
+        await openServices();
         await expect.poll(() => frame?.data.service?.provider).toBe('Claude');
         await expect.poll(() => frame?.data.service?.number).toBe(1);
 
@@ -243,23 +247,17 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
         expect((await rpc<View>(page, settingsGet)).generation).toBe(view.generation);
         const fieldBox = (await interval().boundingBox())!, errorBox = (await error.boundingBox())!, imageBox = (await preview().boundingBox())!;
         expect(errorBox.y).toBeGreaterThan(fieldBox.y);
-        expect(errorBox.y).toBeLessThan(imageBox.y);
+        expect(errorBox.x).toBeGreaterThan(imageBox.x);
       } finally { chmodSync(settingsFile, 0o600); }
       // A retry succeeds and changes the active interval while preserving the current page.
       await setPageInterval(51); await setPageInterval(50, true);
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect(page.getByText('Saved.', { exact: true })).toHaveCount(0);
       const current = frame!.data.service!.key;
-      await page.getByRole('link', { name: 'Settings', exact: true }).click();
-      await page.getByRole('textbox', { name: 'Cycle time' }).fill('70');
-      await page.getByRole('textbox', { name: 'Cycle time' }).press('Enter');
-      await expect.poll(() => file().cycleSeconds).toBe(70);
-      await page.getByRole('switch', { name: 'Cycle', exact: true }).click();
-      await expect.poll(() => file().cycle).toBe(true);
-      await page.getByRole('switch', { name: 'Cycle', exact: true }).click();
-      await expect.poll(() => file().cycle ?? false).toBe(false);
+      await expect(page.getByRole('textbox', { name: 'Cycle time' })).toHaveCount(0);
+      await expect(page.getByRole('switch', { name: 'Cycle', exact: true })).toHaveCount(0);
+      expect(file().cycleSeconds).toBe(37);
       expect(file().serviceCycleSeconds).toBe(50);
-      await page.getByRole('link', { name: 'Display', exact: true }).click();
       await expect(interval()).toHaveValue('50 s');
       await expect.poll(() => frame?.data.service?.key, { timeout: 8_000 }).not.toBe(current);
       // One enabled service also cycles when one contract exceeds the page capacity.
@@ -335,11 +333,13 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       hub.send('snapshot', stats(21));
       page = await context.newPage(); await page.goto(server.url);
       await expect.poll(() => frame?.data.service?.number).toBe(1);
-      await expect(page.getByRole('textbox', { name: 'Display style' })).toHaveValue(styles[3][0]);
+      await expect(page.locator('button.choose[aria-pressed="true"] strong')).toHaveText(styles[3][0]);
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(page.getByRole('switch', { name: 'Rotate 180°', exact: true })).toHaveAttribute('aria-checked', 'true');
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(page.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true })).toHaveAttribute('aria-checked', 'false');
       expect(file().serviceCycleSeconds).toBe(50);
-      expect(file().cycleSeconds).toBe(70);
+      expect(file().cycleSeconds).toBe(37);
       expect(file().cycle ?? false).toBe(false);
       await expect(interval()).toHaveValue('50 s');
       expect(file().limitStyle).toBe(styles[3][1]);
@@ -382,6 +382,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       } finally { chmodSync(settingsFile, 0o600); }
 
       // Candidate refresh errors disable selection without saving; the next successful poll recovers it.
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
       const savedBeforeLookup = readFileSync(settingsFile);
       await page.route('**/wails/runtime', async route => {
         if (route.request().postDataJSON()?.args?.methodName === settingsGet) {
@@ -389,15 +390,16 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
         } else await route.continue();
       });
       try {
-        await expect(page.getByRole('textbox', { name: 'Display style' })).toBeDisabled({ timeout: 10_000 });
+        await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('button').first()).toBeDisabled({ timeout: 10_000 });
         await expect(page.getByRole('alert').first()).toBeVisible();
         expect(readFileSync(settingsFile).equals(savedBeforeLookup)).toBe(true);
       } finally { await page.unroute('**/wails/runtime'); }
-      await expect(page.getByRole('textbox', { name: 'Display style' })).toBeEnabled({ timeout: 10_000 });
+      await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('button').first()).toBeEnabled({ timeout: 10_000 });
+      await openServices();
 
       await page.setViewportSize({ width: 1200, height: 850 });
       const wide = await content('Claude').boundingBox(); const wideNext = await content('Codex').boundingBox();
-      expect(Math.abs(wide!.y - wideNext!.y)).toBeLessThan(1);
+      expect(wideNext!.y).toBeGreaterThan(wide!.y);
       await page.setViewportSize({ width: 640, height: 850 });
       const narrow = await content('Claude').boundingBox(); const narrowNext = await content('Codex').boundingBox();
       expect(narrowNext!.y).toBeGreaterThan(narrow!.y);
@@ -418,15 +420,15 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(21));
       expect(file().serviceCycleSeconds).toBe(3600);
-      await page.getByRole('link', { name: 'Display', exact: true }).click(); await openServices();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click(); await openServices();
       await expect(interval()).toHaveValue('3600 s');
 
       // Styles compares all six definitions without changing the selected style or preferences.
       const saved = readFileSync(settingsFile);
-      await page.getByRole('link', { name: 'Styles', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(page.getByRole('article')).toHaveCount(6);
       expect(readFileSync(settingsFile).equals(saved)).toBe(true);
-      await page.getByRole('link', { name: 'Display', exact: true }).click(); await openServices();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click(); await openServices();
       for (const id of ['Claude', 'Codex', 'Copilot', 'antigravity-cli']) {
         await page.getByRole('switch', { name: `Show ${id}`, exact: true }).click();
         await expect(page.getByRole('switch', { name: `Show ${id}`, exact: true })).toHaveAttribute('aria-checked', 'false');

@@ -119,7 +119,8 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
       await tray.close();
       await page.getByRole('link', { name: 'Dashboard' }).click();
       await expect(page.getByText(/Display is off on this PC/)).toBeVisible();
-      await page.getByRole('link', { name: 'Display', exact: true }).click();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click();
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(page.getByText(/Display is off on this PC\. In Connection/)).toBeVisible();
       await page.getByRole('link', { name: 'Connection' }).click();
       await expect(display).not.toBeChecked();

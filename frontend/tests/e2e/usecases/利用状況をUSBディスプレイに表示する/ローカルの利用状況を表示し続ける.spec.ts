@@ -89,11 +89,11 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       server = await startServer(dataDir, 34121, env);
       tokscale = watchTokscale(server.pid);
       await page.goto(server.url);
-      await page.getByRole('textbox', { name: 'Display style' }).click();
-      await page.getByRole('option', { name: 'Bars', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await page.getByRole('link', { name: 'Connection' }).click();
       await expect(page.getByRole('switch', { name: 'Collector', exact: true })).toHaveAttribute('aria-checked', 'true');
-      await page.getByRole('link', { name: 'Display' }).click();
+      await page.getByRole('link', { name: 'USB Display' }).click();
       // Local data can arrive before navigation finishes. Inspect the actual
       // startup frame for the waiting state, then check the live preview below.
       const [initial] = await fetchRecordedFrames(server.url);
@@ -155,7 +155,7 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       await expect(page.getByRole('switch', { name: 'Usage upload', exact: true })).toBeDisabled();
       await page.getByRole('button', { name: 'Save' }).click();
       await expect(page.getByText('Saved.')).toBeVisible();
-      await page.getByRole('link', { name: 'Display' }).click();
+      await page.getByRole('link', { name: 'USB Display' }).click();
       await expect.poll(() => tokscale!.running(), { timeout: 5_000 }).toBe(false);
       const stoppedAt = Date.now();
       await page.waitForTimeout(poll * 2);
