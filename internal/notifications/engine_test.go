@@ -132,3 +132,61 @@ func TestSuppressionDoesNotExposeIdentityOrMixAccounts(t *testing.T) {
 		t.Fatalf("new day and new outage should rearm: %v", got)
 	}
 }
+
+func TestResetGuardIgnoresUnscheduledRecoveryBeforeResetsAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	cfg := settings.NotificationConfig{
+		Enabled:              true,
+		LimitWarnPercent:     20,
+		LimitCriticalPercent: 5,
+		NotifyReset:          true,
+	}
+	now := time.Date(2026, 12, 18, 21, 0, 0, 0, time.UTC)
+	resetsAt := now.Add(time.Hour) // 22:00:00Z
+
+	makeStats := func(rem float64, reset *time.Time) *usage.Stats {
+		return &usage.Stats{
+			Limits: usage.Limits{Providers: []usage.Provider{{
+				Provider: "Antigravity", AccountLabel: "",
+				Windows: []usage.Window{{Kind: "session", Label: "5h", ShowMeter: true, RemainingPercent: fptr(rem), ResetsAt: reset}},
+			}}},
+		}
+	}
+
+	e := Open(path, nil, nil)
+	// Depleted with scheduled reset time -> fires warn and records BelowReset + ResetsAt.
+	if got := e.Evaluate(makeStats(15, &resetsAt), cfg, now); len(got) != 1 || got[0].Kind != "limit_warn" {
+		t.Fatalf("expected limit_warn, got %+v", got)
+	}
+
+	// Reopen from disk to ensure ResetsAt persists across restarts.
+	e = Open(path, nil, nil)
+
+	// Unscheduled 100% (resetsAt == nil) 30 minutes before resetsAt must NOT fire reset or clear warn.
+	if got := e.Evaluate(makeStats(100, nil), cfg, now.Add(30*time.Minute)); len(got) != 0 {
+		t.Fatalf("expected spurious unscheduled 100%% to be ignored, got %+v", got)
+	}
+	// Returning to 15% must NOT re-fire warn because the spurious 100% did not clear state.
+	if got := e.Evaluate(makeStats(15, &resetsAt), cfg, now.Add(31*time.Minute)); len(got) != 0 {
+		t.Fatalf("expected warn state to remain suppressed, got %+v", got)
+	}
+
+	// Once resetsAt is reached (within 1 min skew), unscheduled 100% fires limit_reset once.
+	if got := e.Evaluate(makeStats(100, nil), cfg, resetsAt); len(got) != 1 || got[0].Kind != "limit_reset" {
+		t.Fatalf("expected limit_reset at resetsAt, got %+v", got)
+	}
+	// Subsequent 100% does not re-fire.
+	if got := e.Evaluate(makeStats(100, nil), cfg, resetsAt.Add(time.Minute)); len(got) != 0 {
+		t.Fatalf("expected no duplicate reset, got %+v", got)
+	}
+
+	// A recovery carrying a new scheduled resetsAt fires even before the previous resetsAt.
+	nextReset := resetsAt.Add(5 * time.Hour)
+	if got := e.Evaluate(makeStats(70, &nextReset), cfg, resetsAt.Add(10*time.Minute)); len(got) != 0 {
+		t.Fatalf("expected no event at 70%%, got %+v", got)
+	}
+	newerReset := nextReset.Add(5 * time.Hour)
+	if got := e.Evaluate(makeStats(100, &newerReset), cfg, resetsAt.Add(20*time.Minute)); len(got) != 1 || got[0].Kind != "limit_reset" {
+		t.Fatalf("expected limit_reset when a new resetsAt is present, got %+v", got)
+	}
+}

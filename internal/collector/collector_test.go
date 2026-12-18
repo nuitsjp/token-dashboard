@@ -331,3 +331,25 @@ func TestParseDuplicateQuotaBeforeSending(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLimitsUsesAccountLabelWhenEmailMissing(t *testing.T) {
+	raw := `[
+		{"provider":"Antigravity","account":{"id":"gemini-models","label":"Gemini Models"},"email":null,"metrics":[{"label":"5h","remaining_percent":76.5}]},
+		{"provider":"Antigravity","account":{"id":"claude-and-gpt-models","label":"Claude and GPT models"},"email":null,"metrics":[{"label":"5h","remaining_percent":100}]},
+		{"provider":"Antigravity","account":{"id":"fallback-id","label":""},"email":null,"metrics":[{"label":"5h","remaining_percent":90}]},
+		{"provider":"Codex","account":{"id":"acct-1","label":"Work"},"email":"u@example.com","metrics":[{"label":"5h","remaining_percent":80}]}
+	]`
+	limits, err := ParseLimits([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limits.Providers) != 4 {
+		t.Fatalf("expected 4 distinct providers, got %+v", limits.Providers)
+	}
+	want := []string{"Gemini Models", "Claude and GPT models", "fallback-id", "u@example.com"}
+	for i, w := range want {
+		if got := limits.Providers[i].AccountLabel; got != w {
+			t.Fatalf("provider[%d].AccountLabel = %q, want %q", i, got, w)
+		}
+	}
+}
