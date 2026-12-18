@@ -129,11 +129,13 @@ function NumberRow({
   value,
   save,
   minutes = false,
+  disabled = false,
 }: {
   name: string;
   value: number;
   save: (v: number) => void;
   minutes?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <label className="setting">
@@ -142,6 +144,7 @@ function NumberRow({
         <input
           aria-label={name}
           type="number"
+          disabled={disabled}
           min={minutes ? 1 : 5}
           max={minutes ? 240 : 3600}
           required
@@ -400,6 +403,7 @@ export function DisplayEditor({
                     {toggle('Cycle', s.cycle, () => onChange({ cycle: !s.cycle }))}
                     <NumberRow
                       name="Cycle time"
+                      disabled={!s.cycle}
                       value={s.cycleSeconds}
                       save={(cycleSeconds) => onChange({ cycleSeconds })}
                     />
