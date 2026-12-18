@@ -74,9 +74,9 @@ Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み
 
 ## 全体更新の結果
 
-最上位 Hub はデータディレクトリの `hub/last-update.json` に、直近1回の要求 ID、対象版、実行中かどうか、同じ深さの端末の期限、確認時の端末一覧と端末別の結果を保存します。一覧には Hub またはノードの ID、接続ごとに変わる識別子、表示名、役割、現在の版、階層の深さ、対応・許可の有無を含みます。トークン、URL、配布物は含めません。
+最上位 Hub はデータディレクトリの `hub/last-update.json` に、直近1回の要求 ID、対象版、実行中かどうか、同じ深さの端末の期限、確認時の端末一覧（単独更新は指定した1台）と端末別の結果を保存します。一覧には Hub またはノードの ID、接続ごとに変わる識別子、表示名、役割、現在の版、階層の深さ、対応・許可の有無を含みます。トークン、URL、配布物は含めません。
 
-- 一時ファイルに書き込み、同期・置換してから指示を送ります。保存に失敗したら追加の指示を止めます。次の全体更新を受理したときだけ前回の結果を置き換えます。
+- 一時ファイルに書き込み、同期・置換してから指示を送ります。保存に失敗したら追加の指示を止めます。次の単独更新または全体更新を受理したときだけ前回の結果を置き換えます。
 - 起動時は保存した指示を再送しません。最上位 Hub が更新中なら自身の版を確認し、確定できないものは未確認、未送信は中断として表示します。接続中の端末は毎回 WebSocket から取得します。前回の一覧または利用履歴にだけ残る端末はオフラインとします。
 
 ## tokscale のディレクトリ
@@ -143,7 +143,7 @@ Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み
 | `hub.readToken` | 文字列 | `hub.enabled` が `true` のとき必須（環境変数で代替可） | WebSocket の Bearer 認証トークン。環境変数 `TOKEN_DASHBOARD_READ_TOKEN` が設定されている場合は環境変数を優先する |
 | `allowRemoteUpdate` | 真偽値 | 任意 | 自分の Agent の更新を許可する。未設定は `false` |
 | `allowRemoteConfig` | 真偽値 | 任意 | 他の端末からの Hub 経由での設定取得・変更を許可する。未設定は `false` |
-| `hub.updateToken` | 文字列 | 任意 | 配下からの全体更新要求を認証する。`TOKEN_DASHBOARD_UPDATE_TOKEN` を優先する |
+| `hub.updateToken` | 文字列 | 任意 | 配下からの単独更新・全体更新要求を認証する。`TOKEN_DASHBOARD_UPDATE_TOKEN` を優先する |
 | `upstream.updateToken` | 文字列 | 任意 | 上位 Hub へ管理要求を中継するときに使う。`TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN` を優先する |
 | `upstream.enabled` | 真偽値 | 任意 | 上位 Hub への Push 転送の有効化。未設定は `false` |
 | `upstream.url` | 文字列 | `upstream.enabled` が `true` のとき必須 | 上位 Hub のベース URL（`http://` または `https://`、末尾 `/` は正規化して除く） |
@@ -172,8 +172,9 @@ Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み
 | `nodeName` | 文字列 | 任意 | 表示用ノード名。空の場合は `nodeId` を使用する |
 | `timezone` | 文字列 | 任意 | ノードの IANA タイムゾーン名（例: `Asia/Tokyo`） |
 | `via` | 文字列の配列 | 任意 | このノードのデータを中継した下位 Hub の `hubId` をノードに近い順に並べた一覧 |
+| `version` | 文字列 | 任意 | 端末が利用量とともに報告したアプリの版。接続図の表示に使用する |
 | `displaySource` | 文字列 | 任意 | 端末の表示元。`local` は自端末、`parent` は直上の Hub を表す |
-| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は `usage.snapshot` の `host` に同じ形式で載せる |
+| `viaHosts` | オブジェクト | 任意 | `via` に含まれる Hub の ID をキーにした端末情報。端末名 `nodeName`、報告された版 `version` と、設定された `nodeId`・`hubName`・`displaySource` を含む。配信元の端末情報は `usage.snapshot` の `host` に同じ形式で載せる |
 | `updatedAt` | 文字列 | 必須 | ノード側でスナップショットを生成した RFC3339 時刻 |
 | `lastSeenAt` | 文字列 | 必須 | この Hub が最後に受信・確定した RFC3339（UTC）時刻 |
 | `days` | オブジェクト | 必須 | 日付（`YYYY-MM-DD`）をキー、日別利用レコードを値とする辞書（空オブジェクト可） |

@@ -30,8 +30,8 @@
 .map > [aria-label="Device network"] { height: auto; }
 .map > div:first-child { gap: 10px; }
 .map h2 { margin: 0; font-size: 20px; letter-spacing: -.35px; color: #f5f7ff; }
-.map button[data-kind] > span:first-child { gap: 5px; }
-.map button[data-kind] > span:first-child svg:not(:first-child) {
+.map [data-kind] > button > span:first-child { gap: 5px; }
+.map [data-kind] > button > span:first-child svg:not(:first-child) {
   background: #ffffff0f;
   border-radius: 6px;
   width: 24px;

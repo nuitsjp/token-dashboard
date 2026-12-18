@@ -147,6 +147,7 @@ type BurnRate struct {
 
 // NodeSummary describes one reporting node's liveness, routing path, and usage totals.
 type NodeSummary struct {
+	version        string
 	displaySource  string
 	NodeID         string    `json:"nodeId"`
 	NodeName       string    `json:"nodeName"`
@@ -219,13 +220,13 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			name = n.NodeID
 		}
 		ns := NodeSummary{
-			displaySource: n.DisplaySource,
-			NodeID:        n.NodeID,
-			NodeName:      name,
-			Timezone:      n.Timezone,
-			Via:           append([]string(nil), n.Via...),
-			UpdatedAt:     n.UpdatedAt,
-			LastSeenAt:    n.SeenAt(),
+			version: n.Version, displaySource: n.DisplaySource,
+			NodeID:     n.NodeID,
+			NodeName:   name,
+			Timezone:   n.Timezone,
+			Via:        append([]string(nil), n.Via...),
+			UpdatedAt:  n.UpdatedAt,
+			LastSeenAt: n.SeenAt(),
 		}
 		if n.BurnRate != nil {
 			ns.BurnRate = &BurnRate{

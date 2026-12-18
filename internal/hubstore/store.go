@@ -286,7 +286,7 @@ func (s *Store) snapshotLocked() StreamSnapshot {
 
 func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now time.Time) (merged NodeSnapshot, delta NodeSnapshot) {
 	merged = NodeSnapshot{
-		DisplaySource: in.DisplaySource,
+		Version: in.Version, DisplaySource: in.DisplaySource,
 		ViaHosts:      maps.Clone(in.ViaHosts),
 		SchemaVersion: SchemaVersion,
 		NodeID:        in.NodeID,
@@ -347,7 +347,7 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	}
 
 	delta = NodeSnapshot{
-		DisplaySource:   merged.DisplaySource,
+		Version: merged.Version, DisplaySource: merged.DisplaySource,
 		ViaHosts:        maps.Clone(merged.ViaHosts),
 		SchemaVersion:   SchemaVersion,
 		NodeID:          merged.NodeID,

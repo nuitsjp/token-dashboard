@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Group, SegmentedControl, Text, TextInput } from '@mantine/core';
+import { Alert, Badge, Button, Group, SegmentedControl, Text, TextInput } from '@mantine/core';
 import type { RemoteConfigStatus, RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
 import { copyConnectionString } from '../../features/settings/queries';
 import { useConnection } from '../../features/analytics/queries';
@@ -8,6 +8,9 @@ import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { publicError } from '../../shared/errors';
 import { ConnectionStatus, ReplayFlow } from './ConnectionFlow';
+import { useDeviceUpdate } from '../../features/updates/queries';
+import { useExit } from '../../shared/ExitContext';
+import { NodeUpdate, nodeVersion } from './NodeUpdate';
 import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type GraphNode, type RemotePreview } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
@@ -502,6 +505,9 @@ function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
 function Canvas({ draft }: { draft: Draft }) {
   const query = useConnection(draft.saved.generation, true);
   const fleetQuery = useRemoteConfigStatus(true);
+  const { network, start, busy } = useDeviceUpdate();
+  const { dirty } = useExit();
+  const view = network.data;
   const data = !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string>('pc');
@@ -515,6 +521,7 @@ function Canvas({ draft }: { draft: Draft }) {
   }, [savedRemotes, remotePreview]);
 
   const graph = connectionGraph(draft, data, fleetQuery.data, overrides);
+  const versions = new Map(graph.nodes.map(item => [item, nodeVersion(item, view)]));
   const pc = graph.nodes.find(node => node.local)!;
   const active = graph.nodes.find(node => node.id === selectedId) ?? pc;
   const isUpstreamRoot = active.id === 'root';
@@ -567,8 +574,14 @@ function Canvas({ draft }: { draft: Draft }) {
       <div className={styles.diagram}>
         <div ref={map} className={flow.map + ' ' + styles.map}>
           <NetworkMap key={draft.saved.source} graph={graph} onSelect={selectNode} selected={active.id}
-            header={header} preview={isPreview} />
+            header={header} preview={isPreview}
+            renderUpdate={item => <NodeUpdate name={item.title} device={versions.get(item)!}
+              busy={busy || dirty || isPreview || network.isError || !!view?.job?.running}
+              start={(device, version) => start.mutate({ id: device.id, plan: device.plan, version })} />} />
         </div>
+        {Array.from(versions, ([item, device]) => device.reason && <Alert key={item.id}
+          color={device.state === 'failed' ? 'red' : 'yellow'} title={item.title}>{device.reason}</Alert>)}
+        {start.error && <ErrorNotice error={start.error} />}
         <ConnectionStatus draft={draft} data={data} failed={query.isError} />
       </div>
       <aside className={styles.inspector} aria-label={inspectorLabel}>

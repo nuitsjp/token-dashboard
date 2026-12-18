@@ -511,7 +511,7 @@ func run() error {
 	}
 
 	go display.RunPresentation(ctx, displayService, renderer, redrawInterval(), sink, emit)
-	go runUsageAndRoles(ctx, settingsService, usageState, logger, sourceChanged, dir, networkUpdates)
+	go runUsageAndRoles(ctx, settingsService, usageState, logger, sourceChanged, dir, networkUpdates, cfg.Version)
 	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit)
 
 	updateReady := func(string) {}
@@ -654,7 +654,7 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 
 // runUsageAndRoles runs the display data source (Local or Remote Hub) independently from
 // the local Collector, Built-in Hub, and Upstream Link roles.
-func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string, networkUpdates *fleet.Service) {
+func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string, networkUpdates *fleet.Service, version string) {
 	for {
 		source, err := settings.Source(service)
 		roles, rolesErr := settings.Roles(service)
@@ -694,7 +694,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 							displaySource = "parent"
 						}
 					}
-					store.SetHost(hubstore.Host{
+					store.SetHost(hubstore.Host{Version: version,
 						NodeID: roles.NodeID, NodeName: roles.NodeName, HubName: roles.HubName,
 						CollectorEnabled: roles.CollectorEnabled, DisplaySource: displaySource,
 					})

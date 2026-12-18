@@ -64,6 +64,26 @@ func (s *Service) Start(ctx context.Context, plan string) error {
 	return nil
 }
 
+func (s *Service) StartDevice(ctx context.Context, plan, target, version string) error {
+	m := s.active.Load()
+	if m == nil || target == "" || version == "" || version != s.target() {
+		return fault.New("UPDATE_REJECTED", "Review the device and available version again.")
+	}
+	if plan == "" {
+		m.mu.Lock()
+		local := target == m.self.ID && m.overview(version).Access != "admin" && m.cfg.Install != nil && m.ctx.Err() == nil
+		m.mu.Unlock()
+		if !local || s.updater.GetStatus().Phase != "ready" {
+			return fault.New("UPDATE_REJECTED", "Review this PC before updating.")
+		}
+		return m.cfg.Install(ctx, version)
+	}
+	if m.startUpdate(ctx, version, plan, target) != nil {
+		return fault.New("UPDATE_REJECTED", "Device update rejected. Check the connection, permissions and Hub support for individual updates.")
+	}
+	return nil
+}
+
 func (s *Service) RemoteConfigStatus() RemoteConfigStatus {
 	m := s.active.Load()
 	if m == nil {
