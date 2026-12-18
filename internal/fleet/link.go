@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"token-monitor-turzx/internal/fault"
@@ -126,12 +127,21 @@ func (l *Link) Write(ctx context.Context, c *websocket.Conn) {
 			p = l.snapshot()
 		case p = <-l.out:
 		}
-		if hubwire.Write(ctx, c, p.kind, p.id, p.payload) != nil {
+		err := hubwire.Write(ctx, c, p.kind, p.id, p.payload)
+		if p.done != nil {
+			// Applying saved roles can immediately tear down this WebSocket.
+			// A successful write only reaches the local buffer. The peer's read
+			// loop must consume config.result before it can answer this ping.
+			if err == nil {
+				wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err = c.Ping(wait)
+				cancel()
+			}
+			p.done()
+		}
+		if err != nil {
 			c.CloseNow()
 			return
-		}
-		if p.done != nil {
-			p.done()
 		}
 	}
 }
