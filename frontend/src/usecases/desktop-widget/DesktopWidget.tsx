@@ -31,7 +31,16 @@ function Chevron() {
 }
 
 function WindowButtons() {
+  const draft = useSettingsDraft();
+  const pinned = !draft?.widget.unpinned;
+  const label = pinned ? 'Unpin from top' : 'Keep on top';
   return <div className={styles.actions}>
+    <button className={styles.pin} type="button" title={label} aria-label={label} aria-pressed={pinned}
+      onClick={() => void draft?.setWidget({ unpinned: pinned })}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M12 17v5M9 3h6l-1 6 3 4H7l3-4z" />
+      </svg>
+    </button>
     <button className={styles.expand} type="button" title="Open dashboard" aria-label="Open dashboard" onClick={openDashboard}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d="M5 19 19 5M8 5h11v11" />

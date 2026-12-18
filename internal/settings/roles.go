@@ -112,7 +112,7 @@ type rolesSecrets struct {
 	UpstreamToken       string `json:"upstreamToken,omitempty"`
 }
 
-// WidgetConfig controls the always-on-top desktop mini widget.
+// WidgetConfig controls the desktop mini widget.
 type WidgetConfig struct {
 	Enabled bool   `json:"enabled"`
 	Mode    string `json:"mode"`
@@ -121,6 +121,8 @@ type WidgetConfig struct {
 	Y       *int   `json:"y,omitempty"`
 	Width   int    `json:"width,omitempty"`
 	Height  int    `json:"height,omitempty"`
+	// Unpinned lets the widget go behind other windows; the default keeps it on top.
+	Unpinned bool `json:"unpinned,omitempty"`
 }
 
 // NotificationConfig controls Windows native alert rules.

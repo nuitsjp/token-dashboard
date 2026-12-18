@@ -171,6 +171,8 @@ Section "Application"
   WriteRegStr HKCU "Software\Classes\${APP_ID}.updates\shell\open\command" "" '$\"$INSTDIR\${APP_EXE}$\" --show'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}" '$\"$INSTDIR\${APP_EXE}$\"'
   IfErrors failed
+  ; Explorer keeps the previous version's icon for the same exe path, so the taskbar would show it.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   Goto done
 failed:
   MessageBox MB_ICONSTOP "インストールに失敗しました。同じインストーラーを手動で再実行してください。利用者データは削除していません。"

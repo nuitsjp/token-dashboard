@@ -36,3 +36,13 @@ export function useUpdates() {
     onSuccess: () => client.invalidateQueries({ queryKey: ['updates', 'network'] }) });
   return { status, apply, network, begin, startingDevice };
 }
+
+// Runs the same check and download as the background loop; a ready installer appears in the Updates card.
+export function useCheckUpdates() {
+  const client = useQueryClient();
+  return useMutation({ mutationKey: ['updates', 'check'], mutationFn: async () => {
+    let status = await Updates.Check();
+    if (status.available && status.phase !== 'ready') status = await Updates.Download();
+    return status;
+  }, onSettled: () => client.invalidateQueries({ queryKey: key }) });
+}
