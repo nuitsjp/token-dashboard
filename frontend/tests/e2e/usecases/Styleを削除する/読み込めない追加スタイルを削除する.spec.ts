@@ -64,8 +64,8 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
         await page.goto(server.url);
         // Read-only recovery retries the file replacement while settings and previews wait for the lock.
         await expect(page.getByRole('alert')).toContainText('The selected style could not be loaded. Could not switch to the default style.', { timeout: 20_000 });
-        await expect(page.getByRole('textbox', { name: 'Display style' })).toBeEnabled();
-        await page.getByRole('link', { name: 'Styles', exact: true }).click();
+        await expect(page.getByRole('button', {name:'Gauges',exact:true})).toBeEnabled();
+        await page.getByRole('button', { name: 'Style', exact: true }).click();
         await expect(deleteLegacy).toBeDisabled();
         await expect(card('Legacy Gauges').getByText('In use')).toBeVisible();
         await expect(card('Healthy Style').getByRole('img')).toBeVisible({ timeout: 20_000 });
@@ -84,7 +84,7 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       }
       await expect(card('Healthy Style').getByRole('img')).toBeVisible();
       const names = await page.getByRole('article').evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')));
-      expect(names.slice(-4)).toEqual(['Healthy Style', 'Legacy Gauges', 'Missing Template', 'unreadable']);
+      expect(names.filter(name => !name?.includes('3.5')).slice(-4)).toEqual(['Healthy Style', 'Legacy Gauges', 'Missing Template', 'unreadable']);
     });
     await test.step('手順2', async () => {
       await deleteLegacy.click();
@@ -114,14 +114,14 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       await expect(card('unreadable')).toBeVisible();
       await expect(card('Gauges').getByText('In use', { exact: true })).toBeVisible();
       expect(readFileSync(settingsFile, 'utf8')).toBe(saved);
-      await page.getByRole('link', { name: 'Display', exact: true }).click();
-      const style = page.getByRole('textbox', { name: 'Display style', exact: true });
-      await expect(style).toHaveValue('Gauges');
-      await style.click();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click();
+      const style = page.locator('button.choose[aria-pressed="true"] strong');
+      await expect(style).toHaveText('Gauges');
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
       for (const name of ['Legacy Gauges', 'Missing Template', 'unreadable']) {
-        await expect(page.getByRole('option', { name, exact: true })).toHaveCount(0);
+        await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('button').and(page.getByRole('button',{name,exact:true}))).toHaveCount(0);
       }
-      await expect(page.getByRole('option', { name: 'Healthy Style', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Healthy Style', exact: true })).toBeVisible();
       await page.keyboard.press('Escape');
 
       // Folder picking is native. Invoke the same import service with a repaired source folder.
@@ -130,19 +130,22 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       const draft = await stylesCall<ImportDraft>(page, 'BeginImport', [source, []]);
       expect(draft.id).toBe('legacy');
       await stylesCall(page, 'FinishImport', [draft.token]);
-      await page.getByRole('link', { name: 'Styles', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(card('Repaired Gauges').getByRole('img')).toBeVisible();
       expect(readFileSync(settingsFile, 'utf8')).toBe(saved);
 
       // A copy can become unreadable while Styles is already open.
-      await page.getByRole('link', { name: 'Display', exact: true }).click();
-      await style.click();
-      await page.getByRole('option', { name: 'Healthy Style', exact: true }).click();
-      await expect(style).toHaveValue('Healthy Style');
-      await page.getByRole('link', { name: 'Styles', exact: true }).click();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await page.getByRole('button', { name: 'Healthy Style', exact: true }).click();
+      await expect(style).toHaveText('Healthy Style');
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect(card('Healthy Style').getByText('In use')).toBeVisible();
+      // In use is optimistic. Remove the file only after the style is committed.
+      await expect(page.getByRole('button', { name: 'Healthy Style', exact: true })).toBeEnabled();
+      expect(JSON.parse(readFileSync(settingsFile, 'utf8')).limitStyle).toBe('healthy');
       unlinkSync(join(healthy, 'style.css'));
-      await expect(card('Healthy Style').getByText('Style unavailable', { exact: true })).toBeVisible();
+      await expect(card('Healthy Style').getByText('Style unavailable', { exact: true })).toBeVisible({ timeout: 20_000 });
       await expect(card('Healthy Style').getByRole('img')).toHaveCount(0);
       await expect(card('Gauges').getByText('In use')).toBeVisible();
     });

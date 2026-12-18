@@ -5,8 +5,6 @@ import { Alert, Button, Card, Divider, Group, NumberInput, Select, Stack, Text, 
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { automatic, useSettingsDraft } from './SettingsDraft';
-import { BackgroundOperation } from './BackgroundOperation';
-import { getSettings } from '../../features/settings/queries';
 import { analyticsKey, getAnalytics, subscribeAnalytics, useClearNotifications } from '../../features/analytics/queries';
 import styles from './ConfigureHub.module.css';
 
@@ -19,62 +17,77 @@ function Row({ title, hint, children }: { title: ReactNode; hint?: string; child
   </div>;
 }
 
-export function StyleSelect() {
+export function WidgetSettings() {
   const draft = useSettingsDraft();
-  const settings = useQuery({ ...getSettings(), enabled: !!draft && !draft.saving, refetchInterval: 2_000, retry: false });
   if (!draft) return null;
-  const themed = !!draft.saved.themes?.length;
-  const compatible = new Set(draft.saved.compatibleThemeIDs ?? []);
-  const choices = themed ? draft.saved.themes!.filter(theme => compatible.has(theme.id)).map(theme => ({ value: theme.id, label: theme.name })) : ['Gauges', 'Bars'];
-  const value = !themed || compatible.has(draft.style) ? draft.style : null;
-  return <Select w={themed ? 360 : 160} maw="100%" miw={0} classNames={{ input: styles.styleInput }} disabled={draft.saving || settings.isError || choices.length === 0} aria-label="Display style" data={choices} value={value} allowDeselect={false} error={draft.fields.limitStyle}
-    placeholder={choices.length ? 'Select a compatible style' : 'No compatible styles'}
-    onChange={value => { if (value) draft.setStyle(value); }} />;
-}
-
-export function ServicePageInterval() {
-  const draft = useSettingsDraft();
-  const [text, setText] = useState<number | string>('');
-  const seconds = draft?.serviceCycleSeconds;
-  const saving = draft?.saving;
-  useEffect(() => { if (!saving && seconds !== undefined) setText(seconds); }, [seconds, saving]);
-  if (!draft?.serviceLayout) return null;
-  const commit = (raw: string) => {
-    const value = raw.replace(/\s*s$/, '').trim();
-    const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
-    if (!draft.saving && seconds >= 5 && seconds <= 3600 && seconds !== draft.serviceCycleSeconds) draft.setServiceCycleSeconds(seconds);
-    else setText(draft.serviceCycleSeconds);
-  };
-  return <Stack gap="xs" mb="md">
-    <Row title="Page interval" hint="Pages switch automatically when there is more than one page.">
-      <NumberInput w={110} aria-label="Page interval" suffix=" s" min={5} max={3600} step={1} clampBehavior="none" hideControls disabled={draft.saving}
-        styles={{ input: { textAlign: 'right' } }} error={draft.fields.serviceCycleSeconds}
-        value={text} onChange={setText} onBlur={e => commit(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') commit(e.currentTarget.value); }} />
-    </Row>
-    <ErrorNotice error={draft.errorFor('service-interval')} />
+  return <Stack>
+    <Card component="section" aria-label="Desktop widget settings" withBorder padding="md">
+      <Row title="Show desktop widget" hint="Keep an always-on-top mini overlay on the Windows desktop">
+        <SwitchButton role="switch" label="Show desktop widget" checked={draft.widget.enabled ? 'true' : 'false'} disabled={draft.saving}
+          onClick={() => draft.setWidget({ enabled: !draft.widget.enabled })} />
+      </Row>
+      <Row title="Widget mode" hint="Compact metrics card or live TURZX theme preview">
+        <Select w={180} aria-label="Widget mode" data={[{ value: 'compact', label: 'Compact' }, { value: 'theme', label: 'Theme preview' }]}
+          value={draft.widget.mode || 'compact'} allowDeselect={false} disabled={draft.saving}
+          onChange={value => { if (value) draft.setWidget({ mode: value }); }} />
+      </Row>
+    </Card>
+    <ErrorNotice error={draft.errorFor('display')} />
   </Stack>;
 }
 
-export function EditSettings() {
+export function DisplayInterval({ field }: { field: 'cycleSeconds' | 'serviceCycleSeconds' | 'awayMinutes' }) {
+  const draft = useSettingsDraft();
+  const [text, setText] = useState<number | string>('');
+  const value = draft?.[field];
+  const saving = draft?.saving;
+  useEffect(() => { if (!saving && value !== undefined) setText(value); }, [field, value, saving]);
+  if (!draft) return null;
+  const away = field === 'awayMinutes';
+  const cycle = field === 'cycleSeconds';
+  const label = away ? 'Away time' : cycle ? 'Cycle time' : 'Page interval';
+  const min = away ? 1 : 5;
+  const max = away ? 240 : 3600;
+  const disabled = draft.saving || (cycle && !draft.cycle);
+  const save = away ? draft.setAwayMinutes : cycle ? draft.setCycleSeconds : draft.setServiceCycleSeconds;
+  function commit(raw: string) {
+    const input = raw.replace(/\s*(min|s)$/, '').trim();
+    const number = /^\d+$/.test(input) ? Number(input) : NaN;
+    if (!disabled && number >= min && number <= max && number !== value) save(number);
+    else setText(value!);
+  }
+  return <>
+    {cycle && <Group justify="space-between">
+      <Text fw={600}>Cycle</Text>
+      <SwitchButton role="switch" label="Cycle" checked={draft.cycle ? 'true' : 'false'} disabled={draft.saving} onClick={() => draft.setCycle(!draft.cycle)} />
+    </Group>}
+    <Group justify="space-between">
+      <Text fw={600} c={disabled ? 'dimmed' : undefined}>{label}</Text>
+      <NumberInput w={110} aria-label={label} suffix={away ? ' min' : ' s'} min={min} max={max} step={1}
+        clampBehavior="none" hideControls disabled={disabled}
+        styles={{ input: { textAlign: 'right' } }} error={draft.fields[field]}
+        value={text} onChange={setText} onBlur={e => commit(e.currentTarget.value)}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+    </Group>
+    {away && <Text size="sm" c="dimmed">Turn off the display after inactivity. Applies to all displays.</Text>}
+    {field === 'serviceCycleSeconds' && <ErrorNotice error={draft.errorFor('service-interval')} />}
+  </>;
+}
+
+export function NotificationSettings() {
   const draft = useSettingsDraft();
   const queryClient = useQueryClient();
   const analytics = useQuery(getAnalytics());
   const clearNotifications = useClearNotifications();
 
-  const [cycleText, setCycleText] = useState<number | string>('');
-  const [awayText, setAwayText] = useState<number | string>('');
   const [warnText, setWarnText] = useState<number | string>(20);
   const [critText, setCritText] = useState<number | string>(5);
   const [costText, setCostText] = useState<number | string>(0);
   const [offlineText, setOfflineText] = useState<number | string>(10);
 
-  const seconds = draft?.cycleSeconds;
-  const minutes = draft?.awayMinutes;
   const saving = draft?.saving;
   const notif = draft?.notifications;
 
-  useEffect(() => { if (!saving && seconds !== undefined) setCycleText(seconds); }, [seconds, saving]);
-  useEffect(() => { if (!saving && minutes !== undefined) setAwayText(minutes); }, [minutes, saving]);
   useEffect(() => {
     if (!saving && notif) {
       setWarnText(notif.limitWarnPercent);
@@ -88,16 +101,6 @@ export function EditSettings() {
 
   if (!draft) return null;
   const number = (raw: string) => /\d/.test(raw) ? Number(raw.replace(/\D/g, '')) : NaN;
-  const commitCycle = (raw: string) => {
-    const value = number(raw);
-    if (value >= 5 && value <= 3600 && value !== draft.cycleSeconds) draft.setCycleSeconds(value);
-    else setCycleText(draft.cycleSeconds);
-  };
-  const commitAway = (raw: string) => {
-    const value = number(raw);
-    if (value >= 1 && value <= 240 && value !== draft.awayMinutes) draft.setAwayMinutes(value);
-    else setAwayText(draft.awayMinutes);
-  };
   const commitWarn = (raw: string) => {
     const value = number(raw);
     if (value >= 1 && value <= 99 && value !== draft.notifications.limitWarnPercent) draft.setNotifications({ limitWarnPercent: value });
@@ -123,40 +126,7 @@ export function EditSettings() {
   const alerts = analytics.data?.notifications ?? [];
 
   return <Stack gap="md">
-    <BackgroundOperation />
-    <Card component="section" aria-label="9.2-inch settings" withBorder padding="md">
-      <Title order={4} mb="sm">9.2-inch only</Title>
-      <Row title="Cycle" hint="Show the contracts that do not fit in turn">
-        <Group gap="md" wrap="nowrap">
-          <SwitchButton role="switch" label="Cycle" checked={draft.cycle ? 'true' : 'false'} disabled={draft.saving} onClick={() => draft.setCycle(!draft.cycle)} />
-          <NumberInput w={110} aria-label="Cycle time" suffix=" s" min={5} max={3600} step={1} allowDecimal={false} clampBehavior="strict" hideControls disabled={draft.saving}
-            styles={{ input: { textAlign: 'right' } }} error={draft.fields.cycleSeconds}
-            value={cycleText} onChange={setCycleText} onBlur={e => commitCycle(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') commitCycle(e.currentTarget.value); }} />
-        </Group>
-      </Row>
-    </Card>
-    <Card component="section" aria-label="Common settings" withBorder padding="md">
-      <Title order={4} mb="sm">All displays</Title>
-      <Row title="Away time" hint="No input for this long switches the TURZX off">
-        <NumberInput w={110} aria-label="Away time" suffix=" min" min={1} max={240} step={1} allowDecimal={false} clampBehavior="strict" hideControls disabled={draft.saving}
-          styles={{ input: { textAlign: 'right' } }} error={draft.fields.awayMinutes}
-          value={awayText} onChange={setAwayText} onBlur={e => commitAway(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') commitAway(e.currentTarget.value); }} />
-      </Row>
-    </Card>
-    <Card component="section" aria-label="Desktop widget settings" withBorder padding="md">
-      <Title order={4} mb="sm">Desktop widget</Title>
-      <Row title="Show desktop widget" hint="Keep an always-on-top mini overlay on the Windows desktop">
-        <SwitchButton role="switch" label="Show desktop widget" checked={draft.widget.enabled ? 'true' : 'false'} disabled={draft.saving}
-          onClick={() => draft.setWidget({ enabled: !draft.widget.enabled })} />
-      </Row>
-      <Row title="Widget mode" hint="Compact metrics card or live TURZX theme preview">
-        <Select w={180} aria-label="Widget mode" data={[{ value: 'compact', label: 'Compact' }, { value: 'theme', label: 'Theme preview' }]}
-          value={draft.widget.mode || 'compact'} allowDeselect={false} disabled={draft.saving}
-          onChange={value => { if (value) draft.setWidget({ mode: value }); }} />
-      </Row>
-    </Card>
     <Card component="section" aria-label="Notification settings" withBorder padding="md">
-      <Title order={4} mb="sm">Notifications</Title>
       <Row title="Enable notifications" hint="Send Windows alerts for limits, resets, cost, and offline nodes">
         <SwitchButton role="switch" label="Enable notifications" checked={draft.notifications.enabled ? 'true' : 'false'} disabled={draft.saving}
           onClick={() => draft.setNotifications({ enabled: !draft.notifications.enabled })} />
@@ -211,12 +181,6 @@ export function EditSettings() {
   </Stack>;
 }
 
-export function StyleError() {
-  const draft = useSettingsDraft();
-  const settings = useQuery(getSettings());
-  return draft ? <ErrorNotice error={draft.errorFor('display') ?? settings.error} /> : null;
-}
-
 export function DisplaySettings() {
   const draft = useSettingsDraft();
   if (!draft) return null;
@@ -225,8 +189,8 @@ export function DisplaySettings() {
     { value: automatic, label: 'Automatic' },
     ...displays.map(d => ({ value: d.deviceID, label: d.connected ? d.name : `${d.name} (Disconnected)` })),
   ];
-  return <Stack gap={4} align="flex-end">
-    <Group wrap="wrap" gap="sm" maw="100%">
+  return <Stack gap={4} align="stretch">
+    <Group wrap="wrap" justify="space-between" gap="sm" maw="100%">
       <Title order={5}>Output</Title>
       <Select w={280} maw="100%" disabled={draft.saving} aria-label="Output device" data={options} value={draft.display} allowDeselect={false} error={draft.fields.displayID}
         onChange={value => { if (value) draft.setDisplay(value); }} />

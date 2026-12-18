@@ -573,7 +573,7 @@ func run() error {
 		widgetMenu := app.ContextMenu.New()
 		widgetMenu.Add("Open dashboard").OnClick(func(*application.Context) { application.InvokeSync(openDashboard) })
 		widgetMenu.Add("Settings").OnClick(func(*application.Context) {
-			application.InvokeSync(func() { showMain("/settings") })
+			application.InvokeSync(func() { showMain("/desktop-widget") })
 		})
 		widgetMenu.AddSeparator()
 		widgetMenu.Add("Close widget").OnClick(func(*application.Context) {

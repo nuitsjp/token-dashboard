@@ -32,7 +32,10 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
   const source = page.getByRole('switch', { name: 'Collector', exact: true });
   const device = page.getByRole('textbox', { name: 'Output device' });
   let selectedDevice = 'TURZX E2E 9.2-inch (Disconnected)';
-  const open = (name: 'Display' | 'Connection') => page.getByRole('link', { name }).click();
+  const open = async (name: 'Display' | 'Connection') => {
+    await page.getByRole('link', { name }).click();
+    if (name === 'Display') await page.getByRole('button', { name: 'Device', exact: true }).click();
+  };
   try {
     await test.step('開始条件', async () => {
       await page.goto(server.url);
@@ -53,8 +56,8 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
     await test.step('手順2', async () => {
       // The image checks read the Bars layout (the divider after Tokens).
       await open('Display');
-      await page.getByRole('textbox', { name: 'Display style' }).click();
-      await page.getByRole('option', { name: 'Bars', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await open('Connection');
       await source.check();
       await expect(source).toHaveAttribute('aria-checked', 'true');

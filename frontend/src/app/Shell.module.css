@@ -77,7 +77,7 @@
   letter-spacing: .13em;
   text-transform: uppercase;
 }
-.side :global(.mantine-NavLink-root), .mini {
+.side :global(.mantine-NavLink-root) {
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -93,18 +93,7 @@
   color: #75dfbe;
 }
 .side :global(.mantine-NavLink-section) { margin-right: 11px; }
-.mini {
-  gap: 11px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.mini:disabled { opacity: .5; cursor: default; }
-.mini:enabled:hover, .side :global(.mantine-NavLink-root:not([aria-current]):hover) { background: #ffffff0a; color: #eef4f7; }
-.toggle { margin-left: auto; width: 26px; height: 16px; border-radius: 10px; padding: 3px; background: #424b58; }
-.toggle::after { display: block; height: 10px; width: 10px; border-radius: 50%; background: #e6edf3; content: ''; }
-.mini[aria-pressed=true] .toggle { background: var(--dashboard-brand); }
-.mini[aria-pressed=true] .toggle::after { transform: translateX(10px); background: #12241f; }
+.side :global(.mantine-NavLink-root:not([aria-current]):hover) { background: #ffffff0a; color: #eef4f7; }
 .version { margin-top: auto; padding: 16px 12px 0; border-top: 1px solid #ffffff12; }
 .main {
   display: flex;
@@ -124,13 +113,11 @@
   .frame { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .side { flex-direction: row; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid #ffffff10; }
   .version, .group { display: none; }
-  .side :global(.mantine-NavLink-root), .mini { flex: 1 0 auto; width: auto; padding: 6px 8px; min-height: 34px; font-size: 13px; }
+  .side :global(.mantine-NavLink-root) { flex: 1 0 auto; width: auto; padding: 6px 8px; min-height: 34px; font-size: 13px; }
   .side :global(.mantine-NavLink-section) { margin-right: 6px; }
   .main { padding: 14px; height: 100%; }
-  .mini { gap: 6px; }
 }
 @media(max-width: 570px) {
   .side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 6px; }
-  .mini svg { display: none; }
-  .side :global(.mantine-NavLink-root), .mini { padding-inline: 6px; font-size: 12px; }
+  .side :global(.mantine-NavLink-root) { padding-inline: 6px; font-size: 12px; }
 }

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Badge, Card, Group, Image, Stack, Text } from '@mantine/core';
+import { Stack, Text } from '@mantine/core';
 import { stylePreview, subscribePreview } from '../../features/display/queries';
-import { getSettings } from '../../features/settings/queries';
+import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import { compiledStyles, loadStyleCatalog, type StyleDefinition } from '../../features/styles/catalog';
 import { DeleteStyle } from '../delete-style/DeleteStyle';
 import { ErrorNotice } from '../../shared/ErrorNotice';
@@ -23,13 +23,13 @@ function styleCards(catalog: StyleDefinition[], presentation: boolean) {
   return [...builtins, ...extras];
 }
 
-export function StyleList() {
-  const settings = useQuery(getSettings());
+export function StyleList({ disabled }: { disabled: boolean }) {
+  const draft = useSettingsDraft();
   const catalog = useQuery({
     queryKey: ['styles', 'catalog'],
     queryFn: loadStyleCatalog,
   });
-  const presentation = settings.data?.presentation != null;
+  const presentation = draft?.saved.presentation != null;
   const cards = useMemo(() => styleCards(catalog.data ?? [], presentation), [catalog.data, presentation]);
   const [revision, setRevision] = useState(0);
   const [images, setImages] = useState<Record<string, string>>({});
@@ -86,24 +86,37 @@ export function StyleList() {
     };
     void run();
   }, [cards, revision]);
-  const inUse = settings.data ? (settings.data.limitStyle || 'Gauges') : undefined;
-  const selectedID = inUse === 'Gauges' || inUse === 'Bars' ? inUse.toLowerCase() : inUse;
+  if (!draft) return null;
+  const compatible = new Set(draft.saved.compatibleThemeIDs);
+  const themed = !!draft.saved.themes?.length;
+  const canUse = (card: StyleDefinition) => !card.unavailable && (!themed || compatible.has(card.id));
+  const selectedID = themed ? draft.style : draft.style.toLowerCase();
+  const tile = (card: StyleDefinition & { builtin: boolean }) => {
+    const selected = card.id === selectedID;
+    return <article key={card.id} aria-label={card.name}>
+      <button type="button" className="choose" aria-label={card.name} aria-pressed={selected}
+        disabled={!canUse(card) || draft.saving || disabled}
+        onClick={() => !selected && draft.setStyle(themed ? card.id : card.name)}>
+        <span className="thumb">
+          {card.unavailable ? 'Style unavailable' : images[card.id]
+            ? <img src={images[card.id]} alt={card.name+' preview'}/>
+            : failures[card.id] ?? 'No image yet.'}
+        </span>
+        <strong>{card.name}</strong>
+        <small><span>{card.builtin ? 'Built-in' : 'Custom'}</span>{selected && <b>In use</b>}</small>
+      </button>
+      {!card.builtin && <DeleteStyle style={card} active={selected}/>}
+    </article>;
+  }
+  const available = cards.filter(canUse);
+  const other = cards.filter(card => !canUse(card));
   return <Stack gap="md">
-    <ErrorNotice error={catalog.error ?? settings.error} />
-    {cards.map(card => <Card key={card.id} component="article" aria-label={card.name} withBorder padding="md">
-      <Group gap="sm" mb="sm" justify="space-between">
-        <Group gap="sm">
-        <Text fw={700}>{card.name}</Text>
-        {card.builtin && <Badge variant="light" color="gray" tt="none">Built-in</Badge>}
-        {card.id === selectedID && <Badge variant="light" tt="none">In use</Badge>}
-        </Group>
-        {!card.builtin && <DeleteStyle style={card} active={card.id === selectedID} />}
-      </Group>
-      {card.unavailable
-        ? <Text size="sm" c="dimmed">Style unavailable</Text>
-        : images[card.id]
-        ? <Image src={images[card.id]} alt={`${card.name} preview`} radius="sm" fit="contain" style={{ width: '100%', maxHeight: 360, objectFit: 'contain' }} />
-        : <Text size="sm" c={failures[card.id] ? 'red' : 'dimmed'}>{failures[card.id] ?? 'No image yet.'}</Text>}
-    </Card>)}
+    <ErrorNotice error={catalog.error}/>
+    {draft.fields.limitStyle && <Text c="red">{draft.fields.limitStyle}</Text>}
+    {available.length ? <div className="tiles" aria-label="Compatible styles" role="group">{available.map(tile)}</div> : <Text>No compatible styles</Text>}
+    {other.length > 0 && <details open>
+      <summary style={{ cursor: 'pointer', marginBottom: 12 }}>Other styles ({other.length})</summary>
+      <div className="tiles">{other.map(tile)}</div>
+    </details>}
   </Stack>;
 }

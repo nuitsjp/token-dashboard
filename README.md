@@ -73,13 +73,13 @@ USB ディスプレイを接続しなくても利用できます。**Dashboard**
 - **Devices** で端末名を押すと、選んだ端末の集計、利用枠、ツール別・モデル別の内訳が表示されます。**Clear filters** で全体に戻れます。
 - **Daily usage** ではツールと指標を選び、7日・30日・90日の推移を比較できます。下のカレンダーでは過去の期間にも移動できます。
 
-左メニューで **Mini mode** をオンにすると、メイン画面を閉じても小さなウィンドウが最前面に残ります。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。**Settings** の **Widget mode** では TURZX と同じ画像を表示する **Theme preview** を選べます。
+**Desktop Widget → Show desktop widget** をオンにすると、メイン画面を閉じても小さなウィンドウが最前面に残ります。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。**Desktop Widget** の **Widget mode** では TURZX と同じ画像を表示する **Theme preview** を選べます。
 
 ![縮小表示で今日の利用量と残量を確認する例](docs/images/dashboard-mini.png)
 
 ### 1. USB ディスプレイを接続する（任意）
 
-付属の USB ケーブルで TURZX ディスプレイを Windows PC に接続します。アプリ側の「Display」画面右上にある **Output** ドロップダウンにデバイス名（例: `TURZX1.0 (xxxx)`）が表示されていれば認識成功です。
+付属の USB ケーブルで TURZX ディスプレイを Windows PC に接続します。アプリの **USB Display → Device → Output device** の候補にデバイス名（例: `TURZX1.0 (xxxx)`）が表示されていれば認識成功です。
 
 ### 2. 利用状況の取得元を設定する
 
@@ -121,22 +121,18 @@ Hub は配下ノードごとの日別利用履歴と最新の利用枠をデー�
 
 ### サインアウト中も収集する
 
-この PC の **Settings → Background operation** で **Windows service** を選び、Windows の管理者承認を行います。**Running** と表示されたら、Windows 起動時から LocalSystem が登録者のプロファイルにある対応ログを集計し、有効な Hub と上位への転送を継続します。別のアカウントに保存されたログは収集対象外です。本人認証が必要な同期と利用枠の照会はデスクトップアプリの起動中に行います。
+この PC の **General → Background operation** で **Windows service** を選び、Windows の管理者承認を行います。**Running** と表示されたら、Windows 起動時から LocalSystem が登録者のプロファイルにある対応ログを集計し、有効な Hub と上位への転送を継続します。別のアカウントに保存されたログは収集対象外です。本人認証が必要な同期と利用枠の照会はデスクトップアプリの起動中に行います。
 
 **Exit desktop app** で画面やトレイを終了してもサービスは動き続けます。**System tray** に戻すと、管理者承認後にサービスの登録を解除します。常駐方式は他端末の **Connection** から変更できません。
 
 ## 表示のカスタマイズ
 
-アプリのメインウィンドウ（**Display** 画面）では、TURZX ディスプレイのプレビュー確認や表示内容のカスタマイズが行えます。
+左メニューの **USB Display** を開き、プレビューを見ながら **Display settings** の各項目を編集します。変更は自動で保存されます。
 
-![Display Settings](docs/images/dashboard-display.png)
-
-- **表示スタイル (Style)**:
-  - `Gauges`: 円形メーター形式で各利用枠の使用率を表示します。
-  - `Bars`: 横棒グラフ形式でコンパクトに表示します。
-- **表示する利用枠の選択 (Usage Limits)**:
-  - 画面下部のカードから、ディスプレイに表示したい利用枠（Gemini, Claude, Codex, Cursor 等）のトグルスイッチを ON / OFF できます。
-  - TURZX の画面領域に収まる件数が優先して表示されます。
+- **Device** で出力先を選びます。対応機種では画面の反転や更新時の消灯を設定できます。
+- **Style** で円形メーターの **Gauges** や横棒の **Bars** などを選びます。**Add style** からスタイルのフォルダーを選んで追加できます。追加したスタイルを削除するには、別のスタイルに切り替えてからカードの削除ボタンを押します。
+- **Content** の **Usage Limits** で残量率とバーを確認し、表示する利用枠を選びます。9.2インチでは契約ごとの一括選択もできます。**Cycle** をオンにすると **Cycle time** を編集でき、オフにしても秒数は保持されます。3.5インチでは **Page interval** でページの切り替え間隔を指定します。
+- **Screen protection** の **Away time** で、操作がなくなってから消灯するまでの時間を分単位で指定します。
 
 ## アプリの更新
 

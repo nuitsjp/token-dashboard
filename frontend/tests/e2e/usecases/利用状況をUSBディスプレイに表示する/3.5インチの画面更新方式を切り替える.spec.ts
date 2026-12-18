@@ -32,7 +32,6 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
   }));
   let server = await startServer(dataDir, 34160, env);
   const file = () => JSON.parse(readFileSync(settingsFile, 'utf8')) as SavedSettings;
-  const style = () => page.getByRole('textbox', { name: 'Display style', exact: true });
   const output = () => page.getByRole('textbox', { name: 'Output device', exact: true });
   const rotate = () => page.getByRole('switch', { name: 'Rotate 180°', exact: true });
   const blank = () => page.getByRole('switch', { name: 'Blank on update', exact: true });
@@ -46,8 +45,9 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
   try {
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(output()).toHaveValue(/3\.5-inch.*Disconnected/);
-      await expect(style()).toHaveValue('Gauges 3.5" Portrait');
+      await expect(page.getByRole('button',{name:'Style',exact:true})).toContainText('Gauges 3.5" Portrait');
       expect(file().source).toBe('Local');
       expect(file().displayID).toBe(smallID);
       expect(file().limitStyle).toBe('gauges-35-portrait');
@@ -61,8 +61,7 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
       await expect(blank()).toHaveAttribute('aria-checked', 'false');
       const rotateBox = (await rotate().boundingBox())!;
       const blankBox = (await blank().boundingBox())!;
-      expect(blankBox.x).toBeGreaterThan(rotateBox.x + rotateBox.width);
-      expect(Math.abs(blankBox.y - rotateBox.y)).toBeLessThan(8);
+      expect(blankBox.y).toBeGreaterThan(rotateBox.y);
     });
 
     await test.step('手順2', async () => {
@@ -113,7 +112,8 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
 
     await test.step('手順3', async () => {
       await restart();
-      await expect(style()).toHaveValue('Gauges 3.5" Portrait');
+      await expect(page.locator('button.choose[aria-pressed="true"] strong')).toHaveText('Gauges 3.5" Portrait');
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(blank()).toHaveAttribute('aria-checked', 'true');
       expect(file().presentation.blankOnUpdate).toBe(true);
 
@@ -121,6 +121,7 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
       await expect.poll(() => file().presentation.blankOnUpdate).toBe(false);
       await expect(blank()).toHaveAttribute('aria-checked', 'false');
       await restart();
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(blank()).toHaveAttribute('aria-checked', 'false');
       expect(file().presentation.blankOnUpdate).toBe(false);
 
@@ -140,7 +141,8 @@ test('3.5インチの更新方式を保存し、再起動後も復元する', as
     });
 
     await test.step('受け入れ条件', async () => {
-      await expect(style()).toHaveValue('Gauges');
+      await expect(page.locator('button.choose[aria-pressed="true"] strong')).toHaveText('Gauges');
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(output()).toHaveValue(/9\.2-inch.*Disconnected/);
       await expect(blank()).toHaveCount(0);
       const saved = file();
