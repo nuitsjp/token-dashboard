@@ -27,14 +27,29 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
     });
     await test.step('手順1', async () => {
       await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Connection', 'Notifications', 'General']);
+      const preview = page.getByRole('heading', { name: 'Preview' });
+      await page.getByRole('button', { name: 'Device', exact: true }).click();
+      await expect(page.getByRole('textbox', { name: 'Output device' })).toBeVisible();
+      await expect(preview).toBeVisible();
+      const style = page.getByRole('button', { name: 'Style', exact: true });
+      await style.press('Enter');
+      await expect(style).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: 'Add style' })).toBeVisible();
+      await expect(page.getByRole('group', { name: 'Compatible styles' })).toBeVisible();
+      await expect(preview).toBeVisible();
       await page.getByRole('button', { name: 'Content', exact: true }).click();
+      await expect(preview).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Usage Limits' })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Content' })).toBeVisible();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('10 s');
+      await expect(time()).toBeDisabled();
       await expect(away()).toHaveCount(0);
       const sw = (await cycle().boundingBox())!;
       const t = (await time().boundingBox())!;
       expect(t.y).toBeGreaterThan(sw.y);
+      const limits = (await page.getByRole('heading', { name: 'Usage Limits' }).boundingBox())!;
+      expect(limits.y).toBeGreaterThan(t.y);
       expect(await time().evaluate(e => getComputedStyle(e).textAlign)).toBe('right');
       await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('10 min');
@@ -48,6 +63,7 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       await cycle().click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       await expect.poll(() => file().cycle).toBe(true);
+      await expect(time()).toBeEditable();
       await expect(page.getByText('Saved.')).toHaveCount(0);
       await cycle().click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
@@ -58,6 +74,13 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       // 5 to 3600 is saved at once; anything else is not saved and the saved value is shown again.
       await enter(time(), '5');
       await expect.poll(() => file().cycleSeconds).toBe(5);
+      await expect(time()).toHaveValue('5 s');
+      await cycle().click();
+      await expect(cycle()).toHaveAttribute('aria-checked', 'false');
+      await expect(time()).toBeDisabled();
+      await expect(time()).toHaveValue('5 s');
+      await cycle().click();
+      await expect(time()).toBeEditable();
       await expect(time()).toHaveValue('5 s');
       await enter(time(), '4');
       await expect(time()).toHaveValue('5 s');
@@ -84,6 +107,7 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       await page.getByRole('link', { name: 'USB Display' }).click();
       await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(time()).toHaveValue('5 s');
+      await expect(time()).toBeDisabled();
       await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('2 min');
       await page.close();
@@ -94,6 +118,7 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('5 s');
+      await expect(time()).toBeDisabled();
       await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('2 min');
     });
