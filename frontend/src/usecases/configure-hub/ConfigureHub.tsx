@@ -5,6 +5,7 @@ import { Alert, Button, Card, Divider, Group, NumberInput, Select, Stack, Text, 
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { automatic, useSettingsDraft } from './SettingsDraft';
+import { appInfo } from '../../features/application/queries';
 import { analyticsKey, getAnalytics, subscribeAnalytics, useClearNotifications } from '../../features/analytics/queries';
 import styles from './ConfigureHub.module.css';
 
@@ -19,6 +20,7 @@ function Row({ title, hint, children }: { title: ReactNode; hint?: string; child
 
 export function WidgetSettings() {
   const draft = useSettingsDraft();
+  const info = useQuery(appInfo());
   if (!draft) return null;
   return <Stack>
     <Card component="section" aria-label="Desktop widget settings" withBorder padding="md">
@@ -26,11 +28,11 @@ export function WidgetSettings() {
         <SwitchButton role="switch" label="Show desktop widget" checked={draft.widget.enabled ? 'true' : 'false'} disabled={draft.saving}
           onClick={() => draft.setWidget({ enabled: !draft.widget.enabled })} />
       </Row>
-      <Row title="Widget mode" hint="Compact metrics card or live TURZX theme preview">
+      {info.data && !info.data.uiMock && <Row title="Widget mode" hint="Compact metrics card or live TURZX theme preview">
         <Select w={180} aria-label="Widget mode" data={[{ value: 'compact', label: 'Compact' }, { value: 'theme', label: 'Theme preview' }]}
           value={draft.widget.mode || 'compact'} allowDeselect={false} disabled={draft.saving}
           onChange={value => { if (value) draft.setWidget({ mode: value }); }} />
-      </Row>
+      </Row>}
     </Card>
     <ErrorNotice error={draft.errorFor('display')} />
   </Stack>;

@@ -83,14 +83,14 @@ function Content() {
         <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
         <NavLink component={Link} to="/notifications" label="Notifications" leftSection={icon('M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0')} />
         <NavLink component={Link} to="/general" label="General" leftSection={icon('M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M10 10v4M16 16v4')} />
-        {info.data?.previewUpdates ? <UpdateFooter version={info.data.version} /> :
+        {info.data?.uiMock ? <UpdateFooter version={info.data.version} /> :
           <div className={styles.version}>
             {info.data && (desktop ? <CheckUpdates version={info.data.version} /> : <Text size="xs" c="dimmed">Version {info.data.version}</Text>)}
           </div>}
       </nav>
       <main className={styles.main}>
         <Stack gap="md" className={styles.page}>
-          {info.data && !info.data.previewUpdates && <UpdateApp />}
+          {info.data && !info.data.uiMock && <UpdateApp />}
           <ErrorNotice error={info.error || error} />
           {info.data && !info.data.diagnosticsAvailable && <Alert color="yellow">Diagnostic logs cannot be saved. Check the access rights and free space of the data folder.</Alert>}
           <div className={styles.content} key={pathname}><Outlet /></div>
