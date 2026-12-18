@@ -532,7 +532,7 @@ func run() error {
 		}
 	}
 
-	worker := usageWorker{settingsService, usageState, logger, sourceChanged, dir, networkUpdates}
+	worker := usageWorker{settingsService, usageState, logger, sourceChanged, dir, networkUpdates, cfg.Version}
 	var setServiceMenu func(bool)
 	updateReady := func(string) {}
 	if !serverMode {
@@ -729,6 +729,7 @@ type usageWorker struct {
 	changed  <-chan struct{}
 	dir      string
 	fleet    *fleet.Service
+	version  string
 }
 
 // run runs the display data source (Local or Remote Hub) independently from
@@ -782,7 +783,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 							displaySource = "parent"
 						}
 					}
-					store.SetHost(hubstore.Host{
+					store.SetHost(hubstore.Host{Version: w.version,
 						NodeID: roles.NodeID, NodeName: roles.NodeName, HubName: roles.HubName,
 						CollectorEnabled: roles.CollectorEnabled, DisplaySource: displaySource,
 					})

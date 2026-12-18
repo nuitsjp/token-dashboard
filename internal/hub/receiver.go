@@ -66,6 +66,7 @@ func (r *Receiver) Receive(m hubwire.Message) error {
 			}
 			cur.Via = delta.Via
 			cur.ViaHosts = delta.ViaHosts
+			cur.Version = delta.Version
 			cur.DisplaySource = delta.DisplaySource
 			cur.UpdatedAt = delta.UpdatedAt
 			cur.LastSeenAt = delta.LastSeenAt

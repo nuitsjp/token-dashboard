@@ -250,10 +250,23 @@ func (m *Manager) overview(version string) Overview {
 			access = "offline"
 		}
 	}
-	return Overview{Access: access, LocalID: m.self.ID, Devices: []Device{}}
+	view := preview(inventory{Devices: []Device{m.self}}, m.self.ID, version)
+	view.Access, view.Plan = access, ""
+	return view
+}
+
+// Bind single-device requests to their reviewed scope. A Hub or relay
+// that drops Target cannot authorize the resulting request as a fleet update.
+func scopedPlan(plan, target string) string {
+	if target == "" {
+		return plan
+	}
+	sum := sha256.Sum256([]byte(plan + ":" + target))
+	return hex.EncodeToString(sum[:])
 }
 
 type request struct {
+	Target  string `json:"target,omitempty"`
 	Origin  string `json:"origin"`
 	Plan    string `json:"plan"`
 	Version string `json:"version"`
@@ -262,6 +275,10 @@ type request struct {
 var errRejected = errors.New("network update was not accepted")
 
 func (m *Manager) start(ctx context.Context, version, plan string) error {
+	return m.startUpdate(ctx, version, plan, "")
+}
+
+func (m *Manager) startUpdate(ctx context.Context, version, plan, target string) error {
 	m.mu.Lock()
 	view := m.overview(version)
 	if plan == "" || version == "" || plan != view.Plan || m.response != nil || (view.Job != nil && view.Job.Running) || m.ctx.Err() != nil {
@@ -269,9 +286,12 @@ func (m *Manager) start(ctx context.Context, version, plan string) error {
 		return errRejected
 	}
 	id := rand.Text()
-	req := request{Origin: m.self.ID, Plan: plan, Version: version}
+	req := request{Origin: m.self.ID, Target: target, Plan: scopedPlan(plan, target), Version: version}
 	m.consent = id
-	m.approvedVersion = version
+	m.approvedVersion = ""
+	if target == "" || target == m.self.ID {
+		m.approvedVersion = version
+	}
 	if !m.cfg.Parent {
 		accepted := m.begin(id, req)
 		if !accepted {

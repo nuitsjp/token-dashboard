@@ -78,7 +78,7 @@ func runService(local winservice.Local, cfg appConfig, dir string) error {
 		}
 		store := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, nil, logger)
 		changed := make(chan struct{}, 1)
-		s.worker = usageWorker{store, usage.NewState(), logger, changed, dir, fleet.NewWorker(cfg.Version, install)}
+		s.worker = usageWorker{store, usage.NewState(), logger, changed, dir, fleet.NewWorker(cfg.Version, install), cfg.Version}
 		store.OnSaved = func() {
 			s.worker.state.InvalidateConnection()
 			select {

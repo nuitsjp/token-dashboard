@@ -8,6 +8,7 @@ import (
 
 // ConnectionDevice carries only the values the routing diagram displays.
 type ConnectionDevice struct {
+	Version       string   `json:"version,omitempty"`
 	HostedHubID   string   `json:"hostedHubId,omitempty"`
 	DisplaySource string   `json:"displaySource,omitempty"`
 	NodeID        string   `json:"nodeId"`
@@ -108,7 +109,7 @@ func (s *State) SetLocalSnapshot(snapshot hubstore.StreamSnapshot) {
 			continue
 		}
 		d.Nodes = append(d.Nodes, NodeSummary{
-			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, displaySource: n.DisplaySource,
+			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, version: n.Version, displaySource: n.DisplaySource,
 			LastSeenAt: n.SeenAt(), TodayTokens: fromStoreTokens(n.Days[today].Tokens).TotalWithoutReasoning(),
 		})
 	}
@@ -129,7 +130,7 @@ func (v *Connection) devices(d *Details) []ConnectionDevice {
 	devices := make([]ConnectionDevice, len(d.Nodes))
 	for i, n := range d.Nodes {
 		device := ConnectionDevice{
-			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, DisplaySource: n.displaySource,
+			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, Version: n.version, DisplaySource: n.displaySource,
 			Status: n.Status, TodayTokens: n.TodayTokens,
 		}
 		parent := d.HubID

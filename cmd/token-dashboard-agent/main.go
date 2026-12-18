@@ -160,7 +160,7 @@ func run(args []string) error {
 			return fmt.Errorf("device name: %w", err)
 		}
 	}
-	store.SetHost(hubstore.Host{
+	store.SetHost(hubstore.Host{Version: buildVersion,
 		NodeID: cfg.NodeID, NodeName: cfg.NodeName, HubName: cfg.NodeName,
 		CollectorEnabled: cfg.Collector.Enabled,
 	})
@@ -199,7 +199,7 @@ func run(args []string) error {
 				return fleet.RemoteConfigView{}, nil, startErr
 			}
 			currentCfg = updated
-			store.SetHost(hubstore.Host{
+			store.SetHost(hubstore.Host{Version: buildVersion,
 				NodeID: updated.NodeID, NodeName: updated.NodeName, HubName: updated.NodeName,
 				CollectorEnabled: updated.Collector.Enabled,
 			})

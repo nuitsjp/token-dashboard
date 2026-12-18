@@ -42,6 +42,8 @@ func Dispatch(ctx context.Context, s *Service, req Request) (reply Reply, err er
 		reply.Overview = s.overview(req.Version)
 	case "start":
 		err = s.start(ctx, req.Version, req.Plan)
+	case "startDevice":
+		err = s.startDevice(ctx, req.Plan, req.Target, req.Version)
 	case "devices":
 		reply.Devices = s.RemoteConfigStatus()
 	case "get":

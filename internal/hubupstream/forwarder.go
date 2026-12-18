@@ -283,6 +283,7 @@ func (f *Forwarder) outgoing(nodes []hubstore.NodeSnapshot) []hubstore.NodeSnaps
 	for _, n := range nodes {
 		if n.NodeID == f.host.NodeID {
 			n.NodeName = f.host.NodeName
+			n.Version = f.host.Version
 			n.DisplaySource = f.host.DisplaySource
 		} else if f.cfg.HubID == "" {
 			// A disabled Hub must not forward its former clients' histories.

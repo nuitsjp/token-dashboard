@@ -88,8 +88,15 @@ func (m *Manager) begin(id string, req request) bool {
 		return false
 	}
 	view := preview(m.state(), req.Origin, req.Version)
-	if req.Plan != view.Plan {
+	if req.Plan != scopedPlan(view.Plan, req.Target) {
 		return false
+	}
+	if req.Target != "" {
+		i := slices.IndexFunc(view.Devices, func(d Device) bool { return d.ID == req.Target })
+		if i < 0 {
+			return false
+		}
+		view.Devices = view.Devices[i : i+1]
 	}
 	anyTarget := false
 	for i, d := range view.Devices {

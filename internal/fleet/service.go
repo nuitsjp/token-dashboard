@@ -99,6 +99,47 @@ func (s *Service) start(ctx context.Context, version, plan string) error {
 	return nil
 }
 
+func (s *Service) StartDevice(ctx context.Context, plan, target, version string) error {
+	if target == "" || version == "" || version != s.target() {
+		return fault.New("UPDATE_REJECTED", "Review the device and available version again.")
+	}
+	if plan == "" && s.updater.GetStatus().Phase != "ready" {
+		return fault.New("UPDATE_REJECTED", "Review this PC before updating.")
+	}
+	var err error
+	if relay := s.relay.Load(); relay != nil {
+		_, err = (*relay)(ctx, Request{Method: "startDevice", Plan: plan, Target: target, Version: version})
+	} else {
+		err = s.startDevice(ctx, plan, target, version)
+	}
+	if err != nil || plan != "" {
+		return err
+	}
+	return InstallOnDesktop(ctx, s, version)
+}
+
+// Only the owner of the live Hub session can authorize a device update.
+// An empty plan authorizes a local installation on the interactive desktop.
+func (s *Service) startDevice(ctx context.Context, plan, target, version string) error {
+	m := s.active.Load()
+	if m == nil || target == "" || version == "" {
+		return fault.New("UPDATE_REJECTED", "Review the device and available version again.")
+	}
+	if plan == "" {
+		m.mu.Lock()
+		local := target == m.self.ID && m.overview(version).Access != "admin" && m.cfg.Install != nil && m.ctx.Err() == nil
+		m.mu.Unlock()
+		if !local {
+			return fault.New("UPDATE_REJECTED", "Review this PC before updating.")
+		}
+		return nil
+	}
+	if m.startUpdate(ctx, version, plan, target) != nil {
+		return fault.New("UPDATE_REJECTED", "Device update rejected. Check the connection, permissions and Hub support for individual updates.")
+	}
+	return nil
+}
+
 func (s *Service) RemoteConfigStatus() RemoteConfigStatus {
 	if relay := s.relay.Load(); relay != nil {
 		reply, err := (*relay)(context.Background(), Request{Method: "devices"})

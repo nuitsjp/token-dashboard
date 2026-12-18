@@ -100,7 +100,45 @@
 .node[data-kind=hub] { background: linear-gradient(140deg,#223852,#1b283c); border-color: #5784b8; }
 .node[data-kind=pc] { background: linear-gradient(140deg,#332e4c,#232336); border-color: #9681d6; }
 .node[data-status=offline] { background: #1c212b; border: 1px dashed #748096; color: #c7d0df; }
-button.node:hover { border-color: #d1d9ef; }
+.node:hover { border-color: #d1d9ef; }
+.inspect {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+.inspect::after { content: ''; position: absolute; inset: 0; }
+.version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  border-top: 1px solid var(--edge);
+  padding-top: 6px;
+  font-size: 13px;
+  color: #d7ddeb;
+  min-height: 31px;
+}
+.version span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.version strong { color: var(--mint); font-weight: 600; }
+.version button {
+  position: relative;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: #d1bfff;
+  color: #221637;
+  font: inherit;
+  font-weight: 650;
+}
+.version button:hover { background: #e4daff; }
+.version button:disabled { opacity: .55; }
+.version small { display: block; font-size: 12px; color: var(--rose); }
 .node[data-selected] { outline: 2px solid #c8baff; outline-offset: 3px; }
 .identity { display: flex; align-items: center; gap: 9px; height: 46px; padding-bottom: 9px; border-bottom: 1px solid var(--edge); margin-bottom: 4px; }
 .identity > svg:first-child { color: var(--mint); padding: 6px; border-radius: 9px; background: #ffffff0b; }
@@ -111,8 +149,8 @@ button.node:hover { border-color: #d1d9ef; }
 .identity b, .identity small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .identity b { font-weight: 620; }
 .identity small { text-transform: capitalize; font-size: 13px; color: #c4cede; }
-.node[data-status] small::before { content: '●'; margin-right: 5px; font-size: 11px; color: var(--mint); }
-.node[data-status=stale] small::before { color: #f7cc78; }
+.node[data-status] .identity small::before { content: '●'; margin-right: 5px; font-size: 11px; color: var(--mint); }
+.node[data-status=stale] .identity small::before { color: #f7cc78; }
 .role, .role span, .legend, .legend span { display: flex; align-items: center; }
 .role { justify-content: space-between; height: 24px; }
 .role span {
