@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
+import { fetchRecordedFrames } from '../../support/shift';
 import { shortIntervals } from '../../support/local';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening the
@@ -71,18 +72,18 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     while (Date.now() < end) { expect(await shown(view)).toEqual(colour); await page.waitForTimeout(150); }
   };
   // How many times the image changes in the given time.
-  const changes = async (ms: number) => {
-    const end = Date.now() + ms;
-    let last = '';
-    let n = 0;
-    while (Date.now() < end) {
-      const now = await imageSrc(view);
-      if (last && now !== last) n++;
-      last = now;
-      await page.waitForTimeout(100);
-    }
-    return n;
-  };
+  const changes = (ms: number) => view.getByRole('img', { name: 'Display preview' }).evaluate((img, duration) =>
+    new Promise<number>(resolve => {
+      let last = img.getAttribute('src');
+      let count = 0;
+      const observer = new MutationObserver(() => {
+        const next = img.getAttribute('src');
+        if (next !== last) count++;
+        last = next;
+      });
+      observer.observe(img, { attributes: true, attributeFilter: ['src'] });
+      setTimeout(() => { observer.disconnect(); resolve(count); }, duration);
+    }), ms);
   try {
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
@@ -217,8 +218,17 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await view.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('gauges');
       expect(await changes(4_000)).toBeGreaterThanOrEqual(3);
+      const lastID = (await fetchRecordedFrames(server.url)).at(-1)!.id;
       hub.send('stats', stats(3));
-      await page.waitForTimeout(1_500);
+      // Count changes only once the preview actually shows the three-contract frame.
+      await expect.poll(async () => {
+        const frame = (await fetchRecordedFrames(server.url, lastID)).at(-1);
+        // The old second page also has three contracts (c7–c9).
+        if (!frame) return false;
+        const panels = frame.request.data.gaugePanels;
+        return panels?.length === 3 && panels[0].provider === 'c0' &&
+          await imageSrc(view) === 'data:image/png;base64,' + frame.png;
+      }, { timeout: 15_000 }).toBe(true);
       expect(await changes(3_000)).toBe(0);
       expect(file().source).toBe('Hub');
       expect(file().connection).toBeTruthy();

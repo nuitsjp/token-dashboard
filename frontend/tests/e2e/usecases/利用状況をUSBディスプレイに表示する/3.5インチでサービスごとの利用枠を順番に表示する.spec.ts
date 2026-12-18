@@ -280,6 +280,9 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await setPageInterval(50);
     });
     await test.step('手順6', async () => {
+      // Start on a fresh page so the previous short interval cannot expire during the update.
+      const previousKey = frame!.data.service!.key;
+      await expect.poll(() => frame?.data.service?.key, { timeout: 10_000 }).not.toBe(previousKey);
       const current = frame!;
       hub.send('stats', stats(21));
       await expect.poll(() => frame?.id).toBeGreaterThan(current.id);
