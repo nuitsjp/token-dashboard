@@ -44,14 +44,11 @@ test('デスクトップウィジェットで利用状況を常時表示する',
     });
 
     await test.step('手順1', async () => {
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('link', { name: 'Desktop Widget' }).click();
       const sw = page.getByRole('switch', { name: 'Show desktop widget' });
       await expect(sw).toHaveAttribute('aria-checked', 'false');
-      const mini = page.getByRole('button', { name: 'Mini mode' });
-      await expect(mini).toHaveAttribute('aria-pressed', 'false');
-      await mini.click();
+      await sw.click();
       await expect(sw).toHaveAttribute('aria-checked', 'true');
-      await expect(mini).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(true);
 
       await page.goto(`${server.url}/#/widget`);
@@ -82,7 +79,7 @@ test('デスクトップウィジェットで利用状況を常時表示する',
     });
 
     await test.step('手順2', async () => {
-      await page.goto(`${server.url}/#/settings`);
+      await page.goto(`${server.url}/#/desktop-widget`);
       await page.getByRole('textbox', { name: 'Widget mode' }).click();
       await page.getByRole('option', { name: 'Theme preview' }).click();
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.mode).toBe('theme');
@@ -97,7 +94,7 @@ test('デスクトップウィジェットで利用状況を常時表示する',
     await test.step('手順3', async () => {
       await server.stop();
       server = await startServer(dataDir, 34183, shortIntervals);
-      await page.goto(`${server.url}/#/settings`);
+      await page.goto(`${server.url}/#/desktop-widget`);
       await expect(page.getByRole('switch', { name: 'Show desktop widget' })).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('textbox', { name: 'Widget mode' })).toHaveValue('Theme preview');
     });
@@ -107,7 +104,7 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       expect(saved.widget).toEqual({ enabled: true, mode: 'theme', view: 'devices' });
       await page.getByRole('switch', { name: 'Show desktop widget' }).click();
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).widget?.enabled).toBe(false);
-      await expect(page.getByRole('button', { name: 'Mini mode' })).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByRole('switch', { name: 'Show desktop widget' })).toHaveAttribute('aria-checked', 'false');
     });
   } finally {
     await server.stop();

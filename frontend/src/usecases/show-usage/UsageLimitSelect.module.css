@@ -1,15 +1,14 @@
 .panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .panel[data-service-layout='true'] { flex: none; container-type: inline-size; }
 .panel[data-service-layout='true'] .scroll { overflow: visible; }
-.panel[data-service-layout='true'] .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr)); gap: 12px; align-items: start; }
 .card { background: var(--mantine-color-dark-7); border: 1px solid var(--mantine-color-dark-4); border-radius: 10px; padding: 12px; transition: opacity .15s; }
 .card[data-state='none'] { opacity: .55; }
 .head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.title { flex: 1; min-width: 0; line-height: 1.25; }
+.title { overflow-wrap: anywhere; flex: 1; min-width: 0; line-height: 1.25; }
 .chips { display: flex; flex-direction: column; gap: 6px; }
-.chip { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; text-align: left; color: inherit; font: inherit; cursor: pointer; background: transparent; border: 1px solid var(--mantine-color-dark-4); border-radius: 8px; padding: 6px 10px; transition: border-color .15s, background .15s; }
+.chip { overflow-wrap: anywhere; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; text-align: left; color: inherit; font: inherit; cursor: pointer; background: transparent; border: 1px solid var(--mantine-color-dark-4); border-radius: 8px; padding: 6px 10px; transition: border-color .15s, background .15s; }
 .chip[aria-checked='true'] { border-color: var(--mantine-color-violet-5); background: color-mix(in srgb, var(--mantine-color-violet-5) 12%, transparent); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mantine-color-dark-4); }
 .chip[aria-checked='true'] .dot { background: var(--mantine-color-violet-5); }

@@ -41,11 +41,10 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
   });
   const away = () => page.getByRole('textbox', { name: 'Away time' });
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
-  // The preview is on the Display page, so it is read there and the Settings page is opened again.
   const preview = async () => {
-    await page.getByRole('link', { name: 'Display' }).click();
+    await page.getByRole('link', { name: 'USB Display' }).click();
     const src = (await page.getByRole('img', { name: 'Display preview' }).getAttribute('src')) ?? '';
-    await page.getByRole('link', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
     return src;
   };
   const setAway = async (value: string) => { await away().fill(value); await away().press('Enter'); };
@@ -73,9 +72,8 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
-      // The Away time is set on the Settings page; the preview is read on the Display page.
       await expect.poll(preview).toContain('data:image/png');
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await drawing();
     });
     await test.step('手順1', async () => {
@@ -149,7 +147,7 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
       hub.send('snapshot', stats(40));
       page = await context.newPage();
       await page.goto(server.url);
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('3 min');
       await drawing();
       signal(server.pid, 'lock');
@@ -222,6 +220,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
     server = await startServer(dataDir, 34153, isolated.env, executable);
     await test.step('分岐条件', async () => {
       await page.goto(server!.url);
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(page.getByText('Pro', { exact: true })).toBeVisible();
       await expect(page.getByText('Plus', { exact: true })).toBeVisible();
       await expect.poll(() => frames.find(frame => frame.request.data.service)?.request.data.service?.key).toBeTruthy();
@@ -229,10 +228,10 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       await expect.poll(() => calls('graph --no-spinner')).toBeGreaterThan(0);
     });
     await test.step('手順1', async () => {
-      await page.getByRole('link', { name: 'Settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('10 min');
-      await expect(page.getByRole('switch', { name: 'Cycle', exact: true })).toBeVisible();
-      await expect(page.getByRole('textbox', { name: 'Cycle time', exact: true })).toHaveValue('50 s');
+      await expect(page.getByRole('switch', { name: 'Cycle', exact: true })).toHaveCount(0);
+      expect(saved().cycleSeconds).toBe(50);
       await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
     });
     await test.step('手順2', async () => {
@@ -251,7 +250,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
         } } },
       });
       expect(calls('cursor sync --json')).toBe(1);
-      await page.getByRole('link', { name: 'Display', exact: true }).click();
+      await page.getByRole('link', { name: 'USB Display', exact: true }).click();
     });
     await test.step('手順3', async () => {
       // Lock on the second page so that a reset to the first page cannot accidentally pass.
@@ -286,9 +285,10 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
         ['Gauges 3.5" Portrait', 'gauges-35-portrait'], ['Gauges 3.5" Landscape', 'gauges-35-landscape'],
         ['Bars 3.5" Portrait', 'bars-35-portrait'], ['Bars 3.5" Landscape', 'bars-35-landscape'],
       ]) {
-        await page.getByRole('textbox', { name: 'Display style' }).click();
-        await page.getByRole('option', { name: label, exact: true }).click();
+        await page.getByRole('button', { name: 'Style', exact: true }).click();
+        await page.getByRole('button', { name: label, exact: true }).click();
         await expect.poll(() => saved().limitStyle).toBe(id);
+        await page.getByRole('button', { name: 'Device', exact: true }).click();
         await page.getByRole('switch', { name: 'Rotate 180°', exact: true }).click();
         await expect.poll(() => page.getByRole('switch', { name: 'Rotate 180°', exact: true }).isEnabled()).toBe(true);
         expect(await preview()).toBe(held); expect(frames.length).toBe(frozenCount);
@@ -312,7 +312,7 @@ test('3.5インチStyleは離席中もLocalを取得し、最新値と元のペ�
       frames.length = 0; watcher.reset();
       await page.reload();
       await expect.poll(() => frames.find(frame => frame.request.data.service)?.request.data.service?.key, { timeout: 15_000 }).toBe(initialKey);
-      await page.getByRole('link', { name: 'Settings', exact: true }).click();
+      await page.getByRole('button', { name: 'Screen protection', exact: true }).click();
       await expect(away()).toHaveValue('3 min'); expect(readFileSync(settingsFile)).toEqual(persisted);
       await expect.poll(() => frames.at(-1)?.request.data.service?.key, { timeout: 7_000 }).not.toBe(initialKey);
     });

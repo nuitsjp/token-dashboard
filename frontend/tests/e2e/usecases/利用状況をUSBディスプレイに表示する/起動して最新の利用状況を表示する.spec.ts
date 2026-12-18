@@ -222,6 +222,7 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
         })) },
       });
       const showLayout = async (circles: number[], bounds: number[][]) => {
+        await page.getByRole('button', { name: 'Content', exact: true }).click();
         hub.send('stats', layoutStats(circles));
         // The list also proves receipt when adding a clipped contract leaves the image unchanged.
         await expect(page.getByRole('checkbox')).toHaveCount(circles.length + circles.reduce((sum, size) => sum + size, 0));

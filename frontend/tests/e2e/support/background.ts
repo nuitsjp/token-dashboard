@@ -61,7 +61,7 @@ export async function launchBackground(exe: string, show = true) {
     const browser = await chromium.connectOverCDP(url);
     const context = browser.contexts()[0];
     const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 15_000 });
-    await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('link', { name: 'General' })).toBeVisible({ timeout: 20_000 });
     return page;
   }
   async function widget(page: Page) {

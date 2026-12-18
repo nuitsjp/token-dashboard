@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
+import { fetchRecordedFrames } from '../../support/shift';
 import { shortIntervals } from '../../support/local';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening the
-// window and stopping the process for Exit. Cycle is set on the Settings page of `page`, and the image is
+// window and stopping the process for Exit. Cycle is set under Content of `page`, and the image is
 // watched on the Display page of `view`, a second window onto the same server. The server waits a tenth of the saved Cycle time, and the
 // page on show is told by the colour of the first bar of the Bars style: ten contracts of two windows
 // put eight on the first page, led by the lowest remaining (red), and two on the second (violet).
@@ -55,7 +56,6 @@ test('Cycle を入れると、表示しきれない契約をページとして C
   saveLargeDisplayFixture(dataDir);
   const hub = await startHub();
   let server = await startServer(dataDir, 34140, shortIntervals);
-  const style = () => view.getByRole('textbox', { name: 'Display style' });
   const cycle = () => page.getByRole('switch', { name: 'Cycle' });
   const time = () => page.getByRole('textbox', { name: 'Cycle time' });
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
@@ -72,18 +72,18 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     while (Date.now() < end) { expect(await shown(view)).toEqual(colour); await page.waitForTimeout(150); }
   };
   // How many times the image changes in the given time.
-  const changes = async (ms: number) => {
-    const end = Date.now() + ms;
-    let last = '';
-    let n = 0;
-    while (Date.now() < end) {
-      const now = await imageSrc(view);
-      if (last && now !== last) n++;
-      last = now;
-      await page.waitForTimeout(100);
-    }
-    return n;
-  };
+  const changes = (ms: number) => view.getByRole('img', { name: 'Display preview' }).evaluate((img, duration) =>
+    new Promise<number>(resolve => {
+      let last = img.getAttribute('src');
+      let count = 0;
+      const observer = new MutationObserver(() => {
+        const next = img.getAttribute('src');
+        if (next !== last) count++;
+        last = next;
+      });
+      observer.observe(img, { attributes: true, attributeFilter: ['src'] });
+      setTimeout(() => { observer.disconnect(); resolve(count); }, duration);
+    }), ms);
   try {
     await test.step('分岐条件', async () => {
       await page.goto(server.url);
@@ -98,21 +98,19 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       hub.send('snapshot', stats());
       view = await context.newPage();
       await view.goto(server.url);
-      await style().click();
-      await view.getByRole('option', { name: 'Bars', exact: true }).click();
+      await view.getByRole('button', { name: 'Style', exact: true }).click();
+      await view.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('bars');
       await expect.poll(() => shown(view)).toEqual(danger);
     });
     await test.step('手順1', async () => {
-      // Cycle and Cycle time sit in one row of the card on the Settings page, the switch left of
-      // the time, which is right-aligned. The switch has the design of the Usage Limits contracts.
       // The window of `page` reads the saved style again, as the one window of the app always has it.
-      await page.reload();
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.goto(server.url);
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
+      await view.getByRole('button', { name: 'Content', exact: true }).click();
       const sw = (await cycle().boundingBox())!;
       const input = (await time().boundingBox())!;
-      expect(input.x).toBeGreaterThan(sw.x + sw.width);
-      expect(Math.abs(sw.y + sw.height / 2 - (input.y + input.height / 2))).toBeLessThan(8);
+      expect(input.y).toBeGreaterThan(sw.y);
       expect(await time().evaluate(e => getComputedStyle(e).textAlign)).toBe('right');
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('10 s');
@@ -130,7 +128,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       // The image is redrawn for the first page, which then stays.
       await expect.poll(() => shown(view)).toEqual(danger);
       await stays(danger, 1_500);
-      // The Display page no longer has them.
+      await view.getByRole('button', { name: 'Device', exact: true }).click();
       await expect(view.getByRole('switch', { name: 'Cycle' })).toHaveCount(0);
       await expect(view.getByRole('textbox', { name: 'Cycle time' })).toHaveCount(0);
     });
@@ -207,7 +205,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       view = await context.newPage();
       await view.goto(server.url);
       await page.goto(server.url);
-      await page.getByRole('link', { name: 'Settings' }).click();
+      await page.getByRole('button', { name: 'Content', exact: true }).click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       await expect(time()).toHaveValue('5 s');
       await expect.poll(() => shown(view), { timeout: 30_000 }).toEqual(normal);
@@ -216,12 +214,21 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     await test.step('受け入れ条件', async () => {
       // Gauges cycles too. With everything on one page nothing changes though Cycle is on, and the
       // other saved values stay as they were.
-      await style().click();
-      await view.getByRole('option', { name: 'Gauges', exact: true }).click();
+      await view.getByRole('button', { name: 'Style', exact: true }).click();
+      await view.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('gauges');
       expect(await changes(4_000)).toBeGreaterThanOrEqual(3);
+      const lastID = (await fetchRecordedFrames(server.url)).at(-1)!.id;
       hub.send('stats', stats(3));
-      await page.waitForTimeout(1_500);
+      // Count changes only once the preview actually shows the three-contract frame.
+      await expect.poll(async () => {
+        const frame = (await fetchRecordedFrames(server.url, lastID)).at(-1);
+        // The old second page also has three contracts (c7–c9).
+        if (!frame) return false;
+        const panels = frame.request.data.gaugePanels;
+        return panels?.length === 3 && panels[0].provider === 'c0' &&
+          await imageSrc(view) === 'data:image/png;base64,' + frame.png;
+      }, { timeout: 15_000 }).toBe(true);
       expect(await changes(3_000)).toBe(0);
       expect(file().source).toBe('Hub');
       expect(file().connection).toBeTruthy();

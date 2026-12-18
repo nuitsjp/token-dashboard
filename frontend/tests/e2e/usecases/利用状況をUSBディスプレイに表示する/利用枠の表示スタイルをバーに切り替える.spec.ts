@@ -187,11 +187,11 @@ test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page 
     await expect(page.getByText('Saved.')).toBeVisible();
     await expect.poll(() => hub.streams()).toBe(1);
     hub.send('snapshot', stats(12));
-    await page.getByRole('link', { name: 'Display' }).click();
+    await page.getByRole('link', { name: 'USB Display' }).click();
     await checkRotation();
 
-    await page.getByRole('textbox', { name: 'Display style' }).click();
-    await page.getByRole('option', { name: 'Bars', exact: true }).click();
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
+    await page.getByRole('button', { name: 'Bars', exact: true }).click();
     await expect.poll(async () => (await colours(page, await preview(page))).divider, { timeout: 20_000 }).toEqual(line);
     await checkRotation();
   } finally {
@@ -210,7 +210,7 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
   saveLargeDisplayFixture(dataDir);
   let server = await startServer(dataDir, 34123, shortIntervals);
   // The page is replaced after the window is closed, so the locator is made when it is used.
-  const style = () => page.getByRole('textbox', { name: 'Display style' });
+  const style = () => page.locator('button.choose[aria-pressed="true"] strong');
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
   try {
     await test.step('分岐条件', async () => {
@@ -225,23 +225,14 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(12));
-      await page.getByRole('link', { name: 'Display' }).click();
+      await page.getByRole('link', { name: 'USB Display' }).click();
     });
     let requests = 0;
     await test.step('手順1', async () => {
-      // Output sits at the right end of the row of the page heading, above the Style card.
-      const headings = page.getByRole('heading').filter({ hasText: /^(Display settings|Style|Output)$/ });
-      await expect(headings).toHaveCount(3);
-      // Read all positions in one browser turn: the update notice can move the whole page.
-      const { 'Display settings': title, Style: style1, Output: output1 } = await headings.evaluateAll(elements =>
-        Object.fromEntries(elements.map(element => {
-          const { x, y, width, height } = element.getBoundingClientRect();
-          return [element.textContent, { x, y, width, height }];
-        })));
-      expect(Math.abs(output1.y - title.y)).toBeLessThan(title.height);
-      expect(output1.x).toBeGreaterThan(title.x + title.width);
-      expect(output1.y).toBeLessThan(style1.y);
-      await expect(style()).toHaveValue('Gauges');
+      await expect(page.getByRole('heading', { name: 'USB Display' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Device', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Style', exact: true })).toBeVisible();
+      await expect(style()).toHaveText('Gauges');
       await expect.poll(async () => (await preview(page)).length).toBeGreaterThan(5000);
       const gauges = await preview(page);
       const shown = await colours(page, gauges);
@@ -251,8 +242,8 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
     await test.step('手順2', async () => {
       // The choice is applied at once: no Save button, no message, and the Hub is not interrupted.
       await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
-      await style().click();
-      await page.getByRole('option', { name: 'Bars', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect(page.getByText('Saved.')).toHaveCount(0);
       await expect.poll(() => file().limitStyle).toBe('bars');
       // A previous frame may still be in flight; the renderer allows up to 10s per frame.
@@ -271,7 +262,7 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       hub.send('stats', stats(60));
       await expect.poll(async () => (await colours(page, await preview(page))).alphaBarMiddle).toEqual(normal);
       expect((await colours(page, await preview(page))).alphaBarStart).toEqual(normal);
-      await expect(style()).toHaveValue('Bars');
+      await expect(style()).toHaveText('Bars');
     });
     await test.step('手順4', async () => {
       await page.close();
@@ -282,15 +273,13 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       hub.send('snapshot', stats(12));
       page = await context.newPage();
       await page.goto(server.url);
-      await expect(style()).toHaveValue('Bars');
+      await expect(style()).toHaveText('Bars');
       await expect.poll(async () => (await colours(page, await preview(page))).divider).toEqual(line);
       expect((await colours(page, await preview(page))).alphaBarStart).toEqual(danger);
     });
     await test.step('受け入れ条件', async () => {
       // The saved large output offers the two compatible large styles, even while disconnected.
-      await style().click();
-      await expect(page.getByRole('option')).toHaveText(['Gauges', 'Bars']);
-      await page.keyboard.press('Escape');
+      await expect(page.getByRole('group', { name: 'Compatible styles' }).getByRole('button')).toHaveText([/Gauges/, /Bars/]);
       // Remember this image to check that the next minute change redraws it without Hub input.
       const current = await preview(page);
       const shown = await colours(page, current);
@@ -316,8 +305,8 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       expect(ordered.secondColumnTop).toEqual(normal);
       expect(ordered.fourthColumnTop).toEqual(normal);
       // Choosing Gauges again saves it, draws the gauges and leaves the connection as it was.
-      await style().click();
-      await page.getByRole('option', { name: 'Gauges', exact: true }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await page.getByRole('button', { name: 'Gauges', exact: true }).click();
       await expect.poll(async () => (await colours(page, await preview(page))).firstColumnTop).not.toEqual(danger);
       await expect.poll(() => file().limitStyle).toBe('gauges');
       expect(file().source).toBe('Hub');

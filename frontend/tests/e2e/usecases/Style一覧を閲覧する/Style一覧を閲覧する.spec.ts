@@ -84,7 +84,7 @@ async function colours(page: Page, src: string) {
 }
 
 async function cards(page: Page) {
-  return page.getByRole('article').evaluateAll(nodes => nodes.map(article => (article as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+  return page.getByRole('article').evaluateAll(nodes => nodes.map(article => Array.from(article.querySelectorAll('strong, small span, small b'), el => el.textContent).join(' ')));
 }
 
 test('定義された表示スタイルを、現在の表示を変えずに見比べる', async ({ page }) => {
@@ -112,17 +112,17 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(12));
-      await page.getByRole('link', { name: 'Display' }).click();
+      await page.getByRole('link', { name: 'USB Display' }).click();
       await expect.poll(async () => (await preview(page, 'Display preview')).length).toBeGreaterThan(5000);
       saved = file();
       expect(saved.source).toBe('Hub');
       expect(saved.limitStyle ?? 'Gauges').toBe('Gauges');
     });
     await test.step('手順1', async () => {
-      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'Display', 'Styles', 'Connection', 'Settings']);
-      await page.getByRole('link', { name: 'Styles' }).click();
-      await expect(page.getByRole('heading', { name: 'Styles' })).toBeVisible();
-      const heading = await page.getByRole('heading', { name: 'Styles' }).boundingBox();
+      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Connection', 'Notifications', 'General']);
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Style', exact: true })).toBeVisible();
+      const heading = await page.getByRole('heading', { name: 'Style', exact: true }).boundingBox();
       expect(heading!.height).toBeGreaterThan(20);
       await expect.poll(() => cards(page)).toEqual(definedStyles().map(style => `${style.name} Built-in${style.name === 'Gauges' ? ' In use' : ''}`));
       for (const name of ['Gauges', 'Bars']) {
@@ -131,7 +131,7 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
           const element = img as HTMLImageElement;
           return [element.naturalWidth, element.naturalHeight];
         })).toEqual([1920, 462]);
-        await expect(page.getByRole('article', { name, exact: true }).getByRole('button')).toHaveCount(0);
+        await expect(page.getByRole('article', { name, exact: true }).getByRole('button')).toHaveCount(1);
         await expect(page.getByRole('article', { name, exact: true }).getByRole('textbox')).toHaveCount(0);
       }
       await expect.poll(async () => (await preview(page, 'Gauges preview')).length).toBeGreaterThan(5000);
@@ -163,8 +163,8 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
     await test.step('手順3', async () => {
       // The list is the manifests compiled into the app. Gauges and Bars stay built-in.
       const expected = definedStyles().map(style => `${style.name}${style.builtin ? ' Built-in' : ''}${style.name === 'Gauges' ? ' In use' : ''}`);
-      await page.getByRole('link', { name: 'Display' }).click();
-      await page.getByRole('link', { name: 'Styles' }).click();
+      await page.getByRole('link', { name: 'USB Display' }).click();
+      await page.getByRole('button', { name: 'Style', exact: true }).click();
       await expect.poll(() => cards(page)).toEqual(expected);
       await expect(page.getByRole('article', { name: 'Gauges', exact: true }).getByText('Built-in', { exact: true })).toBeVisible();
       await expect(page.getByRole('article', { name: 'Bars', exact: true }).getByText('Built-in', { exact: true })).toBeVisible();
@@ -174,7 +174,7 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       expect(await cards(page)).toEqual(defined.map(style => `${style.name}${style.builtin ? ' Built-in' : ''}${style.name === 'Gauges' ? ' In use' : ''}`));
       for (const style of defined) {
         const article = page.getByRole('article', { name: style.name, exact: true });
-        await expect(article.getByRole('button')).toHaveCount(0);
+        await expect(article.getByRole('button')).toHaveCount(1);
         await expect(article.getByRole('textbox')).toHaveCount(0);
         await expect(article.getByRole('checkbox')).toHaveCount(0);
         if (style.builtin) await expect(article.getByText('Built-in', { exact: true })).toBeVisible();
@@ -190,14 +190,14 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       const update = page.getByRole('heading', { name: 'Update' });
       if (await update.count()) {
         const updateBox = await update.boundingBox();
-        const stylesBox = await page.getByRole('heading', { name: 'Styles' }).boundingBox();
+        const stylesBox = await page.getByRole('heading', { name: 'Style', exact: true }).boundingBox();
         expect(updateBox!.y).toBeLessThan(stylesBox!.y);
         expect(updateBox!.height).toBeGreaterThan(20);
       }
       expect(file()).toEqual(saved);
       await expect(page.getByText(token)).toHaveCount(0);
-      await page.getByRole('link', { name: 'Display' }).click();
-      await expect(page.getByRole('textbox', { name: 'Display style' })).toHaveValue('Gauges');
+      await page.getByRole('link', { name: 'USB Display' }).click();
+      await expect(page.locator('button.choose[aria-pressed="true"] strong')).toHaveText('Gauges');
       await expect.poll(async () => (await colours(page, await preview(page, 'Display preview'))).divider).not.toEqual(line);
       await expect.poll(async () => (await colours(page, await preview(page, 'Display preview'))).alphaBarStart).not.toEqual(danger);
       expect(file()).toEqual(saved);
