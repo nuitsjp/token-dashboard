@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 )
 
-type limitState struct{ Warn, Critical, BelowReset bool }
+type limitState struct {
+	Warn, Critical, BelowReset bool
+	ResetsAt                   int64 `json:"ResetsAt,omitempty"`
+}
 
 type alertState struct {
 	Limits  map[string]limitState

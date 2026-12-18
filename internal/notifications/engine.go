@@ -77,6 +77,15 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 	for _, sample := range uniqueLimits(stats.Limits) {
 		key, rem, label := sample.key, sample.remaining, sample.label
 		prev := e.state.Limits[key]
+		sampleReset := int64(0)
+		if sample.resetsAt != nil {
+			sampleReset = sample.resetsAt.UTC().Unix()
+		}
+		// Ignore an unscheduled recovery reading (resetsAt == nil) before the previously
+		// observed reset time, so an unused quota from another node cannot trigger a false reset.
+		if prev.ResetsAt > 0 && sampleReset == 0 && rem >= 95 && now.UTC().Unix() < prev.ResetsAt-60 {
+			continue
+		}
 		next := prev
 		if cfg.NotifyReset && prev.BelowReset && rem >= 99.5 {
 			record("limit_reset", "info", "Usage limit reset", fmt.Sprintf("%s is back to 100%% remaining.", label))
@@ -99,6 +108,11 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 		}
 		if (rem > float64(cfg.LimitWarnPercent)+5 && rem > float64(cfg.LimitCriticalPercent)) || rem >= 99.5 {
 			next.Warn = false
+		}
+		if !next.BelowReset && !next.Warn && !next.Critical {
+			next.ResetsAt = 0
+		} else if sampleReset > 0 {
+			next.ResetsAt = sampleReset
 		}
 		if next != prev {
 			dirty = true
@@ -201,6 +215,7 @@ func formatLimitLabel(p usage.Provider, w usage.Window) string {
 type limitSample struct {
 	key, label string
 	remaining  float64
+	resetsAt   *time.Time
 }
 
 // One reading per quota per evaluation. A duplicate reporting 100% must not
@@ -216,11 +231,16 @@ func uniqueLimits(limits usage.Limits) []limitSample {
 			}
 			key := stateKey(p.Provider, p.AccountLabel, p.PlanLabel, w.Kind, w.Label)
 			if i, found := index[key]; found {
-				samples[i].remaining = min(samples[i].remaining, rem)
+				if rem < samples[i].remaining {
+					samples[i].remaining = rem
+					samples[i].resetsAt = w.ResetsAt
+				} else if rem == samples[i].remaining && samples[i].resetsAt == nil && w.ResetsAt != nil {
+					samples[i].resetsAt = w.ResetsAt
+				}
 				continue
 			}
 			index[key] = len(samples)
-			samples = append(samples, limitSample{key, formatLimitLabel(p, w), rem})
+			samples = append(samples, limitSample{key, formatLimitLabel(p, w), rem, w.ResetsAt})
 		}
 	}
 	return samples
