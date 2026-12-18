@@ -59,8 +59,26 @@
     font-weight: 600;
   }
   .category:focus-visible,
+  .device-styles summary:focus-visible,
   .choose:focus-visible {
     outline: 2px solid var(--dashboard-mint);
+  }
+  .device-styles {
+    border-top: 1px solid #394653;
+    padding-top: 12px;
+  }
+  .device-styles summary {
+    padding: 4px 0;
+    color: var(--dashboard-label);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .device-styles summary:hover {
+    color: var(--dashboard-ink);
+  }
+  .device-styles[open] summary {
+    margin-bottom: 8px;
   }
   .tiles {
     display: grid;
