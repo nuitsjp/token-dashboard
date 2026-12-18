@@ -9,7 +9,7 @@ export default defineConfig({
     },
   },
   // Native tests launch their own desktop app. A web server would also lock bin/tokscale.exe.
-  webServer: process.env.DESKTOP_E2E === '1' || process.env.STYLE_E2E === '1' ? undefined : {
+  webServer: process.env.DESKTOP_E2E === '1' || process.env.STYLE_E2E === '1' || process.env.BACKGROUND_E2E === '1' ? undefined : {
     command: 'node ../scripts/e2e-server.mjs', url: 'http://127.0.0.1:34115/health', reuseExistingServer: false, timeout: 60_000,
   },
   reporter: [['list']], outputDir: 'test-results',

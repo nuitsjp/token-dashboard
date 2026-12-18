@@ -4,6 +4,8 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
+| この PC の常駐方式 | Settings で現在の方式と稼働状態を表示し、Windows 版のローカル操作でのみ[実行主体を切り替える](#background-operation)。トレイと Mini mode の開閉・終了項目を同期する | `frontend/src/usecases/configure-hub/BackgroundOperation.tsx`、`frontend/src/features/application/queries.ts`、`frontend/src/usecases/desktop-widget/DesktopWidget.tsx`、`internal/desktop/service.go`、`main.go`、`background_windows.go`、`internal/winservice/` |
+| サービスへの保存依頼 | デスクトップで検証・暗号化した内容を渡し、サービスが既存のリモート編集と直列化して設定ファイルを置き換える | `background_pipe_windows.go`、`internal/settings/commit.go`、`internal/settings/service.go` |
 | 設定区画 | 取得元と表示先、選択肢、表示設定を表示する。表示先とスタイルを手動選択でき、不適合なスタイルは既定へ補正する。サービス表示の操作は[対象シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)に従う。9.2インチ用の`Cycle`・`Cycle time`と機種共通の`Away time`は`Settings`画面で編集し、3.5インチ用の`Page interval`は`Display`のStyle区画で編集する。表示設定は保存成功後に反映し、失敗したら選択を戻してエラーを表示する。取得元と接続先の入力は`Connection`画面で保存まで保持し、`Save`で保存する。上流へ送信するときに接続先を入力する。保存済みトークンは設定の有無だけを示す。招待時は保存済みの送信先または自端末の Hub を選び、送信のみか表示も許可するかを指定する | `frontend/src/usecases/configure-hub/ConfigureHub.tsx`、`frontend/src/usecases/configure-hub/SettingsDraft.tsx`、`frontend/src/usecases/show-usage/UsagePreview.tsx`、`frontend/src/routes/settings.tsx`、`frontend/src/app/Shell.tsx` |
 | 接続図 | `GetConnection` が利用量と通信結果から接続図用の端末一覧を作る。上流の購読とは別に手元の Hub と収集結果も取得し、同じ端末が両方にある場合は手元の値を使う。端末と Hub の対応は配信された識別子で照合し、`via` の順に中継経路を復元する。編集結果は保存まで図にだけ反映する | `internal/analytics/service.go`、`internal/usage/connection.go`、`frontend/src/usecases/configure-hub/connectionGraph.ts`、`frontend/src/usecases/configure-hub/NetworkMap.tsx`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
 | 機能アクセス | 本体の設定サービスを呼び出し、取得結果と保存結果を画面へ反映する。外部スタイルの追加・削除の確定通知で候補を再取得し、Styles画面を開かなくても追加スタイルを復元する | `frontend/src/features/settings/queries.ts` |
@@ -46,10 +48,24 @@ sequenceDiagram
 
 巡回設定の反映: `internal/settings/presentation.go`の`DisplayConfiguration`が、サービス表示用スタイルには巡回ONと`serviceCycleSeconds`、大型表示用スタイルには`cycle`と`cycleSeconds`を渡す。ページと期限の管理は`internal/display/presentation_run.go`で共用し、使用中の間隔の変更だけで現在ページを保って期限を数え直す。使用していない側の巡回設定の変更ではページと期限を変えない。
 
-モックの境界: 設定の保存先、機器一覧、利用状況を固定値へ切り替える合成点は置かない。[保存形式](data.md)に従って設定を読み書きし、実処理の失敗から固定値へ切り替えない。自動検証の固定応答は外部システム境界で供給する。
-
 「Styleを追加する」の[既定スタイルへの切り替え](../usecases/Styleを追加する/scenarios/選択中の追加スタイルが使えないときに既定スタイルで表示する.md)では、設定サービスが保存済みの選択、設定世代、出力先を照合し、同じ設定ロック内で組み込みスタイルの描画を検証してから `limitStyle` を保存する。確定後に表示更新を通知し、Display には現在のセッション中の切り替え理由を返す。保存・検証に失敗した場合は世代を進めない。実装は `internal/settings/compatibility.go`、`internal/settings/presentation.go`、`main.go`。
 
 3.5インチの更新方式は、既存の表示設定保存で`presentation.blankOnUpdate`を保存し、同じ設定世代の送信処理へ渡す。切り替えによってページや巡回期限をリセットしない。
 
 リモート設定変更の境界と障害時動作: 状態更新の主体は対象端末自身の設定サービス（デスクトップは `settings.Service`、Agent は設定ファイル更新＋ランナー再評価）、結果確定点は対象端末における設定ファイルの一時ファイル置換成功とする。Hub には設定の複製を保存しない。取得・保存の要求は15秒でタイムアウトとし、通信断・タイムアウト・セッション不一致・権限不足・検証失敗時は対象端末の設定ファイルと稼働状態を変えず、操作元の入力を保持してエラーを返す。秘密トークンは取得応答に含めず、空欄送信時は対象端末側の保存値を保持する。
+
+<a id="background-operation"></a>
+## Windows の常駐方式の切り替え
+
+常駐方式の変更はデスクトップから自端末の Windows サービス管理機能を操作する。設定ファイルを保存する通常の操作とは確定点が異なる。取得・変更に対象端末 ID を受け付けず、リモート設定の要求・応答には方式と状態を含めない。
+
+Windows との接続は `internal/winservice/` に置く。デスクトップのプロセストークンから利用者の SID とプロファイルを取得する。管理者の承認を得た補助プロセスは、起動元が同じ実行ファイルであることを照合し、その利用者の情報をサービスの起動引数に指定する。管理者が別人でも収集対象は変えない。サービスは LocalSystem で実行し、必要な特権を `SeChangeNotifyPrivilege` に限定する。書き込み先の保護には制限付きサービス SID を使う。
+
+名前付きパイプには `go-winio` を使い、リモート接続を拒否する。デスクトップからの接続は登録したユーザーに限定する。送信前にサービス登録の実行ファイル、アカウント、対象ユーザー、保存先とパイプのプロセス ID を照合する。状態取得は照会権限だけで行い、未登録と照会失敗を区別する。
+
+1. トレイからサービスへ移るときは管理者の承認を求め、手動起動で登録する。個人パスワードの入力もユーザーへの権限付与も行わない。キャンセル時は稼働中の処理を止めない。
+2. デスクトップ側で収集と通信を停止し、処理の終了を待つ。サービスが同じ保存先で処理を開始し、初期化とローカル通信を確認してから自動起動を有効にして確定する。上位 Hub の一時的な通信断はサービス停止と区別する。
+3. トレイに戻すときはサービスの停止完了後にデスクトップ側で処理を開始する。起動を確認し、登録解除に成功した時点で確定する。
+4. 切り替え中は並行した変更を受け付けない。失敗した場合は今回開始した処理を停止し、登録状態と処理を変更前に戻す。停止を確認できない間はもう一方を起動しない。復元の成否と実際の状態を確認して画面に返す。
+
+サービス常駐中は利用状況と稼働状態を受信し、設定保存は名前付きパイプ経由でサービスに要求する。保存前の設定を JSON に変換して求めた SHA-256 を併送する。サービスが同じ設定ロック内で現在の内容と照合し、不一致なら書き込まず再読み込みを促す。サービスが停止しただけではデスクトップ側へ処理を移さない。接続設定や認証情報を利用状況の通知に含めない。

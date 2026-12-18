@@ -124,6 +124,11 @@ jobs:
       # The desktop build reuses the frontend that verify built for the E2E server.
       - name: Verify and build
         run: node scripts/run.mjs ci
+      - name: Windows service and tray E2E
+        if: matrix.directory == '.'
+        env:
+          BACKGROUND_E2E: '1'
+        run: npm --prefix frontend run test:e2e -- --grep '@background' --workers=1
       - name: NSIS
         run: choco install nsis --yes --no-progress
       - name: Installer

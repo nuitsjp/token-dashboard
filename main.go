@@ -94,13 +94,22 @@ func run() error {
 	if _, err := updates.CompareVersion(cfg.Version, "0.0.0"); err != nil {
 		return err
 	}
+	if handled, err := backgroundCommand(cfg); handled {
+		// A service has no interactive desktop. Installers wait for our exit
+		// code and report failures in their own UI.
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return nil
+	}
 	dir := os.Getenv("WAILS_DATA_DIR")
 	if dir == "" {
-		base, err := os.UserConfigDir()
+		var err error
+		dir, err = defaultDataDirectory(cfg.ID)
 		if err != nil {
 			return err
 		}
-		dir = filepath.Join(base, cfg.ID)
 	}
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("WAILS_DATA_DIR must be absolute")
@@ -319,11 +328,13 @@ func run() error {
 	}
 
 	var widgetMode string
+	var refreshMiniMenu func(bool)
 	syncWidgetWindow := func() {
 		if serverMode || app == nil {
 			return
 		}
 		wCfg := settings.WidgetSetting(settingsService)
+		refreshMiniMenu(wCfg.Enabled)
 		windowMu.Lock()
 		existing := widgetWin
 		windowMu.Unlock()
@@ -400,13 +411,24 @@ func run() error {
 		}
 		w.OnWindowEvent(events.Common.WindowDidMove, saveBounds)
 		w.OnWindowEvent(events.Common.WindowDidResize, saveBounds)
-		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
+		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if !controls.Approved.Load() {
+				if err := settings.SetWidgetEnabled(settingsService, false); err != nil {
+					logger.Warn("widget_close_failed")
+					e.Cancel()
+					return
+				}
+			}
 			windowMu.Lock()
 			if widgetWin == w {
 				widgetWin = nil
+				widgetOpen.Store(false)
 			}
 			windowMu.Unlock()
-			widgetOpen.Store(false)
+			if !controls.Approved.Load() {
+				emit("settings:changed", nil)
+				application.InvokeAsync(func() { refreshMiniMenu(false) })
+			}
 		})
 		windowMu.Lock()
 		widgetWin = w
@@ -510,10 +532,11 @@ func run() error {
 		}
 	}
 
-	go display.RunPresentation(ctx, displayService, renderer, redrawInterval(), sink, emit)
-	go runUsageAndRoles(ctx, settingsService, usageState, logger, sourceChanged, dir, networkUpdates, cfg.Version)
-	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit)
-
+	worker := usageWorker{
+		settings: settingsService, state: usageState, logger: logger, changed: sourceChanged,
+		dir: dir, fleet: networkUpdates, version: cfg.Version,
+	}
+	var setServiceMenu func(bool)
 	updateReady := func(string) {}
 	if !serverMode {
 		if slices.Contains(os.Args[1:], "--show") {
@@ -526,8 +549,9 @@ func run() error {
 		})
 		menu := application.NewMenu()
 		update := menu.Add("").SetHidden(true)
-		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.Add("Open").OnClick(func(*application.Context) { application.InvokeSync(openWindow) })
+		mini := menu.AddCheckbox("Mini mode", settings.WidgetSetting(settingsService).Enabled)
+		menu.Add("Quick Summary").OnClick(func(*application.Context) { application.InvokeSync(openPopover) })
 		menu.AddSeparator()
 		exitApp := func(*application.Context) {
 			if err := state.PrepareExit(); err != nil {
@@ -538,7 +562,7 @@ func run() error {
 			controls.ApproveQuit()
 			app.Quit()
 		}
-		menu.Add("Exit").OnClick(exitApp)
+		exit := menu.Add("Exit").OnClick(exitApp)
 
 		openDashboard := func() { showMain("/dashboard") }
 		app.Event.On("widget:open-dashboard", func(*application.CustomEvent) {
@@ -550,7 +574,16 @@ func run() error {
 			application.InvokeSync(func() { showMain("/settings") })
 		})
 		widgetMenu.AddSeparator()
-		widgetMenu.Add("Exit").OnClick(exitApp)
+		widgetMenu.Add("Close widget").OnClick(func(*application.Context) {
+			application.InvokeSync(func() {
+				windowMu.Lock()
+				w := widgetWin
+				windowMu.Unlock()
+				if w != nil {
+					w.Close()
+				}
+			})
+		})
 		app.ContextMenu.Add("widget", widgetMenu)
 
 		sysTray := app.SystemTray.New()
@@ -559,6 +592,37 @@ func run() error {
 		sysTray.SetIcon(tray.RenderIconICO(initial))
 		sysTray.SetMenu(menu)
 		sysTray.OnClick(func() { application.InvokeSync(openWindow) })
+
+		refreshMiniMenu = func(enabled bool) {
+			mini.SetChecked(enabled)
+			sysTray.SetMenu(menu)
+		}
+		mini.OnClick(func(*application.Context) {
+			if err := settings.SetWidgetEnabled(settingsService, mini.Checked()); err != nil {
+				logger.Warn("widget_toggle_failed")
+				application.InvokeSync(func() { refreshMiniMenu(settings.WidgetSetting(settingsService).Enabled) })
+				return
+			}
+			settingsService.OnWidgetSaved()
+		})
+		setServiceMenu = func(service bool) {
+			application.InvokeAsync(func() {
+				if service {
+					exit.SetLabel("Exit desktop app")
+				} else {
+					exit.SetLabel("Exit")
+				}
+				sysTray.SetMenu(menu)
+			})
+		}
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			if controls.Background != nil {
+				current, err := controls.Background()
+				if err == nil && current.Mode == "service" {
+					setServiceMenu(true)
+				}
+			}
+		})
 
 		// Wait for tray registration before changing the native icon.
 		watchTray := func() {
@@ -617,7 +681,16 @@ func run() error {
 			})
 		}
 	}
-	return app.Run()
+	shutdown, err := startBackground(ctx, worker, controls, setServiceMenu)
+	if err != nil {
+		return err
+	}
+	defer shutdown()
+	go display.RunPresentation(ctx, displayService, renderer, redrawInterval(), sink, emit)
+	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit)
+	err = app.Run()
+	stop()
+	return err
 }
 
 func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *settings.Service, engine *notifications.Engine, cfgChanged <-chan struct{}, emit func(string, any)) {
@@ -652,12 +725,32 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 	}
 }
 
-// runUsageAndRoles runs the display data source (Local or Remote Hub) independently from
+type usageWorker struct {
+	settings    *settings.Service
+	state       *usage.State
+	logger      *slog.Logger
+	changed     <-chan struct{}
+	dir         string
+	fleet       *fleet.Service
+	version     string
+	historyHome string
+	limits      chan hubstore.Limits
+}
+
+// run runs the display data source (Local or Remote Hub) independently from
 // the local Collector, Built-in Hub, and Upstream Link roles.
-func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usage.State, logger *slog.Logger, changed <-chan struct{}, dataDir string, networkUpdates *fleet.Service, version string) {
+// A handover waits for local resources, never for a remote Hub to be online.
+func (w usageWorker) run(ctx context.Context, ready chan<- error) {
+	service, state, logger, changed, dataDir, networkUpdates := w.settings, w.state, w.logger, w.changed, w.dir, w.fleet
 	for {
 		source, err := settings.Source(service)
 		roles, rolesErr := settings.Roles(service)
+		startErr := errors.Join(err, rolesErr)
+		if ready != nil && roles.CollectorEnabled {
+			if _, statErr := os.Stat(tokscaleSiblingPath()); statErr != nil {
+				startErr = errors.Join(startErr, statErr)
+			}
+		}
 		var cancel context.CancelFunc
 		var wg sync.WaitGroup
 		if err != nil {
@@ -667,7 +760,10 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			child, stop := context.WithCancel(ctx)
 			cancel = stop
 
-			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled || roles.CollectorEnabled && !roles.DisplayEnabled)
+			// Without a desktop, keep the local history durable even when the
+			// PC only displays its own usage and has no upstream connection.
+			serviceCollector := w.historyHome != "" && roles.CollectorEnabled
+			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled || roles.CollectorEnabled && !roles.DisplayEnabled || serviceCollector)
 			var store *hubstore.Store
 			if needStore {
 				storeHubID := ""
@@ -675,6 +771,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					storeHubID = roles.HubID
 				}
 				if s, openErr := hubstore.Open(dataDir, storeHubID); openErr != nil {
+					startErr = errors.Join(startErr, openErr)
 					logger.Warn("builtin_hub_store_failed", "cause", openErr)
 					if roles.HubEnabled {
 						state.ListenResult(false)
@@ -694,7 +791,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 							displaySource = "parent"
 						}
 					}
-					store.SetHost(hubstore.Host{Version: version,
+					store.SetHost(hubstore.Host{Version: w.version,
 						NodeID: roles.NodeID, NodeName: roles.NodeName, HubName: roles.HubName,
 						CollectorEnabled: roles.CollectorEnabled, DisplaySource: displaySource,
 					})
@@ -713,6 +810,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			if roles.DisplayEnabled && source == "Hub" {
 				address, token, connErr := settings.Connection(service)
 				if connErr != nil || token == "" || (link.BaseURL != "" && address != link.BaseURL) {
+					startErr = errors.Join(startErr, errors.New("Hub subscription settings are unavailable"))
 					state.ReadResult(false)
 					logger.Warn("hub_subscription_unavailable")
 				} else {
@@ -760,9 +858,11 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					IngestToken: roles.HubIngestToken,
 					ReadToken:   roles.HubReadToken,
 				}, store, logger); srvErr != nil {
+					startErr = errors.Join(startErr, srvErr)
 					state.ListenResult(false)
 					logger.Warn("builtin_hub_init_failed", "cause", srvErr)
 				} else if ln, listenErr := net.Listen("tcp", roles.HubListen); listenErr != nil {
+					startErr = errors.Join(startErr, listenErr)
 					state.ListenResult(false)
 					logger.Warn("builtin_hub_listen_failed", "cause", listenErr)
 				} else {
@@ -790,6 +890,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			// 2. Maintain the parent session independently of local Hub clients.
 			if link.BaseURL != "" {
 				if fwd, fwdErr := hubupstream.New(link, store, logger); fwdErr != nil {
+					startErr = errors.Join(startErr, fwdErr)
 					if link.IngestToken != "" {
 						state.SendResult(false)
 					}
@@ -817,6 +918,8 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					DataDir:           dataDir,
 					TokscalePath:      tokPath,
 					CollectLimits:     roles.CollectLimits,
+					HistoryHome:       w.historyHome,
+					DesktopLimits:     w.limits,
 					LocalReaderActive: roles.DisplayEnabled && source != "Hub" && !roles.HubEnabled,
 					PollInterval:      pollInt,
 					LimitsInterval:    limitsInt,
@@ -824,6 +927,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					_, ingestErr := store.Ingest(hubstore.IngestRequest{Nodes: []hubstore.NodeSnapshot{snap}})
 					return ingestErr
 				}, logger); colErr != nil {
+					startErr = errors.Join(startErr, colErr)
 					state.CollectResult(false)
 					logger.Warn("builtin_collector_init_failed", "cause", colErr)
 				} else {
@@ -832,7 +936,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			}
 
 			// 4. Keep the local topology available independently of the displayed totals.
-			showStore := roles.DisplayEnabled && roles.HubEnabled && source == "Local"
+			showStore := roles.DisplayEnabled && (roles.HubEnabled || serviceCollector) && source == "Local"
 			if store != nil {
 				wg.Go(func() {
 					snap, updatesCh, unsub := store.Subscribe()
@@ -840,6 +944,19 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 					publishStore := func(s hubstore.StreamSnapshot) {
 						if !showStore {
 							state.SetLocalSnapshot(s)
+							return
+						}
+						if !roles.HubEnabled {
+							// Do not display other devices left over from a former Hub role.
+							for _, node := range s.Nodes {
+								if node.NodeID == roles.NodeID {
+									s.Nodes = []hubstore.NodeSnapshot{node}
+									s.Limits = hubstore.MergeLimits(map[string]hubstore.NodeSnapshot{node.NodeID: node})
+									state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
+									state.ReadResult(true)
+									return
+								}
+							}
 							return
 						}
 						state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
@@ -862,7 +979,7 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			switch {
 			case !roles.DisplayEnabled || source == "Hub":
 				// A remote display is served by the parent link above.
-			case roles.HubEnabled:
+			case roles.HubEnabled || serviceCollector:
 				if store == nil {
 					state.ReadResult(false)
 				}
@@ -879,18 +996,20 @@ func runUsageAndRoles(ctx context.Context, service *settings.Service, state *usa
 			}
 		}
 
+		if ready != nil {
+			ready <- startErr
+			ready = nil
+		}
 		select {
 		case <-ctx.Done():
-			if cancel != nil {
-				cancel()
-				wg.Wait()
-			}
-			return
 		case <-changed:
-			if cancel != nil {
-				cancel()
-				wg.Wait()
-			}
+		}
+		if cancel != nil {
+			cancel()
+			wg.Wait()
+		}
+		if ctx.Err() != nil {
+			return
 		}
 	}
 }

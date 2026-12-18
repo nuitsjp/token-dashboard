@@ -38,10 +38,11 @@
   user-select: none;
   gap: 8px;
 }
-.brand { gap: 8px; }
-.status { margin-left: auto; font-size: 11px; gap: 5px; white-space: nowrap; }
-.status span:last-child { color: var(--muted); }
-.expand {
+.brand { gap: 6px; flex-shrink: 0; }
+.status { margin-left: auto; font-size: 11px; gap: 5px; white-space: nowrap; overflow: hidden; }
+.status span:last-child { overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.actions { display: flex; flex: none; gap: 4px; }
+.expand, .close {
   --wails-draggable: no-drag;
   display: grid;
   place-items: center;
@@ -56,6 +57,8 @@
   cursor: pointer;
 }
 .expand:hover, .expand:focus-visible { color: var(--surface); background: var(--accent); }
+.close { background: transparent; color: var(--muted); border-color: transparent; }
+.close:hover, .close:focus-visible { color: white; background: #b42b43; }
 .brandName { color: var(--text); font-size: 12.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
 .brandName span { color: var(--dashboard-label); font-weight: 400; }
 .statusDot, .deviceDot {
@@ -227,6 +230,8 @@
 .emptyIcon { color: var(--accent); }
 
 @media (max-width: 285px) {
+  .brandName { font-size: 11px; }
+  .brand { gap: 4px; }
   .content { padding-inline: 11px; }
   .dragHeader { padding-inline: 9px; gap: 7px; }
   .footer { padding-inline: 9px 13px; }

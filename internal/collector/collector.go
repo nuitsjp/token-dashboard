@@ -41,6 +41,10 @@ type Config struct {
 	// The desktop Local reader syncs Antigravity when it shares this cache.
 	LocalReaderActive bool
 	OnResult          func(ok bool)
+	// In service mode, only the offline graph runs in Session 0. A signed-in
+	// desktop sends parsed limits, never credentials or a command to execute.
+	HistoryHome   string
+	DesktopLimits <-chan hubstore.Limits
 }
 
 // Collector runs tokscale periodically to build hubstore.NodeSnapshot records and passes them to a sink.
@@ -111,7 +115,7 @@ func (c *Collector) Run(ctx context.Context) {
 		c.logger.Warn("collector_config_dir_failed", "cause", err)
 		return
 	}
-	if !c.cfg.LocalReaderActive {
+	if !c.cfg.LocalReaderActive && c.cfg.HistoryHome == "" {
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			// Exporting the entire IDE history can exceed the graph timeout.
@@ -127,7 +131,7 @@ func (c *Collector) Run(ctx context.Context) {
 		lastLimitsAt  *time.Time
 		publishedDays map[string]hubstore.DailyUsage
 		samples       []burnSample
-		cursorEnabled = true
+		cursorEnabled = c.cfg.HistoryHome == ""
 	)
 
 	publish := func(reportGraph bool) {
@@ -161,17 +165,13 @@ func (c *Collector) Run(ctx context.Context) {
 
 	readGraph := func() {
 		if cursorEnabled {
-			raw, err := c.runCmd(ctx, "cursor", "sync", "--json")
-			if err == nil {
-				_, disabled, syncErr := parseCursorSync(raw)
-				if disabled {
-					cursorEnabled = false
-				} else if syncErr != nil {
-					c.logger.Warn("collector_cursor_sync_warn", "cause", syncErr)
-				}
-			}
+			cursorEnabled = c.syncCursor(ctx)
 		}
-		raw, err := c.runCmd(ctx, "graph", "--no-spinner")
+		args := []string{"graph", "--no-spinner"}
+		if home := c.cfg.HistoryHome; home != "" {
+			args = append([]string{"--offline", "--home", home}, args...)
+		}
+		raw, err := c.runCmd(ctx, args...)
 		if err != nil {
 			if ctx.Err() == nil {
 				reportResult(false)
@@ -190,20 +190,8 @@ func (c *Collector) Run(ctx context.Context) {
 		publish(true)
 	}
 
-	readLimits := func() {
+	applyLimits := func(limits hubstore.Limits) {
 		if !c.cfg.CollectLimits {
-			return
-		}
-		raw, err := c.runCmd(ctx, "usage", "--json")
-		if err != nil {
-			if ctx.Err() == nil {
-				c.logger.Warn("collector_limits_failed", "cause", err)
-			}
-			return
-		}
-		limits, err := ParseLimits(raw)
-		if err != nil {
-			c.logger.Warn("collector_limits_parse_failed", "cause", err)
 			return
 		}
 		merged := mergeCollectorLimits(lastLimits, limits)
@@ -215,15 +203,13 @@ func (c *Collector) Run(ctx context.Context) {
 
 	// Initial collection on startup.
 	readGraph()
-	if c.cfg.CollectLimits {
-		readLimits()
-	}
 
 	pollTicker := time.NewTicker(c.cfg.PollInterval)
 	defer pollTicker.Stop()
 
 	var limitsCh <-chan time.Time
-	if c.cfg.CollectLimits {
+	if c.cfg.CollectLimits && c.cfg.HistoryHome == "" {
+		c.readLimits(ctx, applyLimits)
 		limitsTicker := time.NewTicker(c.cfg.LimitsInterval)
 		defer limitsTicker.Stop()
 		limitsCh = limitsTicker.C
@@ -236,7 +222,72 @@ func (c *Collector) Run(ctx context.Context) {
 		case <-pollTicker.C:
 			readGraph()
 		case <-limitsCh:
-			readLimits()
+			c.readLimits(ctx, applyLimits)
+		case limits := <-c.cfg.DesktopLimits:
+			applyLimits(limits)
+		}
+	}
+}
+
+func (c *Collector) syncCursor(ctx context.Context) bool {
+	raw, err := c.runCmd(ctx, "cursor", "sync", "--json")
+	if err != nil {
+		return true
+	}
+	_, disabled, err := parseCursorSync(raw)
+	if !disabled && err != nil {
+		c.logger.Warn("collector_cursor_sync_warn", "cause", err)
+	}
+	return !disabled
+}
+
+func (c *Collector) readLimits(ctx context.Context, apply func(hubstore.Limits)) {
+	raw, err := c.runCmd(ctx, "usage", "--json")
+	if err != nil {
+		if ctx.Err() == nil {
+			c.logger.Warn("collector_limits_failed", "cause", err)
+		}
+		return
+	}
+	limits, err := ParseLimits(raw)
+	if err != nil {
+		c.logger.Warn("collector_limits_parse_failed", "cause", err)
+		return
+	}
+	apply(limits)
+}
+
+// RunDesktop runs only the operations that depend on the signed-in user's
+// credentials or IDE. The service is the single reader of the usage graph.
+func RunDesktop(ctx context.Context, executable, dir string, collectLimits bool, send func(hubstore.Limits), logger *slog.Logger) {
+	c := &Collector{
+		cfg: Config{CommandTimeout: defaultCommandTimeout}, executable: executable,
+		configDir: filepath.Join(dir, "tokscale"), logger: logger,
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { antigravity.Run(ctx, defaultPollInterval, c.runTokscale, logger, nil) })
+	if collectLimits {
+		wg.Go(func() {
+			tick := time.NewTicker(defaultLimitsInterval)
+			defer tick.Stop()
+			for {
+				c.readLimits(ctx, send)
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		})
+	}
+	tick := time.NewTicker(defaultPollInterval)
+	defer tick.Stop()
+	for c.syncCursor(ctx) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 		}
 	}
 }

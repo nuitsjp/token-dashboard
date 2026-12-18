@@ -3,6 +3,7 @@ module token-monitor-turzx
 go 1.26.0
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/coder/websocket v1.8.14
 	github.com/wailsapp/wails/v3 v3.0.0-beta.23
 	golang.org/x/image v0.46.0

@@ -5,6 +5,7 @@ import { Alert, Button, Card, Divider, Group, NumberInput, Select, Stack, Text, 
 import { SwitchButton } from '../../shared/SwitchButton';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { automatic, useSettingsDraft } from './SettingsDraft';
+import { BackgroundOperation } from './BackgroundOperation';
 import { getSettings } from '../../features/settings/queries';
 import { analyticsKey, getAnalytics, subscribeAnalytics, useClearNotifications } from '../../features/analytics/queries';
 import styles from './ConfigureHub.module.css';
@@ -122,6 +123,7 @@ export function EditSettings() {
   const alerts = analytics.data?.notifications ?? [];
 
   return <Stack gap="md">
+    <BackgroundOperation />
     <Card component="section" aria-label="9.2-inch settings" withBorder padding="md">
       <Title order={4} mb="sm">9.2-inch only</Title>
       <Row title="Cycle" hint="Show the contracts that do not fit in turn">

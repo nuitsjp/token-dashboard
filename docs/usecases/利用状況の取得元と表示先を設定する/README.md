@@ -15,7 +15,7 @@
 - `Usage upload` をオンにしたときだけ上流 Hub を設定する。上流 Hub は1つで、送信と表示で接続先を分けない。
 - `Display` は利用量の表示を制御する。上流へ送信しない場合は自端末の Hub の集計を、Hub がオフなら自端末の収集値を表示する。送信する場合は上流 Hub の読み取り権限があればその集計を表示できる。自端末の Hub と上流 Hub の両方を表示できる場合にだけ、`Display source` で `This Hub` または `Upstream Hub` を選ぶ。取得元がなければ表示を有効にできない。
 - `Local` の利用に、利用者による tokscale の別途インストールを要求しない。
-- Hub の認証トークンは画面・ログに表示せず、本体から画面へ返さない。Hub の URL と認証トークンを保存する場合は、一組にして Windows の DPAPI でユーザー単位に暗号化する。
+- Hub の認証トークンは画面・ログに表示せず、本体から画面へ返さない。Hub の URL と認証トークンを保存する場合は、一組にして Windows の DPAPI で PC 単位に暗号化し、保存先のアクセスを制限する。
 - 選択した取得元で取得に失敗しても、別の取得元へ自動では切り替えない。
 - 画面の見出しと項目名は英語で表示する。
 - デスクトップ版のメイン画面は `Dashboard` から開く。左メニューの上段に `Dashboard`・`Display`・`Mini mode` の切り替え、下段に `Styles`・`Connection`・`Settings` を置く。`Display` 画面には、上から `Style`（利用枠の表示スタイル `Display style` の選択とプレビュー）と `Usage Limits`（表示する契約と枠の選択）を置き、見出し `Display settings` と同じ段の右端に `Output`（出力先 `Output device`）を置き、`Dashboard` 画面は [ダッシュボードで利用状況とノード構成を分析する](../ダッシュボードで利用状況とノード構成を分析する/README.md) に従い、`Styles` 画面は [Style一覧を閲覧する](../Style一覧を閲覧する/README.md) に従い、`Connection` 画面には接続図と常設の設定パネルを置き、`Settings` 画面は [設定を編集する](../設定を編集する/README.md) に従う。

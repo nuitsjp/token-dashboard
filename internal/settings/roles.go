@@ -469,6 +469,24 @@ func WidgetSetting(s *Service) WidgetConfig {
 	return widgetOf(saved)
 }
 
+// SetWidgetEnabled changes just the visibility from the native window or tray.
+// The other fields may have changed since the UI was opened.
+func SetWidgetEnabled(s *Service, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return err
+	}
+	w := widgetOf(saved)
+	if w.Enabled == enabled {
+		return nil
+	}
+	w.Enabled = enabled
+	saved.Widget = &w
+	return s.write(saved)
+}
+
 // SaveWidgetBounds updates native geometry without restarting any roles.
 func SaveWidgetBounds(s *Service, x, y, width, height int) error {
 	s.mu.Lock()

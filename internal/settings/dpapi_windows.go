@@ -26,20 +26,25 @@ func blob(b []byte) *dataBlob {
 	return &dataBlob{size: uint32(len(b)), data: &b[0]}
 }
 
-const cryptProtectUIForbidden = 0x1
+const (
+	cryptProtectUIForbidden  = 0x1
+	cryptProtectLocalMachine = 0x4
+)
 
-// protect encrypts for the current Windows user with DPAPI.
-func protect(plain, entropy []byte) ([]byte, error) { return crypt(procProtectData, plain, entropy) }
+// The desktop and the LocalSystem service share one ACL-protected data directory.
+func protect(plain, entropy []byte) ([]byte, error) {
+	return crypt(procProtectData, plain, entropy, cryptProtectUIForbidden|cryptProtectLocalMachine)
+}
 
 func unprotect(sealed, entropy []byte) ([]byte, error) {
-	return crypt(procUnprotectData, sealed, entropy)
+	return crypt(procUnprotectData, sealed, entropy, cryptProtectUIForbidden)
 }
 
 // CryptProtectData and CryptUnprotectData share the same argument layout.
-func crypt(proc *syscall.LazyProc, in, entropy []byte) ([]byte, error) {
+func crypt(proc *syscall.LazyProc, in, entropy []byte, flags uintptr) ([]byte, error) {
 	var out dataBlob
 	r, _, err := proc.Call(uintptr(unsafe.Pointer(blob(in))), 0, uintptr(unsafe.Pointer(blob(entropy))), 0, 0,
-		cryptProtectUIForbidden, uintptr(unsafe.Pointer(&out)))
+		flags, uintptr(unsafe.Pointer(&out)))
 	if r == 0 {
 		return nil, err
 	}
