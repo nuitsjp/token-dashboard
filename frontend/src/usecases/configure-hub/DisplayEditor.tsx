@@ -1,3 +1,4 @@
+import { UsageLimitCards } from '../show-usage/UsageLimitCards';
 import { useRef, useState, type ReactNode } from 'react';
 import type { View, Display } from '@bindings/token-monitor-turzx/internal/settings/models';
 import type { LimitContract, ServiceChoice, Theme } from '@bindings/token-monitor-turzx/internal/display/models';
@@ -184,7 +185,7 @@ export function DisplayEditor({
   services,
   onChange,
   onDevice,
-  onLimits,
+  onShown,
   onServices,
   onAdd,
   onDelete,
@@ -198,7 +199,7 @@ export function DisplayEditor({
   services: ServiceChoice[];
   onChange: (patch: Partial<DisplaySettings>) => void;
   onDevice: (id: string) => void;
-  onLimits: (limits: LimitContract[]) => void;
+  onShown: (change: { keys: string[]; shown: boolean }) => void;
   onServices: (services: ServiceChoice[]) => void;
   onAdd: () => void;
   onDelete: (id: string) => void;
@@ -410,33 +411,9 @@ export function DisplayEditor({
                   </>
                 )}
                 <h3>Usage Limits</h3>
-                {limits.map((c) => (
-                  <div key={c.provider} className="contract">
-                    <strong>{c.provider}</strong> <span>{c.plan}</span>
-                    {c.windows?.map((w) => (
-                      <label key={w.key}>
-                        <input
-                          type="checkbox"
-                          checked={w.shown}
-                          onChange={() =>
-                            onLimits(
-                              limits.map((a) =>
-                                a === c
-                                  ? {
-                                      ...a,
-                                      windows: a.windows!.map((b) => (b === w ? { ...b, shown: !b.shown } : b)),
-                                    }
-                                  : a,
-                              ),
-                            )
-                          }
-                        />
-                        {w.name}
-                        <span>{w.remainingPercent}%</span>
-                      </label>
-                    ))}
-                  </div>
-                ))}
+                <div className="limitCards">
+                  <UsageLimitCards contracts={limits} serviceLayout={small} onShown={onShown} />
+                </div>
               </>
             )}
             {tab === 'Screen protection' && (

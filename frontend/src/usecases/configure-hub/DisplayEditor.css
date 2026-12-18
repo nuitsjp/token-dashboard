@@ -42,7 +42,7 @@
     color: inherit;
     cursor: pointer;
   }
-  & button:not([role='switch']),
+  & button:not([role]),
   & select,
   & input[type='number'] {
     background: transparent;
@@ -50,7 +50,7 @@
     border-radius: 8px;
     padding: 9px 12px;
   }
-  & button:not(:disabled):not([role='switch']):hover {
+  & button:not(:disabled):not([role]):hover {
     background: #ffffff0d;
   }
   & button:disabled {
@@ -94,7 +94,6 @@
   & .category,
   & header,
   & .setting,
-  & .contract label,
   & .service {
     display: flex;
     align-items: center;
@@ -166,7 +165,7 @@
     margin-right: 16px;
   }
   & .connected:before,
-  & i {
+  & .readout i {
     content: '';
     display: inline-block;
     width: 7px;
@@ -209,15 +208,13 @@
   }
   & .category span,
   & section header span,
-  & p,
-  & .contract span,
+  & p:not(.limitCards p),
   & .tile > div:last-child {
     color: var(--muted);
     font-weight: 400;
     font-size: 13px;
   }
-  & .category span,
-  & .contract label span {
+  & .category span {
     margin-left: auto;
   }
   & .editor h2 {
@@ -312,21 +309,18 @@
   & .service .setting {
     flex: 1;
   }
-  & .contract {
-    padding: 13px 14px;
-    background: #141b23;
-    margin-top: 9px;
-    border: 1px solid var(--line);
-    border-radius: 9px;
+  & .limitCards {
+    --mantine-color-violet-5: #9380ff;
+    --mantine-color-dark-7: #141b23;
+    --mantine-color-dark-4: #394653;
+    --mantine-color-violet-8: #6255ba;
+    --mantine-color-dimmed: var(--muted);
   }
-  & .contract label {
-    margin-top: 9px;
-    cursor: pointer;
+  & .limitCards > div {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr));
   }
-  & .contract input {
-    margin: 0;
-    width: 16px;
-    height: 16px;
+  & .limitCards button[role='checkbox'] {
+    overflow-wrap: anywhere;
   }
   & .readout {
     container-type: inline-size;
@@ -373,7 +367,7 @@
     font-size: 1.6cqw;
     color: white;
   }
-  & i {
+  & .readout i {
     width: 0.7em;
     height: 0.7em;
     margin-right: 0.4em;

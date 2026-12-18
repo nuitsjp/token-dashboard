@@ -1,3 +1,5 @@
+import { MantineProvider } from '@mantine/core';
+import '@mantine/core/styles.css';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import type { View } from '@bindings/token-monitor-turzx/internal/settings/models';
@@ -41,7 +43,7 @@ const limits: LimitContract[] = [
     plan: 'Pro',
     windows: [
       { key: 'claude5', name: '5-hour', remainingPercent: 82, shown: true },
-      { key: 'claude7', name: 'Weekly', remainingPercent: 61, shown: true },
+      { key: 'claude7', name: 'Weekly', remainingPercent: 34, shown: true },
     ],
   },
   {
@@ -60,7 +62,7 @@ const limits: LimitContract[] = [
   {
     provider: 'Cursor',
     plan: 'Pro',
-    windows: [{ key: 'cursor', name: 'Monthly', remainingPercent: 48, shown: true }],
+    windows: [{ key: 'cursor', name: 'Monthly', remainingPercent: 18, shown: true }],
   },
 ];
 const services: ServiceChoice[] = [
@@ -98,7 +100,14 @@ function Preview() {
           },
         })
       }
-      onLimits={(limits) => save({ limits })}
+      onShown={({ keys, shown }) =>
+        save({
+          limits: data.limits.map((contract) => ({
+            ...contract,
+            windows: contract.windows?.map((w) => (keys.includes(w.key) ? { ...w, shown } : w)) ?? null,
+          })),
+        })
+      }
       onServices={(services) => save({ services })}
       onAdd={() => save({ added: [...data.added, sample] })}
       onDelete={(id) => save({ added: data.added.filter((t) => t.id !== id) })}
@@ -113,6 +122,10 @@ function Preview() {
 }
 if (import.meta.env.DEV) {
   const root = createRoot(document.getElementById('root')!);
-  root.render(<Preview />);
+  root.render(
+    <MantineProvider forceColorScheme="dark">
+      <Preview />
+    </MantineProvider>,
+  );
   import.meta.hot?.dispose(() => root.unmount());
 }
