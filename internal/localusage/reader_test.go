@@ -177,6 +177,31 @@ func TestConvertTokscaleQuotas(t *testing.T) {
 	}
 }
 
+func TestConvertTokscaleQuotasUsesAccountFallback(t *testing.T) {
+	const input = `[
+  {"provider": "Antigravity", "account": {"id": "gemini-models", "label": "Gemini Models"}, "email": null, "metrics": [{"label": "5h", "remaining_percent": 76.5}]},
+  {"provider": "Antigravity", "account": {"id": "claude-and-gpt-models"}, "email": null, "metrics": [{"label": "5h", "remaining_percent": 100}]},
+  {"provider": "Codex", "account": {"id": "acct-1", "label": "Personal"}, "email": "u@example.com", "metrics": [{"label": "5h", "remaining_percent": 80}]}
+]`
+	var raw []provider
+	if err := json.Unmarshal([]byte(input), &raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err := convertProviders(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Gemini Models", "claude-and-gpt-models", "u@example.com"}
+	if len(got.Providers) != len(want) {
+		t.Fatalf("providers = %+v", got.Providers)
+	}
+	for i, w := range want {
+		if got.Providers[i].AccountLabel != w {
+			t.Fatalf("provider[%d].AccountLabel = %q, want %q", i, got.Providers[i].AccountLabel, w)
+		}
+	}
+}
+
 func TestCountAgainJustAfterMidnight(t *testing.T) {
 	cases := []struct{ now, want time.Time }{
 		{time.Date(2026, 9, 30, 23, 59, 0, 0, time.Local), time.Date(2026, 10, 1, 0, 0, 1, 0, time.Local)},

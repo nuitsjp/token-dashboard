@@ -222,6 +222,25 @@ func TestStoreLimitsDeduplicationAndTieBreak(t *testing.T) {
 	if len(snap.Limits.Providers) != 1 || *snap.Limits.Providers[0].Windows[0].RemainingPercent != 40 {
 		t.Fatalf("expected newer node-b (40%%), got %+v", snap.Limits.Providers)
 	}
+
+	// Distinct planLabel under the same (provider, accountLabel) must remain separate.
+	_, err = store.Ingest(IngestRequest{
+		Nodes: []NodeSnapshot{
+			{
+				NodeID: "node-c", UpdatedAt: laterTime.Add(time.Minute), LimitsUpdatedAt: &laterTime, Days: map[string]DailyUsage{},
+				Limits: &Limits{Providers: []ProviderLimit{{
+					Provider: "claude", AccountLabel: "acct", PlanLabel: "Max", Windows: []Window{{Kind: "session", RemainingPercent: floatPtr(90)}},
+				}}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Ingest distinct plan: %v", err)
+	}
+	snap = store.Snapshot()
+	if len(snap.Limits.Providers) != 2 || snap.Limits.Providers[0].PlanLabel != "" || snap.Limits.Providers[1].PlanLabel != "Max" {
+		t.Fatalf("expected distinct planLabel entries, got %+v", snap.Limits.Providers)
+	}
 }
 
 func TestStoreValidationAndCycleRejection(t *testing.T) {

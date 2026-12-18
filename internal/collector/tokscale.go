@@ -45,11 +45,30 @@ type tokContribution struct {
 	} `json:"clients"`
 }
 
+type tokAccount struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
 type tokProvider struct {
 	Provider string      `json:"provider"`
+	Account  *tokAccount `json:"account"`
 	Plan     string      `json:"plan"`
 	Email    string      `json:"email"`
 	Metrics  []tokMetric `json:"metrics"`
+}
+
+func accountLabelOf(email string, acct *tokAccount) string {
+	if s := strings.TrimSpace(email); s != "" {
+		return s
+	}
+	if acct == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(acct.Label); s != "" {
+		return s
+	}
+	return strings.TrimSpace(acct.ID)
 }
 
 type tokMetric struct {
@@ -135,14 +154,15 @@ func ParseLimits(raw []byte) (hubstore.Limits, error) {
 	// before sending so row order cannot hide a depleted window.
 	indices := make(map[[3]string]int)
 	for _, p := range providers {
-		key := [3]string{p.Provider, p.Email, p.Plan}
+		accountLabel := accountLabelOf(p.Email, p.Account)
+		key := [3]string{p.Provider, accountLabel, p.Plan}
 		i, found := indices[key]
 		if !found {
 			i = len(out.Providers)
 			indices[key] = i
 			out.Providers = append(out.Providers, hubstore.ProviderLimit{
 				Provider:     p.Provider,
-				AccountLabel: p.Email,
+				AccountLabel: accountLabel,
 				PlanLabel:    p.Plan,
 				Windows:      make([]hubstore.Window, 0, len(p.Metrics)),
 			})

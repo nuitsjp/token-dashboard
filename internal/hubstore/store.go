@@ -366,12 +366,13 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	return merged, delta
 }
 
-// MergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel),
+// MergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel, planLabel),
 // breaking ties deterministically by ascending nodeId.
 func MergeLimits(nodes map[string]NodeSnapshot) Limits {
 	type limitKey struct {
 		provider     string
 		accountLabel string
+		planLabel    string
 	}
 	type candidate struct {
 		updatedAt time.Time
@@ -385,7 +386,11 @@ func MergeLimits(nodes map[string]NodeSnapshot) Limits {
 		}
 		ts := node.LimitsUpdatedAt.UTC()
 		for _, provider := range node.Limits.Providers {
-			key := limitKey{provider: provider.Provider, accountLabel: provider.AccountLabel}
+			key := limitKey{
+				provider:     provider.Provider,
+				accountLabel: provider.AccountLabel,
+				planLabel:    provider.PlanLabel,
+			}
 			cur, exists := best[key]
 			if !exists || ts.After(cur.updatedAt) {
 				best[key] = candidate{updatedAt: ts, limit: provider.clone()}
@@ -400,7 +405,10 @@ func MergeLimits(nodes map[string]NodeSnapshot) Limits {
 		if c := strings.Compare(a.provider, b.provider); c != 0 {
 			return c
 		}
-		return strings.Compare(a.accountLabel, b.accountLabel)
+		if c := strings.Compare(a.accountLabel, b.accountLabel); c != 0 {
+			return c
+		}
+		return strings.Compare(a.planLabel, b.planLabel)
 	})
 	providers := make([]ProviderLimit, 0, len(keys))
 	for _, k := range keys {

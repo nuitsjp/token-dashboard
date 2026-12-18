@@ -53,11 +53,30 @@ type metric struct {
 	ResetsAt         *string  `json:"resets_at"`
 }
 
+type account struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
 type provider struct {
 	Provider string   `json:"provider"`
+	Account  *account `json:"account"`
 	Plan     string   `json:"plan"`
 	Email    string   `json:"email"`
 	Metrics  []metric `json:"metrics"`
+}
+
+func accountLabelOf(email string, acct *account) string {
+	if s := strings.TrimSpace(email); s != "" {
+		return s
+	}
+	if acct == nil {
+		return ""
+	}
+	if s := strings.TrimSpace(acct.Label); s != "" {
+		return s
+	}
+	return strings.TrimSpace(acct.ID)
 }
 
 type scanPath struct {
@@ -298,7 +317,7 @@ func convertProviders(providers []provider) (usage.Limits, error) {
 		converted := usage.Provider{
 			Provider:     p.Provider,
 			PlanLabel:    p.Plan,
-			AccountLabel: p.Email,
+			AccountLabel: accountLabelOf(p.Email, p.Account),
 			Windows:      make([]usage.Window, 0, len(p.Metrics)),
 		}
 		for _, m := range p.Metrics {
