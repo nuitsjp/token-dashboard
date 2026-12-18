@@ -2,6 +2,8 @@
 
 適用条件と関与コンテナは [アーキテクチャの一覧](../architecture.md#patterns) を参照します。パターンからの逸脱は対象 UC ごとに本書へ記録します。図は主成功系列を役割名で示します。
 
+[表示と離席の設定を編集する](../usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)のモックは `frontend/src/settings-preview.tsx` で `DisplayEditor` に固定値と変更操作を渡す。設定の `View`・`Display` と表示の `Theme`・`LimitContract`・`ServiceChoice` を使う。再読み込み用の値は確認タブの sessionStorage に保存する。以下の表は実処理の構成を示す。
+
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
 | この PC の常駐方式 | Settings で現在の方式と稼働状態を表示し、Windows 版のローカル操作でのみ[実行主体を切り替える](#background-operation)。トレイと Mini mode の開閉・終了項目を同期する | `frontend/src/usecases/configure-hub/BackgroundOperation.tsx`、`frontend/src/features/application/queries.ts`、`frontend/src/usecases/desktop-widget/DesktopWidget.tsx`、`internal/desktop/service.go`、`main.go`、`background_windows.go`、`internal/winservice/` |

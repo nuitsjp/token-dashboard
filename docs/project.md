@@ -42,7 +42,7 @@
 | [Styleを追加する](usecases/Styleを追加する/README.md) | テーマ作者 | 組み込み以外の表示スタイルをアプリの定義に加え、対応する表示先で使用する | 11 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [Styleを削除する](usecases/Styleを削除する/README.md) | テーマ作者 | 追加した表示スタイルを1つアプリの定義から取り除く | 12 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
 | [USBディスプレイの焼き付きを防ぐ](usecases/USBディスプレイの焼き付きを防ぐ/README.md) | 利用者 | TURZX の表示位置を少しずつずらし、席を離れている間は消灯して、焼き付き・残像を防ぐ | 13 | [UCP-1](design/UCP-1.md)、[UCP-2](design/UCP-2.md) | 対象 |
-| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 9.2インチの表示の切り替え、機種共通の離席判定、自端末の常駐方式を Settings で設定する | 14 | [UCP-2](design/UCP-2.md)、[UCP-4](design/UCP-4.md) | 対象 |
+| [設定を編集する](usecases/設定を編集する/README.md) | 利用者 | 設定対象ごとに現在の状態やプレビューを確認しながら設定を変更する | 14 | [UCP-2](design/UCP-2.md)、[UCP-4](design/UCP-4.md) | 対象 |
 
 タスクトレイの基本操作、ウィンドウ開閉、終了はデスクトップ表示の操作に含め、方式ごとの動作は[このPCの常駐方式を切り替える](usecases/設定を編集する/scenarios/このPCの常駐方式を切り替える.md)に従います。
 
@@ -64,6 +64,15 @@
 <a id="commands"></a>
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
+
+### USB Display のモックを確認する
+
+リポジトリ直下で環境構築後に `node scripts/run.mjs generate`、`npm --prefix frontend run dev -- --port 18762` を実行する。
+http://127.0.0.1:18762/settings.html を開き、左下の MOCK · Sample data を確認する。
+[表示と離席の設定を編集する](usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)の手順で操作する。
+Add style は機種ごとにサンプルを1件追加する。同じタブの再読み込みで編集値を保持し、Reset sample で初期値に戻す。
+Ctrl+C で停止する。通常のアプリは別の入口から実処理を呼び出し、配布ビルドに settings.html を含めない。接続失敗でモックに切り替えない。
+以下の実機確認手順は現行の本番画面が対象。
 
 ### Windows の常駐方式の確認
 
