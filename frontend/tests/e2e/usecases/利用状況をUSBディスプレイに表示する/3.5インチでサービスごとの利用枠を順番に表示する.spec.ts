@@ -266,7 +266,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       expect(frame!.data.service!.provider).toBe('Claude');
       await setPageInterval(5);
       const overflowPage = frame!.data.service!.key;
-      await expect.poll(() => frame?.data.service?.key, { timeout: 4_000 }).not.toBe(overflowPage);
+      await expect.poll(() => frame?.data.service?.key, { timeout: 4_000, intervals: [100] }).not.toBe(overflowPage);
       expect(frame!.data.service!.provider).toBe('Claude');
       for (const id of ['Codex', 'Copilot', 'antigravity-cli']) {
         await page.getByRole('switch', { name: `Show ${id}`, exact: true }).click();

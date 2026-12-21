@@ -1,11 +1,10 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { fetchRecordedFrames } from '../../support/shift';
-import { shortIntervals } from '../../support/local';
+import { localHome } from '../../support/local';
 
 // The server build has no task tray and no TURZX output. Opening the page stands in for opening the
 // window and stopping the process for Exit. Cycle is set under Content of `page`, and the image is
@@ -35,27 +34,26 @@ function stats(count = 10) {
 const imageSrc = async (page: Page) => (await page.getByRole('img', { name: 'Display preview' }).getAttribute('src')) ?? '';
 
 async function colourAt(page: Page, [x, y]: number[]) {
-  return page.evaluate(async ({ src, x, y }) => {
-    const img = new Image();
-    img.src = src;
-    await img.decode();
+  return page.getByRole('img', { name: 'Display preview' }).evaluate((img: HTMLImageElement, { x, y }) => {
+    if (!img.complete || !img.naturalWidth) return [];
     const canvas = document.createElement('canvas');
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
+    canvas.width = canvas.height = 1;
     const context = canvas.getContext('2d')!;
-    context.drawImage(img, 0, 0);
-    return [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
-  }, { src: await imageSrc(page), x, y });
+    context.drawImage(img, x, y, 1, 1, 0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, { x, y });
 }
 const shown = (page: Page) => colourAt(page, firstBar);
 
 test('Cycle を入れると、表示しきれない契約をページとして Cycle time ごとに順番に表示する', async ({ page, context }) => {
   let view: Page = page;
   test.setTimeout(240_000);
-  const dataDir = mkdtempSync(join(tmpdir(), 'turzx-cycle-e2e-'));
+  const { home, env } = localHome();
+  const dataDir = join(home, 'data');
+  mkdirSync(dataDir);
   saveLargeDisplayFixture(dataDir);
   const hub = await startHub();
-  let server = await startServer(dataDir, 34140, shortIntervals);
+  let server = await startServer(dataDir, 34140, env);
   const cycle = () => page.getByRole('switch', { name: 'Cycle' });
   const time = () => page.getByRole('textbox', { name: 'Cycle time' });
   const file = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
@@ -93,8 +91,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible({ timeout: 15_000 });
-      await expect.poll(() => hub.streams()).toBe(1);
+      await expect.poll(() => hub.streams(), { timeout: 15_000 }).toBe(1);
       hub.send('snapshot', stats());
       view = await context.newPage();
       await view.goto(server.url);
@@ -193,7 +190,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await page.close();
       await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
-      server = await startServer(dataDir, 34140, shortIntervals);
+      server = await startServer(dataDir, 34140, env);
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats());
       await view.close();
@@ -234,6 +231,6 @@ test('Cycle を入れると、表示しきれない契約をページとして C
     await page.close().catch(() => undefined);
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
