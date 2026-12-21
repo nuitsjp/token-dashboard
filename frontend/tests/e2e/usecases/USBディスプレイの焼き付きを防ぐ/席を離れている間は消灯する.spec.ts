@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { localHome, shortIntervals } from '../../support/local';
@@ -30,6 +31,7 @@ function stats(remaining: number) {
 }
 
 test('離席条件が成立している間は TURZX を消灯し、すべて解けたら最新の表示に戻す', async ({ page, context }) => {
+  requireDisplay('9.2');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-away-e2e-'));
   saveLargeDisplayFixture(dataDir);
@@ -163,6 +165,7 @@ test('離席条件が成立している間は TURZX を消灯し、すべて解�
 });
 
 test('3.5インチStyleは離席中もLocalを取得し、最新値と元のページから巡回を再開する', async ({ page }) => {
+  requireDisplay('3.5');
   test.setTimeout(150_000);
   const root = resolve(import.meta.dirname, '../../../../..');
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-style-away-e2e-'));

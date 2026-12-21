@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { localHome } from '../../support/local';
 
@@ -23,6 +24,7 @@ async function divider(page: Page) {
 }
 
 test('Local と表示先を保存し、再起動後もローカルの利用状況を表示する', async ({ page }) => {
+  requireDisplay('9.2');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-local-settings-e2e-'));
   // tokscale reads an empty home folder, so the usage shown does not depend on this PC.

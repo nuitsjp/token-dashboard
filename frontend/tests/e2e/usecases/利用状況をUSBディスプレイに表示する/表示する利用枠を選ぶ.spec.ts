@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
@@ -77,6 +78,7 @@ async function count(page: Page, src: string, colour: number[] | null, rect = [0
 }
 
 test('表示する枠を契約と枠で選ぶと、保存してプレビューを描き直し、再起動後も保つ', async ({ page, context }) => {
+  requireDisplay('9.2');
   test.setTimeout(240_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-limits-e2e-'));
   const selectedOutput = saveLargeDisplayFixture(dataDir);

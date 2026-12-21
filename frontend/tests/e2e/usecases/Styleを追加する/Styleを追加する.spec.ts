@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { appProcesses, powershell, waitFor } from '../../support/desktop';
 import { startHub } from '../../support/hub';
 import { startServer } from '../../support/server';
@@ -197,6 +198,7 @@ function stats(remaining: number) {
 
 for (const small of [true, false]) test(`外部スタイルを取り込み、適用と再起動で復元する (${small ? '3.5' : '9.2'}インチ) @style-import`, async () => {
   test.skip(process.env.STYLE_E2E !== '1' || process.platform !== 'win32', 'native folder dialog; node scripts/run.mjs test:styles');
+  requireDisplay(small ? '3.5' : '9.2');
   test.setTimeout(240_000);
   expect(powershell('@(Get-Process token-dashboard -ErrorAction SilentlyContinue).Count'), 'stop every running Token Dashboard first').toBe('0');
   const work = mkdtempSync(join(tmpdir(), 'turzx-add-style-e2e-'));
@@ -365,6 +367,7 @@ for (const small of [true, false]) test(`外部スタイルを取り込み、適
 });
 
 for (const small of [true, false]) test(`未選択スタイルの画像欠損が正常な表示を止めない (${small ? '3.5' : '9.2'}インチ)`, async ({ page, context }) => {
+  requireDisplay(small ? '3.5' : '9.2');
   test.setTimeout(90_000);
   const work = mkdtempSync(join(tmpdir(), 'turzx-style-isolation-'));
   const dataDir = join(work, 'data');

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
@@ -154,6 +155,7 @@ async function rotationError(page: Page, png: string, jpeg: string) {
 }
 
 test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page }) => {
+  requireDisplay('9.2');
   test.setTimeout(90_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-canvas-e2e-'));
   const hub = await startHub();
@@ -202,6 +204,7 @@ test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page 
 });
 
 test('Display style を Bars に切り替えると、保存して Tokens の列と横棒の利用枠で描き直す', async ({ page, context }) => {
+  requireDisplay('9.2');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-bars-e2e-'));
   const hub = await startHub();

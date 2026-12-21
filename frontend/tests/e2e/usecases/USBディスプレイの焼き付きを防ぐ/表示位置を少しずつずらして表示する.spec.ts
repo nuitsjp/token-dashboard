@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { localHome, shortIntervals } from '../../support/local';
@@ -28,6 +29,7 @@ function stats(remaining: number) {
 }
 
 test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', async ({ page, context }) => {
+  requireDisplay('9.2');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-shift-e2e-'));
   saveLargeDisplayFixture(dataDir);
@@ -132,6 +134,7 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
 });
 
 test('3.5インチの全Styleと反転で機器用PNGだけを8点移動し、Local更新・離席・再起動を扱う', async ({ page }) => {
+  requireDisplay('3.5');
   test.setTimeout(180_000);
   const root = resolve(import.meta.dirname, '../../../../..');
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-small-shift-e2e-'));

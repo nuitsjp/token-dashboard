@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { watchTokscale } from '../../support/processes';
@@ -61,6 +62,7 @@ function message(at: Date, input: number, output = 0, cacheRead = 0, cacheWrite 
 }
 
 test('ローカルの利用記録の変化に合わせて表示を更新し、取得元を変えると取得を止める', async ({ page }) => {
+  requireDisplay('9.2');
   test.setTimeout(120_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-local-usage-e2e-'));
   const { home, env } = localHome();

@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { openDisplay, requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { fetchRecordedFrames } from '../../support/shift';
@@ -46,6 +47,7 @@ async function colourAt(page: Page, [x, y]: number[]) {
 const shown = (page: Page) => colourAt(page, firstBar);
 
 test('Cycle を入れると、表示しきれない契約をページとして Cycle time ごとに順番に表示する', async ({ page, context }) => {
+  requireDisplay('9.2');
   let view: Page = page;
   test.setTimeout(240_000);
   const { home, env } = localHome();
@@ -94,7 +96,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await expect.poll(() => hub.streams(), { timeout: 15_000 }).toBe(1);
       hub.send('snapshot', stats());
       view = await context.newPage();
-      await view.goto(server.url);
+      await openDisplay(view, server.url);
       await view.getByRole('button', { name: 'Bars', exact: true }).click();
       await expect.poll(() => file().limitStyle).toBe('bars');
       await expect.poll(() => shown(view)).toEqual(danger);
@@ -196,8 +198,8 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await view.close();
       page = await context.newPage();
       view = await context.newPage();
-      await view.goto(server.url);
-      await page.goto(server.url);
+      await openDisplay(view, server.url);
+      await openDisplay(page, server.url);
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       await expect(time()).toHaveValue('5 s');
       await expect.poll(() => shown(view), { timeout: 30_000, intervals: [150] }).toEqual(normal);

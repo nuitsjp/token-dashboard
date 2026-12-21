@@ -2,12 +2,14 @@ import { test, expect } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { localHome } from '../../support/local';
 
 // The server build has no task tray. Opening the page stands in for opening the window, and stopping the
 // process for Exit. A key is saved with the value the page sends, so the saved file is read for it.
 test('USB Display で Cycle・Cycle time・Away time を Save なしで保存する', async ({ page, context }) => {
+  requireDisplay('9.2');
   test.setTimeout(120_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-settings-e2e-'));
   const displayID = saveLargeDisplayFixture(dataDir);

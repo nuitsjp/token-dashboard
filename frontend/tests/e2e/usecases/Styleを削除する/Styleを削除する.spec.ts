@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 
 // The server build has no task tray. Opening the page stands in for opening the window.
@@ -20,6 +21,7 @@ const names = (page: Page) => page.getByRole('region', { name: 'Style' }).getByR
 const kept = (dataDir: string) => readdirSync(join(dataDir, 'styles')).filter(name => name !== '.incoming').sort();
 
 test('追加した表示スタイルを1つアプリの定義から取り除く', async ({ page }) => {
+  requireDisplay('9.2');
   test.setTimeout(120_000);
   const work = mkdtempSync(join(tmpdir(), 'turzx-delete-style-e2e-'));
   const dataDir = join(work, 'data');

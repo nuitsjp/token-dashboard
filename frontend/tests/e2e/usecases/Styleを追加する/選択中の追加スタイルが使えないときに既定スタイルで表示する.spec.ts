@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { startHub } from '../../support/hub';
 import { localHome } from '../../support/local';
 import { startServer } from '../../support/server';
@@ -25,6 +26,7 @@ function usage(totalTokens: number) {
 
 for (const scenario of cases) {
   test(`追加スタイルが使えない場合に既定スタイルで表示する (${scenario.reason})`, async ({ page }) => {
+    requireDisplay(scenario.format === 'rgb565' ? '3.5' : '9.2');
     test.setTimeout(90_000);
     const dataDir = mkdtempSync(join(tmpdir(), 'turzx-style-fallback-e2e-'));
     const { home, env } = localHome();
