@@ -138,3 +138,103 @@ index bc460fe..518465a 100644
 +windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_System_Diagnostics_ToolHelp"] }
 
  [target.'cfg(unix)'.dependencies]
+--- a/crates/tokscale-cli/src/commands/usage/antigravity.rs
++++ b/crates/tokscale-cli/src/commands/usage/antigravity.rs
+@@ -303,15 +303,17 @@
+ }
+
+-async fn fetch_cli_quota(agy: &Path, timeout: Duration) -> Result<QuotaSummary> {
+-    let log_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
++fn supports_agy_usage(version: &str) -> bool {
++    let mut parts = version.trim().split('.').map(str::parse::<u32>);
++    match (parts.next(), parts.next(), parts.next(), parts.next()) {
++        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch)), None) => {
++            (major, minor, patch) >= (1, 5, 22)
++        }
++        _ => false,
++    }
++}
++
++async fn run_agy(agy: &Path, args: &[&str]) -> Result<Vec<u8>> {
+     let mut cmd = tokio::process::Command::new(agy);
+-    cmd.args([
+-        "-p",
+-        "/usage",
+-        "--output-format",
+-        "json",
+-        "--log-file",
+-        log_sink,
+-    ]);
++    cmd.args(args).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+     cmd.stdin(Stdio::null())
+         .stdout(Stdio::piped())
+@@ -327,19 +329,29 @@
+         .context("could not start agy for Antigravity quota")?;
+
++    let stdout = child.stdout.take().context("agy stdout is unavailable")?;
++    let mut output = Vec::new();
++    stdout
++        .take(MAX_QUOTA_BODY_BYTES as u64 + 1)
++        .read_to_end(&mut output)
++        .await
++        .context("could not read agy quota output")?;
++    anyhow::ensure!(
++        output.len() <= MAX_QUOTA_BODY_BYTES,
++        "agy quota output is too large"
++    );
++    let status = child.wait().await.context("could not wait for agy")?;
++    anyhow::ensure!(status.success(), "agy quota command failed ({status})");
++    Ok(output)
++}
++
++async fn fetch_cli_quota(agy: &Path, timeout: Duration) -> Result<QuotaSummary> {
++    // Print mode can open a browser when silent authentication fails.
+     let output = tokio::time::timeout(timeout, async {
+-        let stdout = child.stdout.take().context("agy stdout is unavailable")?;
+-        let mut output = Vec::new();
+-        stdout
+-            .take(MAX_QUOTA_BODY_BYTES as u64 + 1)
+-            .read_to_end(&mut output)
+-            .await
+-            .context("could not read agy quota output")?;
++        let version = run_agy(agy, &["--version"]).await?;
+         anyhow::ensure!(
+-            output.len() <= MAX_QUOTA_BODY_BYTES,
+-            "agy quota output is too large"
++            supports_agy_usage(std::str::from_utf8(&version)?),
++            "Antigravity quota requires agy 1.5.22 or later"
+         );
+-        let status = child.wait().await.context("could not wait for agy")?;
+-        anyhow::ensure!(status.success(), "agy quota command failed ({status})");
+-        Ok::<_, anyhow::Error>(output)
++        run_agy(agy, &["usage", "--json"]).await
+     })
+     .await
+@@ -1839,7 +1851,19 @@
+     }
+
++    #[test]
++    fn agy_usage_requires_a_supported_version() {
++        assert!(!supports_agy_usage("1.5.21"));
++        assert!(!supports_agy_usage("unknown"));
++        assert!(supports_agy_usage("1.5.22\r\n"));
++        assert!(supports_agy_usage("1.6.1"));
++    }
++
+     #[cfg(unix)]
+     fn stub_agy(directory: &TempDir, script: &str) -> PathBuf {
+-        stub_executable(directory, "agy", script)
++        let script = format!(
++            r#"if [ "$*" = "--version" ]; then echo 1.5.22; exit 0; fi
++{script}"#
++        );
++        stub_executable(directory, "agy", &script)
+     }
+
+@@ -1878,5 +1902,5 @@
+             &directory,
+             r#"
+-test "$*" = "-p /usage --output-format json --log-file /dev/null" || exit 2
++test "$*" = "usage --json" || exit 2
+ cat <<'JSON'
+ {

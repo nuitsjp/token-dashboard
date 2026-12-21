@@ -51,7 +51,8 @@
 
 ### tokscale
 
-- [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/292f84c4881560a3a77c492b2409b45fa56ac4a1) を使います。Windows の同梱版は[ビルド時](../native/tokscale/build.mjs)にこのコミットを取得し、[検出処理の変更](../native/tokscale/antigravity.patch)、[ローカル接続の確認処理](../native/tokscale/windows_hub.rs)、[起動時の処理の変更](../native/tokscale/startup.patch)を適用します。Windows のプロセス一覧に候補があるときだけ PowerShell から詳細を UTF-8 で受け取り、Antigravity が `daemon/hub_*.json` に登録したプロセスとループバックの HTTPS 待ち受けを照合し、応答する接続だけを数えます。
+- [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/292f84c4881560a3a77c492b2409b45fa56ac4a1) を使います。Windows の同梱版は[ビルド時](../native/tokscale/build.mjs)にこのコミットを取得し、[Antigravity の検出と利用枠取得の変更](../native/tokscale/antigravity.patch)、[ローカル接続の確認処理](../native/tokscale/windows_hub.rs)、[起動時の処理の変更](../native/tokscale/startup.patch)を適用します。Windows のプロセス一覧に候補があるときだけ PowerShell から詳細を UTF-8 で受け取り、Antigravity が `daemon/hub_*.json` に登録したプロセスとループバックの HTTPS 待ち受けを照合し、応答する接続だけを数えます。
+- Windows 同梱版が Antigravity CLI から利用枠を取得するには `agy` 1.5.22 以降が必要です。バージョンを確認して `agy usage --json` を実行し、認証できない場合もブラウザーでログインを求めません。
 - [Antigravity の CLI 実装](https://github.com/junhoyeo/tokscale/blob/v4.25.0/crates/tokscale-cli/src/antigravity.rs) では、`antigravity status --json` の `detectedConnections` で稼働中の接続数を取得できます。`antigravity sync` は一部のセッションを保存してもエラーを返すことがあります。
 - `graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた期間集計が `--today --json`・`--month --json`・`--json` の合計と一致し、日別の `clients[]` がツールごとの `tokens`（`reasoning` を含む5種）と `cost` を持つことを確認済みです。
 - 利用枠（`usage --json`）はプロバイダーごとの `metrics` に `label`・`used_percent`・`remaining_percent`・`resets_at` を持ち、`email` が空のときは `account`（`label`、空なら `id`）を `accountLabel` として使用します。`cursor sync --json` は終了コード0の JSON（`synced`・`error`）で同期結果を返します。
