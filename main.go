@@ -164,6 +164,7 @@ func run() error {
 		emit("settings:changed", nil)
 	})
 	settingsService := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, deviceMonitor.List, logger)
+	settingsService.InvitePreview = serverMode && os.Getenv("WAILS_INVITE_PREVIEW") == "1"
 	info := desktop.Info{Name: cfg.Name, Version: cfg.Version, AppID: cfg.ID, Server: serverMode, UpdateConfigured: cfg.UpdateSource != "" && cfg.UpdatePublicKey != "", DiagnosticsAvailable: diagnosticsAvailable}
 	if serverMode && os.Getenv("WAILS_UI_MOCK") == "1" {
 		info.UIMock = true

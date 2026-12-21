@@ -66,6 +66,8 @@
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
+招待操作のモックは検証用サーバーで `$env:WAILS_INVITE_PREVIEW="1"`、`$env:WAILS_DATA_DIR=(New-Item -Force -ItemType Directory .test-data/invite).FullName`、`$env:WAILS_SERVER_PORT="34221"` を設定し、`node scripts/run.mjs server` で起動する。`http://127.0.0.1:34221/#/connection` で Hub を保存し、`home-pc` と Tailscale の選択、コピー結果、テスト結果を確認する。待ち受けには他のサービスと重ならないループバックポートを使う。Ctrl+C で停止し、`Remove-Item Env:WAILS_INVITE_PREVIEW` 後に再起動すると固定応答を使わない。
+
 ### USB Display を確認する
 
 環境構築後、下記のデスクトップ版の起動手順で実 Hub の利用状況を受信し、[表示と離席の設定を編集する](usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)の操作と表示を確認する。

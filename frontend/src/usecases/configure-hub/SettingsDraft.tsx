@@ -1,8 +1,8 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NotificationConfig, RolesSave, View, WidgetConfig } from '@bindings/token-monitor-turzx/internal/settings/models';
 import type { Presentation, ServiceContent } from '@bindings/token-monitor-turzx/internal/display/models';
-import { getSettings, useSaveSettings } from '../../features/settings/queries';
+import { getHubAccess, getSettings, useSaveSettings } from '../../features/settings/queries';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { publicError } from '../../shared/errors';
 import { useDraftDirty } from '../../shared/ExitContext';
@@ -54,6 +54,12 @@ function useDraft(saved: View) {
   const [hubEnabled, setHubEnabled] = useState(saved.roles?.hubEnabled ?? false);
   const hubId = saved.roles?.hubId ?? '';
   const [hubListen, setHubListen] = useState(saved.roles?.hubListen || '0.0.0.0:17321');
+  const [profiles, setProfiles] = useState(saved.roles?.firewallProfiles ?? 2);
+  const client = useQueryClient();
+  const firewall = useMutation({
+    mutationFn: () => getHubAccess(true),
+    onSuccess: access => { client.setQueryData(['hub-access'], access); },
+  });
   const [hubIngestToken, setHubIngestToken] = useState('');
   const [hubReadToken, setHubReadToken] = useState('');
   const [allowRemoteUpdate, setAllowRemoteUpdate] = useState(saved.roles?.allowRemoteUpdate ?? false);
@@ -86,6 +92,7 @@ function useDraft(saved: View) {
     hubEnabled !== (saved.roles?.hubEnabled ?? false) ||
     hubName !== (saved.roles?.hubName ?? '') ||
     hubListen !== (saved.roles?.hubListen || '0.0.0.0:17321') ||
+    profiles !== (saved.roles?.firewallProfiles ?? 2) ||
     hubIngestToken !== '' ||
     hubReadToken !== '' || hubUpdateToken !== '' || upstreamUpdateToken !== '' ||
     clearHubUpdateToken || clearUpstreamUpdateToken ||
@@ -118,7 +125,7 @@ function useDraft(saved: View) {
       nodeName,
       hubEnabled,
       hubId,
-      hubListen,
+      hubListen, firewallProfiles: profiles,
       hubIngestToken: hubEnabled ? hubIngestToken : '',
       hubReadToken: hubEnabled ? hubReadToken : '',
       upstreamEnabled,
@@ -161,6 +168,7 @@ function useDraft(saved: View) {
       setClearHubUpdateToken(false);
       setClearUpstreamUpdateToken(false);
       setUpstreamToken('');
+      if (hubEnabled || saved.roles?.hubEnabled) firewall.mutate();
       setDone(true);
     } catch { setFailed('connection'); }
   }
@@ -273,7 +281,8 @@ function useDraft(saved: View) {
     setNotifications: (change: Partial<NotificationConfig>) => void applyDisplay({ notifications: { ...currentNotifications, ...change } }),
     setPresentation, setService,
     serviceLayout: saved.themes?.find(theme => theme.id === (pending.style ?? saved.limitStyle))?.dataLayout.startsWith('service-') ?? false,
-    saving: save.isPending,
+    profiles, setProfiles: edit(setProfiles), firewall,
+    saving: save.isPending || firewall.isPending,
     errorFor: (scope: Scope) => failed === scope ? save.error : null,
     fields: save.error ? publicError(save.error).fieldErrors ?? {} : {},
     submitConnection: () => void submitConnection(),

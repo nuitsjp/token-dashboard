@@ -17,6 +17,7 @@ import (
 
 // RolesView exposes the independent Collector / Built-in Hub / Upstream Link settings without secrets.
 type RolesView struct {
+	FirewallProfiles       int    `json:"firewallProfiles"`
 	AllowRemoteUpdate      bool   `json:"allowRemoteUpdate"`
 	AllowRemoteConfig      bool   `json:"allowRemoteConfig"`
 	HubUpdateTokenSet      bool   `json:"hubUpdateTokenSet"`
@@ -41,6 +42,7 @@ type RolesView struct {
 
 // RolesSave carries updated independent role settings. Empty tokens preserve saved values.
 type RolesSave struct {
+	FirewallProfiles         int    `json:"firewallProfiles"`
 	AllowRemoteUpdate        bool   `json:"allowRemoteUpdate,omitempty"`
 	AllowRemoteConfig        bool   `json:"allowRemoteConfig,omitempty"`
 	HubUpdateToken           string `json:"hubUpdateToken,omitempty"`
@@ -86,6 +88,7 @@ type RolesRuntime struct {
 }
 
 type storedRoles struct {
+	FirewallProfiles  *int   `json:"firewallProfiles,omitempty"`
 	AllowRemoteUpdate bool   `json:"allowRemoteUpdate,omitempty"`
 	AllowRemoteConfig bool   `json:"allowRemoteConfig,omitempty"`
 	DisplayEnabled    *bool  `json:"displayEnabled,omitempty"`
@@ -236,7 +239,12 @@ func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 			address = "http://" + net.JoinHostPort(host, port)
 		}
 	}
+	profiles := 2 // NET_FW_PROFILE2_PRIVATE
+	if r.FirewallProfiles != nil {
+		profiles = *r.FirewallProfiles
+	}
 	return RolesView{
+		FirewallProfiles:       profiles,
 		AllowRemoteUpdate:      r.AllowRemoteUpdate,
 		AllowRemoteConfig:      r.AllowRemoteConfig,
 		HubUpdateTokenSet:      sec.HubUpdateToken != "",
@@ -321,6 +329,9 @@ func validListenAddress(value string) bool {
 }
 
 func validateRolesSave(req *RolesSave, current RolesView, displayURL string, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
+	if req.FirewallProfiles < 0 || req.FirewallProfiles > 7 {
+		fields["roles.firewallProfiles"] = "Choose valid network profiles."
+	}
 	ce := req.CollectorEnabled
 	cl := req.CollectLimits
 	sec := existing
@@ -409,6 +420,7 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 		NodeID:            current.NodeID,
 		NodeName:          strings.TrimSpace(req.NodeName),
 		HubEnabled:        req.HubEnabled,
+		FirewallProfiles:  &req.FirewallProfiles,
 		HubID:             current.HubID,
 		HubName:           strings.TrimSpace(req.HubName),
 		HubListen:         hubListen,

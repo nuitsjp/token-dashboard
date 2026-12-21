@@ -125,6 +125,7 @@ type connection struct {
 }
 
 type Service struct {
+	InvitePreview  bool
 	WriteClipboard func(string) bool
 	mu             sync.Mutex
 	path           string
@@ -682,6 +683,9 @@ func (s *Service) CopyConnectionString(local bool, address string, display bool)
 	s.mu.Unlock()
 	if err != nil {
 		return err
+	}
+	if s.InvitePreview {
+		return nil
 	}
 	var send, read string
 	if local && roles.HubEnabled && address == roles.HubAddress {

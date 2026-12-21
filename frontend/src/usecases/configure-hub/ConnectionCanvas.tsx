@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Badge, Button, Group, SegmentedControl, Text, TextInput } from '@mantine/core';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Alert, Badge, Button, Checkbox, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core';
 import type { RemoteConfigStatus, RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
-import { copyConnectionString } from '../../features/settings/queries';
+import { copyConnectionString, getHubAccess, testConnection } from '../../features/settings/queries';
 import { useConnection } from '../../features/analytics/queries';
 import { useRemoteConfig, useRemoteConfigStatus, useSaveRemoteConfig } from '../../features/remote-config/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
@@ -30,17 +31,28 @@ function TokenField({ label, isSet, value, error, onChange }: {
     onChange={event => onChange(event.currentTarget.value)} />;
 }
 
+function useHubAccess(enabled: boolean) {
+  return useQuery({ queryKey: ['hub-access'], queryFn: () => getHubAccess(false), enabled, staleTime: 5000 });
+}
+
+function addressOption(item: { address: string; adapter: string }) {
+  return { label: item.adapter + ' · ' + new URL(item.address).hostname, value: item.address };
+}
+
 function Invite({ draft, local = false }: { draft: Draft; local?: boolean }) {
   const { saved, connectionDirty } = draft;
   const roles = saved.roles;
-  const address = local ? roles?.hubAddress : roles?.upstreamUrl;
+  const [selected, setSelected] = useState('');
+  const access = useHubAccess(local && !!roles?.hubEnabled);
+  const choices = access.data?.addresses ?? [];
+  const address = local ? choices.find(item => item.address === selected)?.address ?? choices[0]?.address : roles?.upstreamUrl;
   const canRead = local ? roles?.hubReadTokenSet : saved.tokenSet && address === saved.url;
   const [display, setDisplay] = useState(true);
   const [result, setResult] = useState('');
   const [copying, setCopying] = useState(false);
   const hint = connectionDirty ? 'Save changes before inviting a device.'
     : !local && !roles?.upstreamTokenSet ? 'A saved send token is required to invite a device.'
-    : !address ? 'Use a listen address reachable from another device.' : '';
+    : local && access.isLoading ? 'Checking addresses…' : !address ? 'Use a listen address reachable from another device.' : '';
   async function copy() {
     if (!address) return;
     setCopying(true);
@@ -56,6 +68,10 @@ function Invite({ draft, local = false }: { draft: Draft; local?: boolean }) {
   return <div className={styles.connection}>
     <b>Invite another device</b>
     {hint ? <small>{hint}</small> : <>
+      {local && <NativeSelect label="Connection address" disabled={copying} value={address}
+        onChange={event => { setSelected(event.currentTarget.value); setResult(''); }}
+        data={[...choices.filter(item => !item.virtual).map(addressOption),
+          ...(choices.some(item => item.virtual) ? [{ group: 'Other network addresses', items: choices.filter(item => item.virtual).map(addressOption) }] : [])]} />}
       <small className={styles.destination}>{address}</small>
       {canRead ? <SegmentedControl fullWidth size="xs" aria-label="Device access" disabled={copying}
         data={['Upload only', 'Upload & display']} value={display ? 'Upload & display' : 'Upload only'}
@@ -81,6 +97,16 @@ function Credentials({ draft }: { draft: Draft }) {
   </>;
 }
 
+function ConnectionTest({ info }: { info: NonNullable<ReturnType<typeof parseConnectionString>> }) {
+  const test = useMutation({ mutationFn: () => testConnection(info.address, info.send, info.read ?? '') });
+  return <>
+    <Button variant="light" loading={test.isPending} onClick={() => test.mutate()}>Test connection</Button>
+    {(test.data || test.isError) && <Text size="sm" role="status" c={test.data === 'Connected' ? 'teal.3' : 'orange.3'}>
+      {test.data ?? 'Connection failed'}
+    </Text>}
+  </>;
+}
+
 function Upstream({ draft, name }: { draft: Draft; name: string }) {
   const [connecting, setConnecting] = useState(false);
   const [text, setText] = useState('');
@@ -103,6 +129,7 @@ function Upstream({ draft, name }: { draft: Draft; name: string }) {
       {info && <div className={styles.review}>
         <b>{info.address}</b><span>{info.read ? 'Upload & display' : 'Upload only'}</span>
       </div>}
+      {info && <ConnectionTest key={text} info={info} />}
       <div className={styles.actions}>
         <Button variant="subtle" onClick={close}>Cancel</Button>
         <Button disabled={!info} onClick={() => {
@@ -161,6 +188,7 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, displayEnabled: display,
     canReadUpstream: canRead, fields, saved } = draft;
   const remote = draft.source === 'Hub';
+  const access = useHubAccess(host && !!saved.roles?.hubEnabled);
   const canDisplay = remote || host || (send ? canRead : collect);
   const description = remote || (!host && send) ? upstream : host ? 'This Hub' : 'Local Collector';
   const hubError = Object.keys(fields).some(key => key.startsWith('roles.hub'));
@@ -177,6 +205,22 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
       <SwitchButton role="switch" label="Hub" checked={host ? 'true' : 'false'}
         onClick={() => draft.setHubEnabled(!host)} />
     </label>
+    {host && <div className={styles.connection}>
+      <TextInput label="Listen address" placeholder="0.0.0.0:17321" value={draft.hubListen} error={fields['roles.hubListen']}
+        onChange={event => draft.setHubListen(event.currentTarget.value)} />
+      <b>Windows Firewall</b>
+      <Group gap="sm">
+        {([['Private', 2], ['Domain', 1], ['Public', 4]] as const).map(([name, mask]) =>
+          <Checkbox key={name} size="xs" label={name} checked={!!(draft.profiles & mask)}
+            onChange={() => draft.setProfiles(draft.profiles ^ mask)} />)}
+      </Group>
+      <small>Allow inbound TCP on the selected networks. Changes may require administrator approval.</small>
+      {saved.roles?.hubEnabled && <small role="status">Firewall · {draft.firewall.isPending ? 'Updating…' : access.data?.state ?? (access.isLoading ? 'Checking…' : 'Unavailable')}</small>}
+      {saved.roles?.hubEnabled && access.data?.broader &&
+        <Text size="xs" c="orange.3">An existing rule allows broader access. Review it in Windows Firewall.</Text>}
+    </div>}
+    {!host && !saved.roles?.hubEnabled && draft.firewall.data?.state === 'Removal pending' &&
+      <Button variant="light" onClick={() => draft.firewall.mutate()}>Retry firewall removal</Button>}
     <div className={styles.connection}>
       <label className={styles.toggle}>
         <span>Usage upload<small>{collect || host ? 'Send usage to an upstream Hub.' : 'Enable Collector or Hub first.'}</small></span>
@@ -205,8 +249,6 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
       <summary>Advanced settings</summary>
       <TextInput label="Hub name" description="Leave blank to use the node name." value={draft.hubName}
         placeholder={title} error={fields['roles.hubName']} onChange={event => draft.setHubName(event.currentTarget.value)} />
-      <TextInput label="Listen address" placeholder="127.0.0.1:17321" value={draft.hubListen} error={fields['roles.hubListen']}
-        onChange={event => draft.setHubListen(event.currentTarget.value)} />
       <TokenField label="Hub ingest token" isSet={saved.roles?.hubIngestTokenSet}
         value={draft.hubIngestToken} error={fields['roles.hubIngestToken']} onChange={draft.setHubIngestToken} />
       <TokenField label="Hub read token" isSet={saved.roles?.hubReadTokenSet}
