@@ -119,7 +119,7 @@ test('起動時に取得した新版で、確認後に更新して再起動す�
       expect(shortcutID()).toBe(appID);
       expect(runKey()).toBe(`"${installedExe}"`);
 
-      launch(installedExe, env);
+      // A second launch would open the window and mask a silent restart.
       const window = windowState(appProcesses(installedExe)[0]);
       expect(window.title).toBe('Token Dashboard v0.2.0');
       expect(window.names.filter(name => name === 'Dashboard').length).toBeGreaterThanOrEqual(2);
