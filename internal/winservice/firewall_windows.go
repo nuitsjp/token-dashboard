@@ -41,6 +41,11 @@ func (l Local) firewall(req firewallRequest, write bool) (firewallState, error) 
 	if err != nil {
 		return state, err
 	}
+	// Windows may report an 8.3 name, while the firewall stores a long path.
+	desktop, err = filepath.EvalSymlinks(desktop)
+	if err != nil {
+		return state, err
+	}
 	service, err := l.Executable()
 	if err != nil {
 		return state, err

@@ -34,19 +34,24 @@ $needed = $wanted -and ($covered -band $profiles) -ne $profiles
 $matchesRule = $owned -and $owned.ApplicationName -eq $program -and $owned.Enabled -and $owned.Direction -eq 1 -and $owned.Action -eq 1 -and $owned.Protocol -eq 6 -and $owned.LocalPorts -eq [string]$port -and $owned.Profiles -eq $profiles
 $change = if ($needed) { !$matchesRule } else { $null -ne $owned }
 if ($change -and $env:TD_FW_WRITE -eq 'true') {
-    if ($owned) { $rules.Remove($name) }
+    if ($owned) {
+        Remove-NetFirewallRule -Name $name -PolicyStore PersistentStore -Confirm:$false
+    }
     if ($needed) {
-        $rule = New-Object -ComObject HNetCfg.FWRule
-        $rule.Name = $name
-        $rule.Description = $marker
-        $rule.ApplicationName = $program
-        $rule.Protocol = 6
-        $rule.LocalPorts = [string]$port
-        $rule.Profiles = $profiles
-        $rule.Direction = 1
-        $rule.Action = 1
-        $rule.Enabled = $true
-        $rules.Add($rule)
+        $params = @{
+            Name = $name
+            DisplayName = $name
+            Description = $marker
+            Program = $program
+            Protocol = 'TCP'
+            LocalPort = $port
+            Profile = $profiles
+            Direction = 'Inbound'
+            Action = 'Allow'
+            Enabled = 'True'
+            PolicyStore = 'PersistentStore'
+        }
+        New-NetFirewallRule @params | Out-Null
     }
 }
 $state = if ($change -and !$needed) { 'Removal pending' }
