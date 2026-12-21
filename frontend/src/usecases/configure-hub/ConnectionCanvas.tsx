@@ -110,6 +110,7 @@ function ConnectionTest({ info }: { info: NonNullable<ReturnType<typeof parseCon
 function Upstream({ draft, name }: { draft: Draft; name: string }) {
   const [connecting, setConnecting] = useState(false);
   const [text, setText] = useState('');
+  const [revision, setRevision] = useState(0);
   const info = parseConnectionString(text.trim());
   const configured = !!draft.saved.roles?.upstreamTokenSet;
   const fields = draft.fields;
@@ -124,12 +125,12 @@ function Upstream({ draft, name }: { draft: Draft; name: string }) {
     </div>}
     {connecting ? <>
       <TextInput type="password" autoComplete="off" label="Connection string" placeholder="Paste a connection string"
-        value={text} onChange={event => setText(event.currentTarget.value)}
+        value={text} onChange={event => { setText(event.currentTarget.value); setRevision(value => value + 1); }}
         error={text && !info ? 'Enter a valid Hub connection string.' : undefined} />
       {info && <div className={styles.review}>
         <b>{info.address}</b><span>{info.read ? 'Upload & display' : 'Upload only'}</span>
       </div>}
-      {info && <ConnectionTest key={text} info={info} />}
+      {info && <ConnectionTest key={revision} info={info} />}
       <div className={styles.actions}>
         <Button variant="subtle" onClick={close}>Cancel</Button>
         <Button disabled={!info} onClick={() => {
@@ -219,8 +220,12 @@ function LocalSettings({ draft, title, upstream }: { draft: Draft; title: string
       {saved.roles?.hubEnabled && access.data?.broader &&
         <Text size="xs" c="orange.3">An existing rule allows broader access. Review it in Windows Firewall.</Text>}
     </div>}
-    {!host && !saved.roles?.hubEnabled && draft.firewall.data?.state === 'Removal pending' &&
-      <Button variant="light" onClick={() => draft.firewall.mutate()}>Retry firewall removal</Button>}
+    {!host && !saved.roles?.hubEnabled && (draft.firewall.isError ||
+      draft.firewall.data?.state === 'Removal pending' || draft.firewall.data?.state === 'Unavailable') &&
+      <div className={styles.connection}>
+        <Text size="xs" c="orange.3">Could not confirm firewall rule removal.</Text>
+        <Button variant="light" onClick={() => draft.firewall.mutate()}>Retry firewall removal</Button>
+      </div>}
     <div className={styles.connection}>
       <label className={styles.toggle}>
         <span>Usage upload<small>{collect || host ? 'Send usage to an upstream Hub.' : 'Enable Collector or Hub first.'}</small></span>

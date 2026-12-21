@@ -164,7 +164,6 @@ func run() error {
 		emit("settings:changed", nil)
 	})
 	settingsService := settings.New(filepath.Join(dir, "settings.json"), cfg.ID, deviceMonitor.List, logger)
-	settingsService.InvitePreview = serverMode && os.Getenv("WAILS_INVITE_PREVIEW") == "1"
 	info := desktop.Info{Name: cfg.Name, Version: cfg.Version, AppID: cfg.ID, Server: serverMode, UpdateConfigured: cfg.UpdateSource != "" && cfg.UpdatePublicKey != "", DiagnosticsAvailable: diagnosticsAvailable}
 	if serverMode && os.Getenv("WAILS_UI_MOCK") == "1" {
 		info.UIMock = true
@@ -474,6 +473,9 @@ func run() error {
 	app = application.New(options)
 	if !serverMode {
 		settingsService.WriteClipboard = app.Clipboard.SetText
+	} else if shortIntervals() {
+		// E2E servers must never write test credentials to the user's clipboard.
+		settingsService.WriteClipboard = func(string) bool { return true }
 	}
 	sink := func(display.Frame) {}
 	if !serverMode {

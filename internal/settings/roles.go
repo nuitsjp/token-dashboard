@@ -22,7 +22,6 @@ type RolesView struct {
 	AllowRemoteConfig      bool   `json:"allowRemoteConfig"`
 	HubUpdateTokenSet      bool   `json:"hubUpdateTokenSet"`
 	UpstreamUpdateTokenSet bool   `json:"upstreamUpdateTokenSet"`
-	HubAddress             string `json:"hubAddress,omitempty"`
 	DisplayEnabled         bool   `json:"displayEnabled"`
 	CollectorEnabled       bool   `json:"collectorEnabled"`
 	CollectLimits          bool   `json:"collectLimits"`
@@ -228,17 +227,6 @@ func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 	if hubListen == "" {
 		hubListen = "0.0.0.0:17321"
 	}
-	var address string
-	if r.HubEnabled {
-		host, port, _ := net.SplitHostPort(hubListen)
-		ip := net.ParseIP(host)
-		if host == "" || ip.IsUnspecified() {
-			host, _ = os.Hostname()
-		}
-		if host != "" && !ip.IsLoopback() && !strings.EqualFold(host, "localhost") && port != "0" {
-			address = "http://" + net.JoinHostPort(host, port)
-		}
-	}
 	profiles := 2 // NET_FW_PROFILE2_PRIVATE
 	if r.FirewallProfiles != nil {
 		profiles = *r.FirewallProfiles
@@ -249,7 +237,6 @@ func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 		AllowRemoteConfig:      r.AllowRemoteConfig,
 		HubUpdateTokenSet:      sec.HubUpdateToken != "",
 		UpstreamUpdateTokenSet: sec.UpstreamUpdateToken != "",
-		HubAddress:             address,
 		DisplayEnabled:         displayEnabled,
 		CollectorEnabled:       collectorEnabled,
 		CollectLimits:          collectLimits,

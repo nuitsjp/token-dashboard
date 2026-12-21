@@ -58,7 +58,10 @@ function useDraft(saved: View) {
   const client = useQueryClient();
   const firewall = useMutation({
     mutationFn: () => getHubAccess(true),
-    onSuccess: access => { client.setQueryData(['hub-access'], access); },
+    onSuccess: async access => {
+      await client.cancelQueries({ queryKey: ['hub-access'] });
+      client.setQueryData(['hub-access'], access);
+    },
   });
   const [hubIngestToken, setHubIngestToken] = useState('');
   const [hubReadToken, setHubReadToken] = useState('');

@@ -66,7 +66,7 @@
 <a id="execution"></a>
 ## 5. 実行・切り替え・検証手順
 
-招待操作のモックは検証用サーバーで `$env:WAILS_INVITE_PREVIEW="1"`、`$env:WAILS_DATA_DIR=(New-Item -Force -ItemType Directory .test-data/invite).FullName`、`$env:WAILS_SERVER_PORT="34221"` を設定し、`node scripts/run.mjs server` で起動する。`http://127.0.0.1:34221/#/connection` で Hub を保存し、`home-pc` と Tailscale の選択、コピー結果、テスト結果を確認する。待ち受けには他のサービスと重ならないループバックポートを使う。Ctrl+C で停止し、`Remove-Item Env:WAILS_INVITE_PREVIEW` 後に再起動すると固定応答を使わない。
+Hub への招待で使う Windows ファイアウォールの規則とクリップボードはデスクトップ版で確認します。検証用サーバーの E2E では OS のクリップボードを変更せず、接続文字列の内容と権限は `internal/settings` のテストで確認します。
 
 ### USB Display を確認する
 

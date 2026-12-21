@@ -125,7 +125,7 @@ type connection struct {
 }
 
 type Service struct {
-	InvitePreview  bool
+	Firewall       func(port uint16, profiles int, apply bool) (string, bool)
 	WriteClipboard func(string) bool
 	mu             sync.Mutex
 	path           string
@@ -684,11 +684,8 @@ func (s *Service) CopyConnectionString(local bool, address string, display bool)
 	if err != nil {
 		return err
 	}
-	if s.InvitePreview {
-		return nil
-	}
 	var send, read string
-	if local && roles.HubEnabled && address == roles.HubAddress {
+	if local && roles.HubEnabled && slices.ContainsFunc(inviteAddresses(roles.HubListen), func(a HubAddress) bool { return a.Address == address }) {
 		send, read = sec.HubIngestToken, sec.HubReadToken
 	} else if !local && roles.UpstreamEnabled && address == sec.UpstreamURL {
 		send = sec.UpstreamToken
