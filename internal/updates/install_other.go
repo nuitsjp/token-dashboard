@@ -4,6 +4,6 @@ package updates
 
 import "errors"
 
-func LaunchInstaller(string) error {
+func LaunchInstaller(string, bool) error {
 	return errors.New("installer execution requires a Windows desktop build")
 }

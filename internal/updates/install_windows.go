@@ -8,10 +8,14 @@ import (
 	"strconv"
 )
 
-func LaunchInstaller(path string) error {
+func LaunchInstaller(path string, showMain bool) error {
+	restart := "/RESTART=1"
+	if showMain {
+		restart = "/RESTART=show"
+	}
 	// No shell or user-controlled command string. The NSIS script waits for
 	// this exact PID and aborts rather than killing it on timeout.
-	cmd := exec.Command(path, "/S", "/UPDATEPID="+strconv.Itoa(os.Getpid()), "/RESTART=1")
+	cmd := exec.Command(path, "/S", "/UPDATEPID="+strconv.Itoa(os.Getpid()), restart)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

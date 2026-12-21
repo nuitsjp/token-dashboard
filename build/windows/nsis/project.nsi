@@ -182,16 +182,19 @@ done:
 SectionEnd
 
 Function LaunchApp
-  ; The app shows its window once, for the first use.
   Exec '"$INSTDIR\${APP_EXE}" --show'
 FunctionEnd
 
 Function .onInstSuccess
-  ${If} $Restart == "1"
+  ${If} $Restart == "show"
+    Call LaunchApp
+  ${ElseIf} $Restart == "1"
     Exec '"$INSTDIR\${APP_EXE}"'
-    ${If} ${Errors}
-      MessageBox MB_ICONEXCLAMATION "更新は完了しましたが再起動できません。スタートメニューから起動してください。"
-    ${EndIf}
+  ${Else}
+    Return
+  ${EndIf}
+  ${If} ${Errors}
+    MessageBox MB_ICONEXCLAMATION "更新は完了しましたが再起動できません。スタートメニューから起動してください。"
   ${EndIf}
 FunctionEnd
 Function .onGUIEnd

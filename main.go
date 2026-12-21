@@ -181,7 +181,16 @@ func run() error {
 		if status, ok := data.(updates.Status); ok && refreshUpdateMenu != nil {
 			refreshUpdateMenu(status)
 		}
-	}, updates.LaunchInstaller, controls.ApproveQuit)
+	}, func(path string) error {
+		// Sample the main window at handoff, including for remote updates.
+		showMain := application.InvokeSyncWithResult(func() bool {
+			windowMu.Lock()
+			w := window
+			windowMu.Unlock()
+			return w != nil && w.IsVisible() && !w.IsMinimised()
+		})
+		return updates.LaunchInstaller(path, showMain)
+	}, controls.ApproveQuit)
 	var quitAfterUpdate func()
 	if updateConfig.Enabled {
 		quitAfterUpdate = func() { app.Quit() }
