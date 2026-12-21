@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FrameRequest, ThemeData } from '../../../../bindings/token-monitor-turzx/internal/display/models';
 import type { View } from '../../../../bindings/token-monitor-turzx/internal/settings/models';
+import { requireDisplay } from '../../support/displays';
 import { startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { localHome } from '../../support/local';
@@ -47,6 +48,7 @@ function stats(remaining = 20) {
 }
 
 test('3.5インチのスタイル、サービス別巡回、スキップと保存を維持する', async ({ page, context }) => {
+  requireDisplay('3.5');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-services-e2e-'));
   const settingsFile = join(dataDir, 'settings.json');
@@ -266,7 +268,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       expect(frame!.data.service!.provider).toBe('Claude');
       await setPageInterval(5);
       const overflowPage = frame!.data.service!.key;
-      await expect.poll(() => frame?.data.service?.key, { timeout: 4_000 }).not.toBe(overflowPage);
+      await expect.poll(() => frame?.data.service?.key, { timeout: 4_000, intervals: [100] }).not.toBe(overflowPage);
       expect(frame!.data.service!.provider).toBe('Claude');
       for (const id of ['Codex', 'Copilot', 'antigravity-cli']) {
         await page.getByRole('switch', { name: `Show ${id}`, exact: true }).click();

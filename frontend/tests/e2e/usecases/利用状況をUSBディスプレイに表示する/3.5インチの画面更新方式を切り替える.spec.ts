@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { localHome } from '../../support/local';
 
@@ -16,6 +17,7 @@ type SavedPresentation = {
 type SavedSettings = { source: string; displayID: string; displayName: string; limitStyle: string; presentation: SavedPresentation };
 
 test('3.5インチの更新方式を保存し、再起動後も復元する', async ({ page, context }) => {
+  requireDisplay('3.5');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-blank-update-e2e-'));
   const settingsFile = join(dataDir, settingsFileName);

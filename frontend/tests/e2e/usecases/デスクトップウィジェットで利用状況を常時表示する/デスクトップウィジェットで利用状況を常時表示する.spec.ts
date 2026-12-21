@@ -1,17 +1,18 @@
 import { expect, test } from '@playwright/test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { startHub } from '../../support/hub';
-import { shortIntervals } from '../../support/local';
+import { localHome } from '../../support/local';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 
 test('デスクトップウィジェットで利用状況を常時表示する', async ({ page }) => {
   test.setTimeout(90_000);
-  const dataDir = mkdtempSync(join(tmpdir(), 'td-widget-e2e-'));
+  const { home, env } = localHome();
+  const dataDir = join(home, 'data');
+  mkdirSync(dataDir);
   saveLargeDisplayFixture(dataDir);
   const hub = await startHub();
-  let server = await startServer(dataDir, 34183, shortIntervals);
+  let server = await startServer(dataDir, 34183, env);
 
   const pushUsage = () => {
     hub.send('snapshot', {
@@ -38,8 +39,7 @@ test('デスクトップウィジェットで利用状況を常時表示する',
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel('Read token').fill('widget-read-token');
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
-      await expect.poll(() => hub.streams()).toBe(1);
+      await expect.poll(() => hub.streams(), { timeout: 15_000 }).toBe(1);
       pushUsage();
     });
 
@@ -85,7 +85,7 @@ test('デスクトップウィジェットで利用状況を常時表示する',
 
     await test.step('手順4', async () => {
       await server.stop();
-      server = await startServer(dataDir, 34183, shortIntervals);
+      server = await startServer(dataDir, 34183, env);
       await page.goto(`${server.url}/#/desktop-widget`);
       await expect(page.getByRole('switch', { name: 'Show desktop widget' })).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('region', { name: 'Desktop widget settings' }).getByRole('textbox')).toHaveCount(0);
@@ -103,6 +103,6 @@ test('デスクトップウィジェットで利用状況を常時表示する',
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

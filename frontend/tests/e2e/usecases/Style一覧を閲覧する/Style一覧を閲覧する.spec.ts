@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
@@ -88,6 +89,7 @@ async function cards(page: Page) {
 }
 
 test('定義された表示スタイルを、現在の表示を変えずに見比べる', async ({ page }) => {
+  requireDisplay('9.2');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-styles-e2e-'));
   saveLargeDisplayFixture(dataDir);

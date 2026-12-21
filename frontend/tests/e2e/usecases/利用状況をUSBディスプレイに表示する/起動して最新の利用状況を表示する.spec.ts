@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openDisplay, requireDisplay } from '../../support/displays';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 import { startHub } from '../../support/hub';
 import { shortIntervals } from '../../support/local';
@@ -63,10 +64,7 @@ async function preview(page: Page) {
 }
 
 async function openApp(page: Page, url: string) {
-  await Promise.all([
-    page.waitForEvent('console', { predicate: message => message.text() === '[Wails] Event WebSocket connected' }),
-    page.goto(url),
-  ]);
+  await openDisplay(page, url);
   await expect(page.getByRole('img', { name: 'Display preview' })).toBeVisible({ timeout: 20_000 });
 }
 
@@ -105,6 +103,7 @@ async function inked(page: Page, src: string, area: readonly [number, number, nu
 }
 
 test('起動して、Hub の最新の利用状況をゲージでプレビューに表示し続ける', async ({ page, context }) => {
+  requireDisplay('9.2');
   test.setTimeout(180_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'turzx-usage-e2e-'));
   saveLargeDisplayFixture(dataDir);

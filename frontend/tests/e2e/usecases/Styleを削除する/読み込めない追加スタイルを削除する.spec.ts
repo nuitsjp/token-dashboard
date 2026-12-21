@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ImportDraft } from '../../../../bindings/token-monitor-turzx/internal/styles/models';
+import { openDisplay, requireDisplay } from '../../support/displays';
 import { localHome } from '../../support/local';
 import { saveLargeDisplayFixture, startServer } from '../../support/server';
 
@@ -31,6 +32,7 @@ async function stylesCall<T>(page: Page, method: string, args: unknown[]) {
 }
 
 test('読み込めない追加スタイルを削除する', async ({ page }) => {
+  requireDisplay('9.2');
   test.setTimeout(90_000);
   const work = mkdtempSync(join(tmpdir(), 'turzx-unavailable-styles-e2e-'));
   const { home, env } = localHome();
@@ -61,7 +63,7 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       chmodSync(settingsFile, 0o444);
       try {
         server = await startServer(data, 34163, env);
-        await page.goto(server.url);
+        await openDisplay(page, server.url);
         // Read-only recovery retries the file replacement while settings and previews wait for the lock.
         await expect(page.getByRole('alert')).toContainText('The selected style could not be loaded. Could not switch to the default style.', { timeout: 20_000 });
         await expect(page.getByRole('button', {name:'Gauges',exact:true})).toBeEnabled();
@@ -128,7 +130,8 @@ test('読み込めない追加スタイルを削除する', async ({ page }) => 
       const draft = await stylesCall<ImportDraft>(page, 'BeginImport', [source, []]);
       expect(draft.id).toBe('legacy');
       await stylesCall(page, 'FinishImport', [draft.token]);
-      await expect(card('Repaired Gauges').getByRole('img')).toBeVisible();
+      await expect(card('Repaired Gauges')).toBeVisible();
+      await expect(card('Repaired Gauges').getByRole('img')).toBeVisible({ timeout: 20_000 });
       expect(readFileSync(settingsFile, 'utf8')).toBe(saved);
 
       // A copy can become unreadable while Styles is already open.

@@ -102,8 +102,18 @@ func DeviceCounts(dataDir string, now time.Time) (online, total int, err error) 
 // HubID returns the Hub's identifier.
 func (s *Store) HubID() string { return s.hubID }
 
-// SetHost configures the identity of this process before serving or forwarding.
-func (s *Store) SetHost(host Host) { s.host = host }
+func (s *Store) SetHost(host Host) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.host = host
+}
+
+// Host reads the current identity without copying the usage history.
+func (s *Store) Host() Host {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.host
+}
 
 // Snapshot returns a full copy of all stored nodes and merged limits.
 func (s *Store) Snapshot() StreamSnapshot {

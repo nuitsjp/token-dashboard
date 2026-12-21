@@ -14,15 +14,15 @@ import (
 )
 
 const (
-	Path         = "/api/v1/ws"
-	UpdateHeader = "X-Update-Authorization"
-	IngestHeader = "X-Ingest-Authorization"
-	ReadHeader   = "Authorization"
-	Ready        = "session.ready"
-	Push         = "usage.push"
-	Result       = "usage.result"
-	Snapshot     = "usage.snapshot"
-	Update       = "usage.update"
+	Path                 = "/api/v1/ws"
+	UpdateHeader         = "X-Update-Authorization"
+	IngestHeader         = "X-Ingest-Authorization"
+	ReadHeader           = "Authorization"
+	Ready                = "session.ready"
+	Push                 = "usage.push"
+	Result               = "usage.result"
+	Snapshot             = "usage.snapshot"
+	Update               = "usage.update"
 	Heartbeat            = 30 * time.Second
 	Timeout              = 15 * time.Second
 	TransferTimeout      = 2 * time.Minute
@@ -51,6 +51,19 @@ type Permissions struct {
 	Read    bool `json:"read"`
 	Devices bool `json:"devices,omitempty"`
 	Manage  bool `json:"manage,omitempty"`
+}
+
+// HubIdentity is available to authenticated senders without a usage subscription.
+type HubIdentity struct {
+	HubID    string `json:"hubId"`
+	HubName  string `json:"hubName"`
+	NodeName string `json:"nodeName"`
+	Version  string `json:"version"`
+}
+
+type SessionReady struct {
+	Permissions
+	Hub *HubIdentity `json:"hub,omitempty"`
 }
 
 type Receipt struct {
