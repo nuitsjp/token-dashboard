@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
@@ -15,17 +14,6 @@ const agentBin = join(root, 'bin', 'token-dashboard-agent' + (windows ? '.exe' :
 const ingest = 'remote-cfg-e2e-ingest';
 const read = 'remote-cfg-e2e-read';
 const admin = 'remote-cfg-e2e-admin';
-
-function freePort(): Promise<number> {
-  return new Promise((accept, reject) => {
-    const s = createServer();
-    s.on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const addr = s.address();
-      s.close(() => addr && typeof addr !== 'string' ? accept(addr.port) : reject(new Error('no port')));
-    });
-  });
-}
 
 async function wailsCall<T>(baseUrl: string, methodName: string, args: unknown[] = []): Promise<T> {
   const res = await fetch(baseUrl + '/wails/runtime', {
@@ -76,10 +64,9 @@ test('接続中の他端末の設定をHub経由で編集する', async ({ page 
   const pc3Dir = join(work, 'pc3');
   mkdirSync(hubDir);
 
-  const hubPort = await freePort();
-  const pc1Port = await freePort();
-  const pc2Port = await freePort();
-  const pc3Port = await freePort();
+  // Use the suite's dedicated ports. Windows can reuse a released ephemeral port
+  // for outgoing connections while the other three processes are starting.
+  const hubPort = 34185;
   const hubUrl = `http://127.0.0.1:${hubPort}`;
   const agentConfigPath = join(hubDir, 'agent.json');
 
@@ -116,11 +103,14 @@ test('接続中の他端末の設定をHub経由で編集する', async ({ page 
     },
   });
 
-  const pc1 = await startServer(pc1Dir, pc1Port, env);
-  const pc2 = await startServer(pc2Dir, pc2Port, env);
-  const pc3 = await startServer(pc3Dir, pc3Port, env);
-
+  const servers: Awaited<ReturnType<typeof startServer>>[] = [];
   try {
+    const pc1 = await startServer(pc1Dir, 34186, env);
+    servers.push(pc1);
+    const pc2 = await startServer(pc2Dir, 34187, env);
+    servers.push(pc2);
+    const pc3 = await startServer(pc3Dir, 34188, env);
+    servers.push(pc3);
     await expect.poll(() => fetch(hubUrl + '/healthz').then(r => r.ok, () => false), { timeout: 15_000 }).toBe(true);
 
     async function configure(baseUrl: string, nodeName: string, opts: { allowConfig?: boolean; adminToken?: string }) {
@@ -235,9 +225,7 @@ test('接続中の他端末の設定をHub経由で編集する', async ({ page 
       await expect(remotePanel.getByText('Management token required', { exact: true })).toBeVisible();
     });
   } finally {
-    await pc1.stop();
-    await pc2.stop();
-    await pc3.stop();
+    await Promise.all(servers.map(server => server.stop()));
     stopProc(agent);
     for (const dir of [work, home]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
