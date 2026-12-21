@@ -33,6 +33,16 @@ function prepareSource() {
 
 export function buildTokscale(arch, test = false) {
   const triple = (arch === 'amd64' ? 'x86_64' : 'aarch64') + '-pc-windows-msvc';
+  const binary = resolve(cargoTarget, triple, 'release/tokscale.exe');
+  if (!test && process.env.TOKSCALE_CACHE_HIT === 'true' && existsSync(binary)) {
+    console.log('Reusing cached tokscale.exe');
+  } else {
+    compile(triple, test);
+  }
+  if (!test) stage(binary);
+}
+
+function compile(triple, test) {
   const args = ['--locked', '-p', 'tokscale-cli', '--bin', 'tokscale'];
   execFileSync('cargo', test
     ? ['test', ...args, '--', 'antigravity::', 'commands::usage::tests::']
@@ -49,8 +59,9 @@ export function buildTokscale(arch, test = false) {
     },
     stdio: 'inherit',
   });
-  if (test) return;
-  const binary = resolve(cargoTarget, triple, 'release/tokscale.exe');
+}
+
+function stage(binary) {
   const dest = resolve('bin/tokscale.exe');
   // A running desktop collector may start the CLI during this build.
   if (existsSync(dest) && readFileSync(binary).equals(readFileSync(dest))) return;

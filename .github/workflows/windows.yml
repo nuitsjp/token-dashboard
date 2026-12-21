@@ -106,23 +106,30 @@ jobs:
           key: wails-cli-${{ runner.os }}-${{ hashFiles(format('{0}/go.mod', matrix.directory)) }}
       - uses: actions/cache@v4
         if: matrix.directory == '.'
+        id: resvg
         with:
           path: native/resvg/target
-          key: resvg-${{ runner.os }}-${{ hashFiles('native/resvg/Cargo.lock') }}
+          key: resvg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resvg/Cargo.*', 'native/resvg/src/**') }}
           restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
+        env:
+          RESVG_CACHE_HIT: ${{ steps.resvg.outputs.cache-hit }}
         run: node scripts/run.mjs setup
       - name: Cache the Windows tokscale build
         if: matrix.directory == '.'
         uses: actions/cache@v4
+        id: tokscale
         with:
           path: native/tokscale/target/cargo
-          key: tokscale-${{ runner.os }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/antigravity.patch', 'native/tokscale/windows_hub.rs') }}
+          key: tokscale-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/*.patch', 'native/tokscale/windows_hub.rs') }}
+          restore-keys: tokscale-${{ runner.os }}-
       - name: Browser
         working-directory: ${{ matrix.directory }}/frontend
         run: npx playwright install --only-shell chromium
       # The desktop build reuses the frontend that verify built for the E2E server.
       - name: Verify and build
+        env:
+          TOKSCALE_CACHE_HIT: ${{ steps.tokscale.outputs.cache-hit }}
         run: node scripts/run.mjs ci
       - name: Windows service and tray E2E
         if: matrix.directory == '.'

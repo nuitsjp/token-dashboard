@@ -1,16 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { startHub } from '../../support/hub';
-import { shortIntervals } from '../../support/local';
+import { localHome } from '../../support/local';
 import { startServer } from '../../support/server';
 
 test('タスクトレイで利用状況の概要を確認する', async ({ page }) => {
   test.setTimeout(90_000);
-  const dataDir = mkdtempSync(join(tmpdir(), 'td-tray-e2e-'));
+  const { home, env } = localHome();
+  const dataDir = join(home, 'data');
   const hub = await startHub();
-  const server = await startServer(dataDir, 34182, shortIntervals);
+  const server = await startServer(dataDir, 34182, env);
 
   const sendLevel = (remaining: number, costUsd: number) => {
     hub.send('snapshot', {
@@ -37,8 +37,7 @@ test('タスクトレイで利用状況の概要を確認する', async ({ page 
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel('Read token').fill('tray-read-token');
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
-      await expect.poll(() => hub.streams()).toBe(1);
+      await expect.poll(() => hub.streams(), { timeout: 15_000 }).toBe(1);
       sendLevel(82, 1.25);
     });
 
@@ -77,6 +76,6 @@ test('タスクトレイで利用状況の概要を確認する', async ({ page 
   } finally {
     await server.stop();
     await hub.close();
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

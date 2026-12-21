@@ -12,7 +12,7 @@ export default defineConfig({
     '**/利用状況の取得元と表示先を設定する/ローカルを取得元にして表示先を保存する.spec.ts',
   ] : [],
   use: {
-    baseURL: 'http://127.0.0.1:34115', ...devices['Desktop Chrome'], headless: true, trace: 'retain-on-failure',
+    baseURL: 'http://127.0.0.1:34115', ...devices['Desktop Chrome'], headless: true, trace: { mode: 'retain-on-failure', screenshots: false },
     launchOptions: {
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       ignoreDefaultArgs: process.env.PLAYWRIGHT_IGNORE_DISABLE_EXTENSIONS === '1' ? ['--disable-extensions'] : undefined,

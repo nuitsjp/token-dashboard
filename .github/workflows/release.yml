@@ -25,25 +25,34 @@ jobs:
         with:
           python-version: '3.x'
       - uses: actions/cache@v4
+        id: resvg
         with:
           path: native/resvg/target
-          key: resvg-${{ runner.os }}-${{ hashFiles('native/resvg/Cargo.lock') }}
+          key: resvg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resvg/Cargo.*', 'native/resvg/src/**') }}
           restore-keys: resvg-${{ runner.os }}-
       - name: Dependencies and generated sources
+        env:
+          RESVG_CACHE_HIT: ${{ steps.resvg.outputs.cache-hit }}
         run: node scripts/run.mjs setup
       - name: Restore the Windows tokscale build
         uses: actions/cache/restore@v4
+        id: tokscale
         with:
           path: native/tokscale/target/cargo
-          key: tokscale-${{ runner.os }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/antigravity.patch', 'native/tokscale/windows_hub.rs') }}
+          key: tokscale-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/tokscale/build.mjs', 'native/tokscale/*.patch', 'native/tokscale/windows_hub.rs') }}
+          restore-keys: tokscale-${{ runner.os }}-
       - name: Browser
         working-directory: frontend
         run: npx playwright install --only-shell chromium
       - name: Verify
+        env:
+          TOKSCALE_CACHE_HIT: ${{ steps.tokscale.outputs.cache-hit }}
         run: node scripts/run.mjs verify
       - name: NSIS
         run: choco install nsis --yes --no-progress
       - name: Installer
+        env:
+          TOKSCALE_CACHE_HIT: ${{ steps.tokscale.outputs.cache-hit }}
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
