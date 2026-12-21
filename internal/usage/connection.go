@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/hubwire"
 )
 
 // ConnectionDevice carries only the values the routing diagram displays.
@@ -21,6 +22,7 @@ type ConnectionDevice struct {
 // Connection describes the running routes, not the settings being edited.
 // An absent result means that the operation has not completed yet.
 type Connection struct {
+	Upstream         *hubwire.HubIdentity     `json:"upstream,omitempty"`
 	HubName          string                   `json:"hubName,omitempty"`
 	Hubs             map[string]hubstore.Host `json:"hubs,omitempty"`
 	LocalDevices     []ConnectionDevice       `json:"localDevices,omitempty"`
@@ -52,6 +54,17 @@ func (s *State) ReadResult(ok bool)    { s.record(&s.links.ReadOK, ok) }
 func (s *State) CollectResult(ok bool) { s.record(&s.links.CollectOK, ok) }
 func (s *State) SendResult(ok bool)    { s.record(&s.links.SendOK, ok) }
 func (s *State) ListenResult(ok bool)  { s.record(&s.links.ListenOK, ok) }
+
+// The parent session is independent of the selected display source.
+func (s *State) SetUpstream(hub *hubwire.HubIdentity) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.links.Source == "" {
+		return
+	}
+	s.links.Upstream = hub
+	s.notifyConnectionLocked()
+}
 
 func (s *State) record(result **bool, ok bool) {
 	s.mu.Lock()

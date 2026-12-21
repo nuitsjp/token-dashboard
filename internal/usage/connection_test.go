@@ -1,6 +1,32 @@
 package usage
 
-import "testing"
+import (
+	"testing"
+
+	"token-monitor-turzx/internal/hubwire"
+)
+
+func TestUpstreamIdentityFollowsSessionWithLocalDisplay(t *testing.T) {
+	state := NewState()
+	state.SetSource("Local")
+	<-state.Changed()
+	hub := &hubwire.HubIdentity{HubID: "home", Version: "2.0.13"}
+	state.SetUpstream(hub)
+	if view := state.Connection(); view.Upstream != hub || view.ReadOK != nil || len(state.ConnectionChanged()) != 1 || len(state.Changed()) != 0 {
+		t.Fatalf("unexpected local display state: %+v", view)
+	}
+	<-state.ConnectionChanged()
+	state.SetUpstream(nil)
+	if state.Connection().Upstream != nil || len(state.ConnectionChanged()) != 1 {
+		t.Fatal("disconnected Hub still displayed")
+	}
+	state.SetUpstream(hub)
+	state.InvalidateConnection()
+	state.SetUpstream(hub)
+	if state.Connection().Upstream != nil {
+		t.Fatal("stale identity after destination change")
+	}
+}
 
 func TestConnectionResultsNotifyOnlyTransitions(t *testing.T) {
 	state := NewState()

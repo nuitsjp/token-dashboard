@@ -28,6 +28,7 @@ func TestServerAuthErrorsAndTokenNonDisclosure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.SetHost(hubstore.Host{NodeID: "private-id", NodeName: "Home-Mini", HubName: "Home", Version: "2.0.13"})
 	srv, err := New(Config{IngestToken: ingestSecret, ReadToken: readSecret, MaxBodyBytes: 512}, store, logger)
 	if err != nil {
 		t.Fatal(err)
@@ -64,8 +65,15 @@ func TestServerAuthErrorsAndTokenNonDisclosure(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { c.CloseNow() })
-		if msg, err := hubwire.Read(ctx, c); err != nil || msg.Type != hubwire.Ready {
+		msg, err := hubwire.Read(ctx, c)
+		if err != nil || msg.Type != hubwire.Ready {
 			t.Fatalf("ready: %v", err)
+		}
+		var ready hubwire.SessionReady
+		want := hubwire.HubIdentity{HubID: "home-ubuntu", NodeName: "Home-Mini", HubName: "Home", Version: "2.0.13"}
+		if json.Unmarshal(msg.Payload, &ready) != nil || ready.Permissions != (hubwire.Permissions{Send: true}) ||
+			ready.Hub == nil || *ready.Hub != want || bytes.Contains(msg.Payload, []byte("private-id")) {
+			t.Fatalf("unexpected upload-only session: %s", msg.Payload)
 		}
 		return c
 	}

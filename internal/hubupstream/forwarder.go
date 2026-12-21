@@ -36,6 +36,7 @@ type Config struct {
 	MaxDelay          time.Duration
 	TransferTimeout   time.Duration
 	OnResult          func(bool)
+	OnHub             func(*hubwire.HubIdentity)
 }
 
 type Forwarder struct {
@@ -144,7 +145,7 @@ func (f *Forwarder) session(parent context.Context) (bool, string) {
 	conn.SetReadLimit(32 << 20)
 	ready, err := hubwire.Read(dialCtx, conn)
 	stop()
-	var allowed hubwire.Permissions
+	var allowed hubwire.SessionReady
 	if err != nil || ready.Type != hubwire.Ready || json.Unmarshal(ready.Payload, &allowed) != nil {
 		return false, "ready_error"
 	}
@@ -152,6 +153,10 @@ func (f *Forwarder) session(parent context.Context) (bool, string) {
 	acks := make(chan hubwire.Message, 1)
 	send := allowed.Send && f.cfg.IngestToken != ""
 	read := allowed.Read && f.cfg.Receiver != nil
+	if (send || read) && f.cfg.OnHub != nil {
+		f.cfg.OnHub(allowed.Hub)
+		defer f.cfg.OnHub(nil)
+	}
 	var exchanged atomic.Bool
 	var reasonMu sync.Mutex
 	reason := ""

@@ -94,7 +94,11 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(s.cfg.MaxBodyBytes)
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.CloseNow(); wg.Wait() }()
-	if err := hubwire.Write(ctx, conn, hubwire.Ready, "", permissions); err != nil {
+	identity := s.store.Host()
+	ready := hubwire.SessionReady{Permissions: permissions, Hub: &hubwire.HubIdentity{
+		HubID: s.store.HubID(), HubName: identity.HubName, NodeName: identity.NodeName, Version: identity.Version,
+	}}
+	if err := hubwire.Write(ctx, conn, hubwire.Ready, "", ready); err != nil {
 		return
 	}
 	wg.Go(func() { hubwire.KeepAlive(ctx, conn, s.cfg.HeartbeatInterval) })

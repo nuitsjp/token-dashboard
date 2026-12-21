@@ -796,7 +796,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 			}
 
 			// Sending, subscribing and deployment management use one parent.
-			link := hubupstream.Config{OnResult: state.SendResult}
+			link := hubupstream.Config{OnResult: state.SendResult, OnHub: state.SetUpstream}
 			if store != nil && roles.UpstreamEnabled {
 				link.BaseURL = roles.UpstreamURL
 				link.IngestToken = roles.UpstreamToken

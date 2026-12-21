@@ -17,6 +17,7 @@ test('選択した IP に別の端末から接続し、保存前に権限を確�
   const input = page.getByPlaceholder('Paste a connection string');
   const probe = page.getByRole('button', { name: 'Test connection' });
   let address = '';
+  let version = '';
   try {
     await test.step('分岐条件', async () => {
       await page.goto(host.url + '/#/connection');
@@ -27,6 +28,7 @@ test('選択した IP に別の端末から接続し、保存前に権限を確�
       await expect(page.getByLabel('Private')).toBeChecked();
       await expect(page.getByLabel('Public')).not.toBeChecked();
       await expect(page.getByLabel('Domain')).not.toBeChecked();
+      await page.getByLabel('Node name').fill('Home-Mini');
       await page.getByLabel('Listen address').fill('0.0.0.0:34176');
       await page.getByText('Advanced settings', { exact: true }).click();
       await page.getByLabel('Hub ingest token', { exact: true }).fill(send);
@@ -37,6 +39,7 @@ test('選択した IP に別の端末から接続し、保存前に権限を確�
       await save.click();
       await expect(page.getByText('Listening', { exact: true })).toBeVisible({ timeout: 15000 });
       await expect(page.getByText('Firewall · Unavailable')).toBeVisible();
+      version = await page.locator('[data-kind="pc"]').getByText(/^v\d/).innerText({ timeout: 5000 });
     });
     await test.step('手順3', async () => {
       await expect(choice.locator('option:checked')).toContainText('Hostname');
@@ -82,6 +85,15 @@ test('選択した IP に別の端末から接続し、保存前に権限を確�
       await expect(page.getByText('Receiving from Hub')).toBeVisible({ timeout: 15000 });
     });
     await test.step('受け入れ条件', async () => {
+      await page.getByRole('switch', { name: 'Hub', exact: true }).click();
+      await page.getByLabel('Listen address').fill('127.0.0.1:34177');
+      await page.getByText('This Hub', { exact: true }).click();
+      await save.click();
+      await expect(page.getByText('Showing Hub data', { exact: true })).toBeVisible({ timeout: 15000 });
+      const upstream = page.locator('[data-kind="hub"]');
+      await expect(upstream).toContainText('Home-Mini');
+      await expect(upstream.getByText(version, { exact: true })).toBeVisible();
+      await expect(upstream).not.toContainText('Collector');
       await expect(page.locator('body')).not.toContainText(send);
       await expect(page.locator('body')).not.toContainText(read);
       await page.goto(host.url + '/#/connection');

@@ -78,13 +78,15 @@ export function connectionGraph(
   const own = localDevices.find(device => device.nodeId === draft.nodeId);
   const ownTotal = own?.todayTokens ?? (draft.saved.roles?.hubEnabled ? null : localTotal);
   const hubTotal = draft.saved.roles?.hubEnabled ? localTotal : collect ? ownTotal : null;
+  const identity = draft.destinationChanged ? undefined : data?.upstream;
+  const hubId = remote?.hubId || identity?.hubId;
   const details = remote?.hubs?.[remote.hubId];
   const hostname = URL.canParse(draft.upstreamUrl) && new URL(draft.upstreamUrl).hostname;
-  const upstreamName = remote?.hubName || details?.nodeName || hostname || 'Upstream Hub';
-  const upstreamTargetId = remote?.hubId ? 'hub:' + remote.hubId : undefined;
-  const upstream = send || stream ? node('root', details?.nodeName || upstreamName, 'read', upstreamTargetId) : undefined;
+  const upstreamName = remote?.hubName || identity?.hubName || details?.nodeName || identity?.nodeName || hostname || 'Upstream Hub';
+  const upstreamTargetId = hubId ? 'hub:' + hubId : undefined;
+  const upstream = send || stream ? node('root', details?.nodeName || identity?.nodeName || upstreamName, 'read', upstreamTargetId) : undefined;
   if (upstream) {
-    upstream.version = details?.version;
+    upstream.version = details?.version || identity?.version;
     upstream.roles.Hub = remote?.todayTokens ?? null;
     if (details?.collectorEnabled) upstream.roles.Collector = null;
     const ok = remote?.readOK ?? data?.sendOK;
