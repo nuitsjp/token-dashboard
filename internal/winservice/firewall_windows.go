@@ -73,6 +73,10 @@ func (l Local) firewall(req firewallRequest, write bool) (firewallState, error) 
 		fmt.Sprintf("TD_FW_WRITE=%t", write))
 	data, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return state, fmt.Errorf("Windows Firewall: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
 		return state, fmt.Errorf("Windows Firewall: %w", err)
 	}
 	err = json.Unmarshal(data, &state)

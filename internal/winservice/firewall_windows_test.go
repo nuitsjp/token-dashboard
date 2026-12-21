@@ -30,7 +30,7 @@ func TestHubFirewallLifecycle(t *testing.T) {
 			t.Fatalf("expected change for %v: %+v %v", req, before, err)
 		}
 		if _, err := local.firewall(req, true); err != nil {
-			t.Fatal(err)
+			t.Fatalf("apply %v: %v", req, err)
 		}
 		after, err := local.firewall(req, false)
 		if err != nil || after.Change || after.State == "Not configured" {
