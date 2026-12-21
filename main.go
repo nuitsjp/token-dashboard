@@ -473,6 +473,9 @@ func run() error {
 	app = application.New(options)
 	if !serverMode {
 		settingsService.WriteClipboard = app.Clipboard.SetText
+	} else if shortIntervals() {
+		// E2E servers must never write test credentials to the user's clipboard.
+		settingsService.WriteClipboard = func(string) bool { return true }
 	}
 	sink := func(display.Frame) {}
 	if !serverMode {

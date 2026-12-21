@@ -224,6 +224,7 @@ func ApplyRemote(s *Service, req RemoteRolesUpdate) (RemoteRoles, func(), error)
 	cl := req.CollectLimits
 	de := displayEnabled
 	nextRoles := storedRoles{
+		FirewallProfiles:  &current.FirewallProfiles,
 		AllowRemoteUpdate: current.AllowRemoteUpdate,
 		AllowRemoteConfig: true,
 		DisplayEnabled:    &de,

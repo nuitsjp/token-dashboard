@@ -58,8 +58,16 @@ func backgroundCommand(cfg appConfig) (bool, error) {
 			return true, err
 		}
 		status, err := local.Status()
-		if err != nil || !status.Registered {
+		if err != nil {
 			return true, err
+		}
+		if os.Args[1] == "--uninstall-service" {
+			if err := local.RemoveHubFirewall(); err != nil {
+				return true, err
+			}
+		}
+		if !status.Registered {
+			return true, nil
 		}
 		admin, err := local.Elevate()
 		if err != nil {
@@ -101,6 +109,7 @@ func startBackground(ctx context.Context, w usageWorker, c *desktop.Controls, se
 	if err != nil {
 		return nil, err
 	}
+	w.settings.Firewall = local.HubFirewall
 	b := &background{ctx: ctx, worker: w, controls: c, setMenu: setMenu, local: local}
 	c.Background = b.status
 	c.SwitchBackground = b.change
@@ -280,9 +289,18 @@ func (b *background) transfer(mode string) error {
 	}
 	defer admin.Close()
 	if mode == "service" {
-		return b.toService(admin)
+		err = b.toService(admin)
+	} else {
+		err = b.toTray(admin, state.State == svc.Running)
 	}
-	return b.toTray(admin, state.State == svc.Running)
+	if err != nil {
+		return err
+	}
+	port, profiles, err := settings.FirewallTarget(b.worker.settings)
+	if err != nil {
+		return err
+	}
+	return admin.MoveHubFirewall(port, profiles)
 }
 
 func (b *background) toService(admin *winservice.Admin) error {

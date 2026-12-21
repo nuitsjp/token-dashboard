@@ -2,6 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import * as Settings from '@bindings/token-monitor-turzx/internal/settings/service';
 import type { SaveRequest } from '@bindings/token-monitor-turzx/internal/settings/models';
 
+export const { HubAccess: getHubAccess, TestConnection: testConnection } = Settings;
 export const settingsKey = ['settings'] as const;
 export function copyConnectionString(local: boolean, address: string, display: boolean) {
   return Settings.CopyConnectionString(local, address, display);

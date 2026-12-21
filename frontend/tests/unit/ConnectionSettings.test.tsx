@@ -7,9 +7,12 @@ import { ExitProvider } from '../../src/shared/ExitContext';
 import { SettingsDraftProvider, useSettingsDraft } from '../../src/usecases/configure-hub/SettingsDraft';
 
 const save = vi.hoisted(() => vi.fn());
-vi.mock('@bindings/token-monitor-turzx/internal/settings/service', () => ({ Get: vi.fn(), Save: save }));
+const access = vi.hoisted(() => vi.fn().mockResolvedValue({ state: 'Allowed', addresses: [] }));
+vi.mock('@bindings/token-monitor-turzx/internal/settings/service', () => ({
+  Get: vi.fn(), Save: save, HubAccess: access, TestConnection: vi.fn(),
+}));
 
-afterEach(() => { cleanup(); save.mockReset(); });
+afterEach(() => { cleanup(); save.mockReset(); access.mockClear(); });
 
 const displayURL = 'https://display.example.com';
 
@@ -28,6 +31,17 @@ function connection(roles: Partial<RolesView> = {}, source = 'Hub', url = displa
   });
   return result;
 }
+
+it('only applies the selected firewall profiles after saving Hub settings', async () => {
+  const draft = connection({ hubEnabled: false });
+  act(() => draft.current.setHubEnabled(true));
+  expect(draft.current.profiles).toBe(2);
+  act(() => draft.current.setProfiles(3));
+  expect(access).not.toHaveBeenCalled();
+  act(() => draft.current.submitConnection());
+  await waitFor(() => expect(access).toHaveBeenCalledWith(true));
+  expect(save.mock.calls[0][0].roles.firewallProfiles).toBe(3);
+});
 
 it('keeps the collector stopped when forwarding is enabled again', async () => {
   const draft = connection({ collectorEnabled: false, hubEnabled: true, upstreamEnabled: false });

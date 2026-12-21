@@ -26,7 +26,7 @@ type Admin struct {
 	in   *json.Decoder
 }
 
-type command struct{ Action, DataDir string }
+type command struct{ Action, Argument string }
 type result struct {
 	Error    string
 	Canceled bool
@@ -69,8 +69,8 @@ func (l Local) Elevate() (*Admin, error) {
 
 func (a *Admin) Close() error { return a.conn.Close() }
 
-func (a *Admin) call(action, dir string) error {
-	if err := json.NewEncoder(a.conn).Encode(command{action, dir}); err != nil {
+func (a *Admin) call(action, argument string) error {
+	if err := json.NewEncoder(a.conn).Encode(command{action, argument}); err != nil {
 		return err
 	}
 	var reply result
@@ -203,8 +203,15 @@ func ServeAdmin(id, toolHash string) error {
 func (l Local) execute(req command, toolHash string) error {
 	ctx := context.Background()
 	switch req.Action {
+	case "firewall":
+		var target firewallRequest
+		if err := json.Unmarshal([]byte(req.Argument), &target); err != nil {
+			return err
+		}
+		_, err := l.firewall(target, true)
+		return err
 	case "register":
-		return l.install(req.DataDir, toolHash)
+		return l.install(req.Argument, toolHash)
 	case "start":
 		return l.Start(ctx)
 	case "auto":
