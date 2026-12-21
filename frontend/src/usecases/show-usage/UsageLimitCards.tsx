@@ -32,6 +32,11 @@ export function UsageLimitCards({
                 <Text size="xs" c="dimmed">
                   {contract.plan}
                 </Text>
+                {contract.accountLabels?.length > 1 && (
+                  <Text size="xs" c="dimmed">
+                    {contract.accountLabels.join(' / ')}
+                  </Text>
+                )}
               </div>
               {!serviceLayout && (
                 <SwitchButton

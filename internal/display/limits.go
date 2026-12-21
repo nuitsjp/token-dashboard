@@ -16,11 +16,14 @@ type LimitWindow struct {
 	Shown            bool     `json:"shown"`
 }
 
-// LimitContract is one contract and the windows that can show a meter, in the order the source sent them.
+// LimitContract groups windows by provider and plan. When the same provider+plan appears with
+// different account labels (e.g. from different nodes), they are merged into one contract and the
+// distinct labels are listed in AccountLabels.
 type LimitContract struct {
-	Provider string        `json:"provider"`
-	Plan     string        `json:"plan"`
-	Windows  []LimitWindow `json:"windows"`
+	Provider      string        `json:"provider"`
+	Plan          string        `json:"plan"`
+	AccountLabels []string      `json:"accountLabels"`
+	Windows       []LimitWindow `json:"windows"`
 }
 
 // windowKey identifies a window by provider, account, kind and label. The unit separator cannot
@@ -29,16 +32,32 @@ func windowKey(p usage.Provider, w usage.Window) string {
 	return strings.Join([]string{p.Provider, p.AccountLabel, w.Kind, w.Label}, "\x1f")
 }
 
-// contractsOf lists the contracts that have a window with a meter, marking the hidden windows.
+// contractsOf groups providers by (provider, plan) so the same account reported with different
+// labels appears as one card. Windows with the same name are deduplicated, keeping the lower
+// remaining percent.
 func contractsOf(stats *usage.Stats, hidden map[string]bool) []LimitContract {
-	out := []LimitContract{}
 	if stats == nil {
-		return out
+		return []LimitContract{}
 	}
+	type groupKey struct{ provider, plan string }
+	indices := map[groupKey]int{}
+	out := []LimitContract{}
+
 	for _, p := range stats.Limits.Providers {
-		c := LimitContract{Provider: p.Provider, Plan: p.PlanLabel}
-		if c.Plan == "" {
-			c.Plan = p.AccountLabel
+		plan := p.PlanLabel
+		if plan == "" {
+			plan = p.AccountLabel
+		}
+		gk := groupKey{p.Provider, plan}
+		idx, exists := indices[gk]
+		if !exists {
+			idx = len(out)
+			indices[gk] = idx
+			out = append(out, LimitContract{Provider: p.Provider, Plan: plan})
+		}
+		c := &out[idx]
+		if label := p.AccountLabel; label != "" && !slices.Contains(c.AccountLabels, label) {
+			c.AccountLabels = append(c.AccountLabels, label)
 		}
 		for _, w := range p.Windows {
 			if !w.ShowMeter {
@@ -49,13 +68,34 @@ func contractsOf(stats *usage.Stats, hidden map[string]bool) []LimitContract {
 			if name == "" {
 				name = w.Kind
 			}
-			c.Windows = append(c.Windows, LimitWindow{Key: key, Name: name, RemainingPercent: w.RemainingPercent, Shown: !hidden[key]})
-		}
-		if len(c.Windows) > 0 {
-			out = append(out, c)
+			lw := LimitWindow{Key: key, Name: name, RemainingPercent: w.RemainingPercent, Shown: !hidden[key]}
+			merged := false
+			for i, existing := range c.Windows {
+				if existing.Name == name {
+					if ptrLess(lw.RemainingPercent, existing.RemainingPercent) {
+						c.Windows[i] = lw
+					}
+					merged = true
+					break
+				}
+			}
+			if !merged {
+				c.Windows = append(c.Windows, lw)
+			}
 		}
 	}
-	return out
+	// Remove contracts that ended up with no visible windows.
+	return slices.DeleteFunc(out, func(c LimitContract) bool { return len(c.Windows) == 0 })
+}
+
+func ptrLess(a, b *float64) bool {
+	if a == nil {
+		return false
+	}
+	if b == nil {
+		return true
+	}
+	return *a < *b
 }
 
 // withoutHidden returns stats as if the hidden windows had not been reported. It copies what it
