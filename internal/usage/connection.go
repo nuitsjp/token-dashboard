@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"strings"
 	"time"
 
 	"token-monitor-turzx/internal/hubstore"
@@ -17,24 +18,30 @@ type ConnectionDevice struct {
 	Via           []string `json:"via,omitempty"`
 	Status        string   `json:"status"`
 	TodayTokens   int64    `json:"todayTokens"`
+	MonthTokens   int64    `json:"monthTokens"`
+	AllTimeTokens int64    `json:"allTimeTokens"`
 }
 
 // Connection describes the running routes, not the settings being edited.
 // An absent result means that the operation has not completed yet.
 type Connection struct {
-	Upstream         *hubwire.HubIdentity     `json:"upstream,omitempty"`
-	HubName          string                   `json:"hubName,omitempty"`
-	Hubs             map[string]hubstore.Host `json:"hubs,omitempty"`
-	LocalDevices     []ConnectionDevice       `json:"localDevices,omitempty"`
-	LocalTodayTokens *int64                   `json:"localTodayTokens,omitempty"`
-	Source           string                   `json:"source"`
-	ReadOK           *bool                    `json:"readOK"`
-	CollectOK        *bool                    `json:"collectOK"`
-	SendOK           *bool                    `json:"sendOK"`
-	ListenOK         *bool                    `json:"listenOK"`
-	HubID            string                   `json:"hubId"`
-	Devices          []ConnectionDevice       `json:"devices"`
-	TodayTokens      *int64                   `json:"todayTokens"`
+	Upstream           *hubwire.HubIdentity     `json:"upstream,omitempty"`
+	HubName            string                   `json:"hubName,omitempty"`
+	Hubs               map[string]hubstore.Host `json:"hubs,omitempty"`
+	LocalDevices       []ConnectionDevice       `json:"localDevices,omitempty"`
+	LocalTodayTokens   *int64                   `json:"localTodayTokens,omitempty"`
+	LocalMonthTokens   *int64                   `json:"localMonthTokens,omitempty"`
+	LocalAllTimeTokens *int64                   `json:"localAllTimeTokens,omitempty"`
+	Source             string                   `json:"source"`
+	ReadOK             *bool                    `json:"readOK"`
+	CollectOK          *bool                    `json:"collectOK"`
+	SendOK             *bool                    `json:"sendOK"`
+	ListenOK           *bool                    `json:"listenOK"`
+	HubID              string                   `json:"hubId"`
+	Devices            []ConnectionDevice       `json:"devices"`
+	TodayTokens        *int64                   `json:"todayTokens"`
+	MonthTokens        *int64                   `json:"monthTokens"`
+	AllTimeTokens      *int64                   `json:"allTimeTokens"`
 }
 
 // InvalidateConnection hides the previous destination's data as soon as new
@@ -112,7 +119,7 @@ func hosts(snapshot hubstore.StreamSnapshot) map[string]hubstore.Host {
 }
 
 // SetLocalSnapshot keeps local routes visible even when Display is off or
-// subscribed upstream. The graph needs only today's counts, never the histories.
+// subscribed upstream. The graph keeps only the three period totals per device.
 func (s *State) SetLocalSnapshot(snapshot hubstore.StreamSnapshot) {
 	now := time.Now()
 	today := now.Format("2006-01-02")
@@ -121,10 +128,21 @@ func (s *State) SetLocalSnapshot(snapshot hubstore.StreamSnapshot) {
 		if snapshot.HubID == "" && n.NodeID != snapshot.Host.NodeID {
 			continue
 		}
-		d.Nodes = append(d.Nodes, NodeSummary{
+		summary := NodeSummary{
 			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, version: n.Version, displaySource: n.DisplaySource,
-			LastSeenAt: n.SeenAt(), TodayTokens: fromStoreTokens(n.Days[today].Tokens).TotalWithoutReasoning(),
-		})
+			LastSeenAt: n.SeenAt(),
+		}
+		for date, day := range n.Days {
+			tokens := fromStoreTokens(day.Tokens).TotalWithoutReasoning()
+			summary.AllTimeTokens += tokens
+			if strings.HasPrefix(date, today[:len("2006-01-")]) {
+				summary.MonthTokens += tokens
+			}
+			if date == today {
+				summary.TodayTokens = tokens
+			}
+		}
+		d.Nodes = append(d.Nodes, summary)
 	}
 	d.updateActivity(now)
 	s.mu.Lock()
@@ -144,7 +162,7 @@ func (v *Connection) devices(d *Details) []ConnectionDevice {
 	for i, n := range d.Nodes {
 		device := ConnectionDevice{
 			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, Version: n.version, DisplaySource: n.displaySource,
-			Status: n.Status, TodayTokens: n.TodayTokens,
+			Status: n.Status, TodayTokens: n.TodayTokens, MonthTokens: n.MonthTokens, AllTimeTokens: n.AllTimeTokens,
 		}
 		parent := d.HubID
 		if len(n.Via) > 0 {
@@ -174,6 +192,8 @@ func (s *State) Connection() Connection {
 	view.Hubs = make(map[string]hubstore.Host)
 	if latest != nil {
 		view.TodayTokens = &latest.Periods.Today.TotalTokens
+		view.MonthTokens = &latest.Periods.Month.TotalTokens
+		view.AllTimeTokens = &latest.Periods.AllTime.TotalTokens
 		if details := latest.Details; details != nil {
 			view.HubID = details.HubID
 			view.HubName = details.hubs[details.HubID].HubName
@@ -182,11 +202,15 @@ func (s *State) Connection() Connection {
 	}
 	if local != nil {
 		view.LocalDevices = view.devices(local)
-		var total int64
+		var today, month, allTime int64
 		for _, n := range local.Nodes {
-			total += n.TodayTokens
+			today += n.TodayTokens
+			month += n.MonthTokens
+			allTime += n.AllTimeTokens
 		}
-		view.LocalTodayTokens = &total
+		view.LocalTodayTokens = &today
+		view.LocalMonthTokens = &month
+		view.LocalAllTimeTokens = &allTime
 	}
 	return view
 }

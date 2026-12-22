@@ -120,7 +120,7 @@ export function NotificationSettings() {
   const alerts = analytics.data?.notifications ?? [];
 
   return <Stack gap="md">
-    <Card component="section" aria-label="Notification settings" withBorder padding="md">
+    <Card component="section" aria-label="Notification settings" radius={0} bg="transparent" padding="md">
       <Row title="Enable notifications" hint="Send Windows alerts for limits, resets, cost, and offline nodes">
         <SwitchButton role="switch" label="Enable notifications" checked={draft.notifications.enabled ? 'true' : 'false'} disabled={draft.saving}
           onClick={() => draft.setNotifications({ enabled: !draft.notifications.enabled })} />

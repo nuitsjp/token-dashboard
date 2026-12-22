@@ -13,7 +13,7 @@ import { useDeviceUpdate } from '../../features/updates/queries';
 import { useExit } from '../../shared/ExitContext';
 import { NodeUpdate, nodeVersion } from './NodeUpdate';
 import { NetworkMap } from './NetworkMap';
-import { connectionGraph, type GraphNode, type RemotePreview } from './connectionGraph';
+import { connectionGraph, type GraphNode, type RemotePreview, type TokenPeriod } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
 import { parseConnectionString } from './ConnectionString';
 import flow from './ConnectionFlow.module.css';
@@ -549,12 +549,19 @@ function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
   />;
 }
 
+const periods = [
+  { value: 'todayTokens', label: 'DAY' },
+  { value: 'monthTokens', label: 'MONTH' },
+  { value: 'allTimeTokens', label: 'TOTAL' },
+];
+
 function Canvas({ draft }: { draft: Draft }) {
   const query = useConnection(draft.saved.generation, true);
   const fleetQuery = useRemoteConfigStatus(true);
   const { network, start, busy } = useDeviceUpdate();
   const { dirty } = useExit();
   const view = network.data;
+  const [period, setPeriod] = useState<TokenPeriod>('todayTokens');
   const data = !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string>('pc');
@@ -567,7 +574,7 @@ function Canvas({ draft }: { draft: Draft }) {
     return { ...savedRemotes, [remotePreview.targetId]: remotePreview };
   }, [savedRemotes, remotePreview]);
 
-  const graph = connectionGraph(draft, data, fleetQuery.data, overrides);
+  const graph = connectionGraph(draft, period, data, fleetQuery.data, overrides);
   const versions = new Map(graph.nodes.map(item => [item, nodeVersion(item, view)]));
   const pc = graph.nodes.find(node => node.local)!;
   const active = graph.nodes.find(node => node.id === selectedId) ?? pc;
@@ -601,8 +608,10 @@ function Canvas({ draft }: { draft: Draft }) {
   const isPreview = draft.connectionDirty || remotePreview !== null;
   const header = <>
     <h2>Connection settings</h2>
-    <span>{isPreview ? 'Preview' : data?.readOK === false && data.todayTokens != null
-      ? 'Today · Last known usage' : 'Today · Tokens'}</span>
+    <SegmentedControl aria-label="Token period" size="xs" radius="md" withItemsBorders={false}
+      className={styles.period} data={periods} value={period} onChange={value => setPeriod(value as TokenPeriod)} />
+    <span>{isPreview ? 'Preview' : data?.readOK === false && data[period] != null
+      ? 'Last known usage' : 'Tokens'}</span>
     <span className={flow.hint}>Scroll to zoom · Drag to pan</span>
     <ReplayFlow map={map} />
   </>;

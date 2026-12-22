@@ -14,7 +14,7 @@ export function BackgroundOperation() {
   const status = busy ? 'Switching...' : error || current.data?.status === 'error' ? 'Error' : running ? 'Running' : 'Stopped';
   const mode = change.isPending ? change.variables : current.data?.mode;
 
-  return <Card component="section" aria-label="Background operation" withBorder padding="md">
+  return <Card component="section" aria-label="Background operation" radius={0} bg="transparent" padding="md">
     <Stack gap="sm">
       <Group justify="space-between" gap="xs">
         <Title order={4} id="background-heading">Background operation</Title>

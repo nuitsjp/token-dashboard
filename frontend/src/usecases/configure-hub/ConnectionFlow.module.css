@@ -4,9 +4,7 @@
   --mint: #5ce1be;
   --lilac: #c2a7ff;
   --rose: #ff9195;
-  border: 1px solid var(--mantine-color-dark-4);
   background: var(--mantine-color-dark-6);
-  border-radius: 17px;
   color: #eef1f6;
   overflow: hidden;
   font-size: 14px;
@@ -69,7 +67,7 @@
 .zoom button:last-child { font-size: 13px; font-weight: 600; padding-inline: 12px; background: #373151; margin-left: 4px; }
 .mapHeader:has(.zoom) .replay { margin-left: auto; }
 .hint { margin-left: 12px; font-weight: 400; }
-@container (max-width: 700px) { .hint { display: none; } }
+@container (max-width: 900px) { .hint { display: none; } }
 .viewport {
   position: relative;
   overflow: clip;
