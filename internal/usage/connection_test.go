@@ -2,9 +2,35 @@ package usage
 
 import (
 	"testing"
+	"time"
 
+	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
 )
+
+func TestConnectionSeparatesLocalAndUpstreamPeriods(t *testing.T) {
+	state := NewState()
+	state.SetSource("Hub")
+	state.Set(&Stats{Periods: Periods{Month: Period{TotalTokens: 500}, AllTime: Period{TotalTokens: 900}}})
+	today := time.Now().Format(time.DateOnly)
+	state.SetLocalSnapshot(hubstore.StreamSnapshot{HubID: "local", Nodes: []hubstore.NodeSnapshot{
+		{NodeID: "pc", Days: map[string]hubstore.DailyUsage{
+			today:        {Tokens: hubstore.TokenCounts{Input: 10, Reasoning: 2}},
+			"2020-12-31": {Tokens: hubstore.TokenCounts{Output: 30}},
+		}},
+		{NodeID: "other", Days: map[string]hubstore.DailyUsage{
+			today: {Tokens: hubstore.TokenCounts{Input: 5}},
+		}},
+	}})
+	view := state.Connection()
+	if *view.MonthTokens != 500 || *view.AllTimeTokens != 900 ||
+		*view.LocalTodayTokens != 15 || *view.LocalMonthTokens != 15 || *view.LocalAllTimeTokens != 45 {
+		t.Fatalf("incorrect period totals: %+v", view)
+	}
+	if pc := view.LocalDevices[0]; pc.TodayTokens != 10 || pc.MonthTokens != 10 || pc.AllTimeTokens != 40 {
+		t.Fatalf("incorrect collector totals: %+v", pc)
+	}
+}
 
 func TestUpstreamIdentityFollowsSessionWithLocalDisplay(t *testing.T) {
 	state := NewState()

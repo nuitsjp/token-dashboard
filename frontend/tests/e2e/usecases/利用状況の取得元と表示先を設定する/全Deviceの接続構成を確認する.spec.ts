@@ -19,18 +19,28 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
   const display = page.getByRole('switch', { name: 'Display', exact: true });
   const save = page.getByRole('button', { name: 'Save', exact: true });
   const zoom = page.getByRole('group', { name: 'Network zoom' });
+  const period = page.getByLabel('Token period');
+  const date = new Intl.DateTimeFormat('sv-SE');
+  const now = new Date();
+  const first = date.format(new Date(now.getFullYear(), now.getMonth(), 1));
+  const previous = date.format(new Date(now.getFullYear(), now.getMonth(), 0));
+  const today = date.format(now);
+  const month = today === first ? 100 : 120;
   function snapshot(input: number) {
     const { roles } = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
     const now = new Date();
     const iso = now.toISOString();
-    const today = new Intl.DateTimeFormat('sv-SE').format(now);
     const limits = { providers: [{ provider: 'claude', planLabel: 'Max',
       windows: [{ kind: 'session', label: '5-hour', showMeter: true, remainingPercent: 68, usedPercent: 32 }] }] };
     hub.sendV1('snapshot', {
       hubId: 'test-hub', generatedAt: iso, limits,
       nodes: [roles.nodeId, 'laptop', 'desktop'].map(nodeId => ({
         schemaVersion: 1, nodeId, nodeName: nodeId, updatedAt: iso, lastSeenAt: iso,
-        displaySource: 'parent', days: { [today]: { tokens: { input } } }, limitsUpdatedAt: iso, limits,
+        displaySource: 'parent', days: {
+          [previous]: { tokens: { input: 50 } },
+          [first]: { tokens: { input: 20 } },
+          [today]: { tokens: { input } },
+        }, limitsUpdatedAt: iso, limits,
       })),
     });
   }
@@ -55,6 +65,14 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
       for (const card of await cards.all()) await expect(card).toBeInViewport({ ratio: 1 });
     });
     await test.step('手順2', async () => {
+      await expect(period.getByRole('radio', { name: 'DAY' })).toBeChecked();
+      for (const [label, tokens] of [['MONTH', month], ['TOTAL', month + 50], ['DAY', 100]] as const) {
+        await period.getByText(label, { exact: true }).click();
+        await expect(period.getByRole('radio', { name: label })).toBeChecked();
+        await expect(map.locator('[data-role="Hub"] strong')).toHaveText(String(tokens * 3));
+        await expect(map.locator('[data-role="Display"] strong')).toHaveText(Array(3).fill(String(tokens * 3)));
+        await expect(map.locator('[data-kind="device"] [data-role="Collector"] strong')).toHaveText([String(tokens), String(tokens)]);
+      }
       await expect(pc).toContainText('Collector');
       await expect(pc.locator('[data-role="Display"]')).toContainText('300');
       await expect(map.locator('path[marker-start][marker-end]')).toHaveCount(3);
@@ -75,7 +93,11 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
       const after = (await pc.boundingBox())!;
       expect(after.x - before.x).toBeCloseTo(45);
       expect(after.y - before.y).toBeCloseTo(25);
+      await period.getByText('TOTAL').click();
+      expect(await pc.boundingBox()).toEqual(after);
       snapshot(200);
+      await expect(pc.locator('[data-role="Display"] strong')).toHaveText(String((month + 150) * 3));
+      await period.getByText('DAY').click();
       await expect(pc.locator('[data-role="Display"]')).toContainText('600');
       expect(await pc.boundingBox()).toEqual(after);
     });
@@ -86,6 +108,7 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
     await test.step('手順6', async () => {
       const before = await map.boundingBox();
       await map.getByRole('button', { name: 'Edit Hub connection' }).click();
+      await period.getByText('MONTH').click();
       await expect(page.getByRole('complementary', { name: 'Hub connection' })).toBeVisible();
       expect(await map.boundingBox()).toEqual(before);
       await pc.click();
@@ -132,6 +155,15 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
       for (const card of await cards.all()) await expect(card).toBeInViewport({ ratio: 1 });
       await expect(pc.locator('[data-role="Display"]')).toContainText('900');
       await expect(widget.getByText('68%', { exact: true })).toBeVisible();
+      await page.setViewportSize({ width: 1920, height: 900 });
+      for (const name of ['Notifications', 'General', 'Connection']) {
+        await page.getByRole('link', { name, exact: true }).click();
+        const heading = page.getByRole('heading', { name: name === 'Connection' ? 'Connection settings' : name, exact: true });
+        await expect(heading).toBeVisible();
+        const nav = (await page.getByRole('navigation').boundingBox())!;
+        const panel = name === 'Connection' ? page.getByRole('region', { name: 'Connection settings' }) : heading.locator('..');
+        await expect.poll(() => panel.boundingBox()).toEqual({ x: nav.x + nav.width, y: nav.y, width: 1920 - nav.x - nav.width, height: nav.height });
+      }
     });
   } finally {
     await server.stop();
