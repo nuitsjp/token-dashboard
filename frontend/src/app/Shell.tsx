@@ -16,6 +16,7 @@ const icon = (path: string) => <svg width="18" height="18" viewBox="0 0 24 24" f
 
 function Content() {
   const pathname = useRouterState({ select: s => s.location.pathname });
+  const system = ['/connection', '/notifications', '/general'].includes(pathname);
   const info = useQuery(appInfo());
   const navigate = useNavigate();
   const draft = useSettingsDraft();
@@ -88,7 +89,7 @@ function Content() {
           ? <MockUpdateFooter version={info.data.version} />
           : <UpdateFooter version={info.data.version} updates={updates} desktop={desktop} />)}
       </nav>
-      <main className={styles.main}>
+      <main className={styles.main} data-system={system || undefined}>
         <Stack gap="md" className={styles.page}>
           {info.data && !info.data.uiMock && <UpdateApp updates={updates} />}
           <ErrorNotice error={info.error || error} />

@@ -105,6 +105,7 @@
   margin: 0 auto;
   min-width: 0;
 }
+.main[data-system] { padding: 0; max-width: none; }
 .page { flex: 1; min-height: 0; }
 .page > :not(.content) { flex-shrink: 0; }
 .content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; scrollbar-width: thin; }
