@@ -29,6 +29,20 @@
 }
 .map > [aria-label="Device network"] { height: auto; }
 .map > div:first-child { gap: 10px; }
+.map .period {
+  background: #101319;
+  border: 1px solid var(--edge);
+  padding: 3px;
+}
+.period :global(.mantine-SegmentedControl-label) {
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.period :global(.mantine-SegmentedControl-indicator) {
+  background: #393c41;
+  box-shadow: inset 0 0 0 1px #ffffff26;
+}
 .map h2 { margin: 0; font-size: 20px; letter-spacing: -.35px; color: #f5f7ff; }
 .map [data-kind] > button > span:first-child { gap: 5px; }
 .map [data-kind] > button > span:first-child svg:not(:first-child) {

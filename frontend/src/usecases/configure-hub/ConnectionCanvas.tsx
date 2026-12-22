@@ -550,9 +550,9 @@ function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
 }
 
 const periods = [
-  { value: 'todayTokens', label: 'Today' },
-  { value: 'monthTokens', label: 'This month' },
-  { value: 'allTimeTokens', label: 'All time' },
+  { value: 'todayTokens', label: 'DAY' },
+  { value: 'monthTokens', label: 'MONTH' },
+  { value: 'allTimeTokens', label: 'TOTAL' },
 ];
 
 function Canvas({ draft }: { draft: Draft }) {
@@ -608,8 +608,8 @@ function Canvas({ draft }: { draft: Draft }) {
   const isPreview = draft.connectionDirty || remotePreview !== null;
   const header = <>
     <h2>Connection settings</h2>
-    <NativeSelect aria-label="Token period" size="xs" w={115} data={periods} value={period}
-      onChange={event => setPeriod(event.currentTarget.value as TokenPeriod)} />
+    <SegmentedControl aria-label="Token period" size="xs" radius="md" withItemsBorders={false}
+      className={styles.period} data={periods} value={period} onChange={value => setPeriod(value as TokenPeriod)} />
     <span>{isPreview ? 'Preview' : data?.readOK === false && data[period] != null
       ? 'Last known usage' : 'Tokens'}</span>
     <span className={flow.hint}>Scroll to zoom · Drag to pan</span>
