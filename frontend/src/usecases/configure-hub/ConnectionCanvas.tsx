@@ -3,8 +3,6 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Alert, Badge, Button, Checkbox, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core';
 import type { RemoteConfigStatus, RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
 import { copyConnectionString, getHubAccess, testConnection } from '../../features/settings/queries';
-import type { Connection } from '@bindings/token-monitor-turzx/internal/usage/models';
-import { appInfo } from '../../features/application/queries';
 import { useConnection } from '../../features/analytics/queries';
 import { useRemoteConfig, useRemoteConfigStatus, useSaveRemoteConfig } from '../../features/remote-config/queries';
 import { SwitchButton } from '../../shared/SwitchButton';
@@ -15,7 +13,7 @@ import { useDeviceUpdate } from '../../features/updates/queries';
 import { useExit } from '../../shared/ExitContext';
 import { NodeUpdate, nodeVersion } from './NodeUpdate';
 import { NetworkMap } from './NetworkMap';
-import { connectionGraph, type GraphNode, type RemotePreview } from './connectionGraph';
+import { connectionGraph, type GraphNode, type RemotePreview, type TokenPeriod } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
 import { parseConnectionString } from './ConnectionString';
 import flow from './ConnectionFlow.module.css';
@@ -551,35 +549,20 @@ function RemoteInspector({ node, fleetStatus, onPreview, onSaved, onBack }: {
   />;
 }
 
-const periods = ['Today', 'This month', 'All time'];
+const periods = [
+  { value: 'todayTokens', label: 'Today' },
+  { value: 'monthTokens', label: 'This month' },
+  { value: 'allTimeTokens', label: 'All time' },
+];
 
-function demoConnection(period: string, nodeId: string): Connection {
-  const [local, other, total] = [
-    [1200000, 3800000, 5000000],
-    [24000000, 76000000, 100000000],
-    [400000000, 850000000, 1250000000],
-  ][periods.indexOf(period)];
-  return {
-    listenOK: null,
-    source: 'Hub', hubId: 'demo', hubName: 'Demo Hub', readOK: true, sendOK: true, collectOK: true,
-    todayTokens: total, localTodayTokens: local,
-    devices: [
-      { nodeId, nodeName: 'Demo PC', todayTokens: local, status: 'online' },
-      { nodeId: 'other', nodeName: 'Laptop', todayTokens: other, status: 'online', displaySource: 'parent' },
-    ],
-  };
-}
-
-function Canvas({ draft: savedDraft }: { draft: Draft }) {
-  const mock = useQuery(appInfo()).data?.uiMock;
-  const draft = mock ? { ...savedDraft, source: 'Hub', upstreamEnabled: true } : savedDraft;
+function Canvas({ draft }: { draft: Draft }) {
   const query = useConnection(draft.saved.generation, true);
   const fleetQuery = useRemoteConfigStatus(true);
   const { network, start, busy } = useDeviceUpdate();
   const { dirty } = useExit();
   const view = network.data;
-  const [period, setPeriod] = useState('Today');
-  const data = mock ? demoConnection(period, draft.nodeId) : !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
+  const [period, setPeriod] = useState<TokenPeriod>('todayTokens');
+  const data = !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string>('pc');
   const [hubTab, setHubTab] = useState<'connection' | 'device'>('connection');
@@ -591,7 +574,7 @@ function Canvas({ draft: savedDraft }: { draft: Draft }) {
     return { ...savedRemotes, [remotePreview.targetId]: remotePreview };
   }, [savedRemotes, remotePreview]);
 
-  const graph = connectionGraph(draft, data, fleetQuery.data, overrides);
+  const graph = connectionGraph(draft, period, data, fleetQuery.data, overrides);
   const versions = new Map(graph.nodes.map(item => [item, nodeVersion(item, view)]));
   const pc = graph.nodes.find(node => node.local)!;
   const active = graph.nodes.find(node => node.id === selectedId) ?? pc;
@@ -626,8 +609,8 @@ function Canvas({ draft: savedDraft }: { draft: Draft }) {
   const header = <>
     <h2>Connection settings</h2>
     <NativeSelect aria-label="Token period" size="xs" w={115} data={periods} value={period}
-      onChange={event => setPeriod(event.currentTarget.value)} />
-    <span>{isPreview ? 'Preview' : data?.readOK === false && data.todayTokens != null
+      onChange={event => setPeriod(event.currentTarget.value as TokenPeriod)} />
+    <span>{isPreview ? 'Preview' : data?.readOK === false && data[period] != null
       ? 'Last known usage' : 'Tokens'}</span>
     <span className={flow.hint}>Scroll to zoom · Drag to pan</span>
     <ReplayFlow map={map} />

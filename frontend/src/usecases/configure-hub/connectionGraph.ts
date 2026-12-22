@@ -63,8 +63,11 @@ function matchRemote(item: GraphNode, devices: RemoteDevice[]): RemoteDevice | u
   return undefined;
 }
 
+export type TokenPeriod = 'todayTokens' | 'monthTokens' | 'allTimeTokens';
+
 export function connectionGraph(
   draft: Draft,
+  period: TokenPeriod,
   data?: Connection,
   fleetStatus?: RemoteConfigStatus,
   remoteOverrides?: Record<string, RemotePreview>,
@@ -74,9 +77,10 @@ export function connectionGraph(
   const remote = stream && data?.source === 'Hub' && !draft.destinationChanged ? data : undefined;
   const local = data?.source === 'Local' ? data : undefined;
   const localDevices = data?.localDevices ?? local?.devices ?? [];
-  const localTotal = data?.localTodayTokens ?? local?.todayTokens ?? null;
+  const localKey = { todayTokens: 'localTodayTokens', monthTokens: 'localMonthTokens', allTimeTokens: 'localAllTimeTokens' } as const;
+  const localTotal = data?.[localKey[period]] ?? local?.[period] ?? null;
   const own = localDevices.find(device => device.nodeId === draft.nodeId);
-  const ownTotal = own?.todayTokens ?? (draft.saved.roles?.hubEnabled ? null : localTotal);
+  const ownTotal = own?.[period] ?? (draft.saved.roles?.hubEnabled ? null : localTotal);
   const hubTotal = draft.saved.roles?.hubEnabled ? localTotal : collect ? ownTotal : null;
   const identity = draft.destinationChanged ? undefined : data?.upstream;
   const hubId = remote?.hubId || identity?.hubId;
@@ -87,7 +91,7 @@ export function connectionGraph(
   const upstream = send || stream ? node('root', details?.nodeName || identity?.nodeName || upstreamName, 'read', upstreamTargetId) : undefined;
   if (upstream) {
     upstream.version = details?.version || identity?.version;
-    upstream.roles.Hub = remote?.todayTokens ?? null;
+    upstream.roles.Hub = remote?.[period] ?? null;
     if (details?.collectorEnabled) upstream.roles.Collector = null;
     const ok = remote?.readOK ?? data?.sendOK;
     upstream.status = ok == null || draft.destinationChanged ? undefined : ok ? 'online' : 'offline';
@@ -96,7 +100,7 @@ export function connectionGraph(
   pc.local = true;
   if (host) pc.roles.Hub = hubTotal;
   if (collect) pc.roles.Collector = ownTotal;
-  if (display) pc.roles.Display = stream ? remote?.todayTokens ?? null : host ? hubTotal : ownTotal;
+  if (display) pc.roles.Display = stream ? remote?.[period] ?? null : host ? hubTotal : ownTotal;
 
   const routes = new Map<GraphNode, Edge>();
   function attach(child: GraphNode, parent: GraphNode, upload: Result) {
@@ -115,7 +119,7 @@ export function connectionGraph(
     seen.add(device.nodeId);
     if (device.nodeId === draft.nodeId) {
       if (collect) {
-        pc.roles.Collector = device.todayTokens;
+        pc.roles.Collector = device[period];
         pc.status = device.status;
       }
       return;
@@ -135,7 +139,7 @@ export function connectionGraph(
         hubs.set(path, relay);
         attach(relay, parent, null);
       }
-      relay.roles.Hub = (relay.roles.Hub ?? 0) + device.todayTokens;
+      relay.roles.Hub = (relay.roles.Hub ?? 0) + device[period];
       if (!relay.status || device.status === 'online' || (relay.status === 'offline' && device.status === 'stale')) {
         relay.status = device.status;
       }
@@ -147,7 +151,7 @@ export function connectionGraph(
       : node('device:' + device.nodeId, device.nodeName || device.nodeId, undefined, 'node:' + device.nodeId);
     if (hosted && device.nodeName) item.title = device.nodeName;
     item.version ||= device.version;
-    item.roles.Collector = device.todayTokens;
+    item.roles.Collector = device[period];
     if (item !== upstream) item.status = device.status;
     if (!hosted) attach(item, parent, device.status === 'online' ? true : null);
     if (device.displaySource) displays.set(item, device.displaySource);
