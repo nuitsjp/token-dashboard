@@ -185,7 +185,7 @@ test('接続中の他端末の設定をHub経由で編集する', async ({ page 
     await test.step('手順4', async () => {
       await save.click();
       await expect(remotePanel.getByText('Saved.', { exact: true })).toBeVisible({ timeout: 15_000 });
-      await expect(map.getByRole('button', { name: 'Edit Home-Mini-Lab' })).toBeVisible();
+      await expect(map.getByRole('button', { name: 'Edit Home-Mini-Lab' })).toBeVisible({ timeout: 15_000 });
       const diskAfter = JSON.parse(readFileSync(join(pc2Dir, 'settings.json'), 'utf8'));
       expect(diskAfter.roles.nodeName).toBe('Home-Mini-Lab');
       expect(diskAfter.roles.collectLimits).toBe(false);

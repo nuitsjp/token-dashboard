@@ -298,9 +298,11 @@ func main() {
 		// A failed IDE sync must not stop graph collection.
 		os.Exit(1)
 	}
-	if len(os.Args) >= 2 && os.Args[1] == "graph" {
-		fmt.Println("{\"summary\":{\"clients\":[\"claude\"]},\"contributions\":[{\"date\":\"2026-12-11\",\"totals\":{\"cost\":0.1},\"tokenBreakdown\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"clients\":[{\"client\":\"claude\",\"modelId\":\"claude-sonnet-4-5\",\"tokens\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.1}]}]}")
-		return
+	for _, arg := range os.Args[1:] {
+		if arg == "graph" {
+			fmt.Println("{\"summary\":{\"clients\":[\"claude\"]},\"contributions\":[{\"date\":\"2026-12-11\",\"totals\":{\"cost\":0.1},\"tokenBreakdown\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"clients\":[{\"client\":\"claude\",\"modelId\":\"claude-sonnet-4-5\",\"tokens\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.1}]}]}")
+			return
+		}
 	}
 	fmt.Println("[]")
 }
@@ -351,5 +353,108 @@ func TestParseLimitsUsesAccountLabelWhenEmailMissing(t *testing.T) {
 		if got := limits.Providers[i].AccountLabel; got != w {
 			t.Fatalf("provider[%d].AccountLabel = %q, want %q", i, got, w)
 		}
+	}
+}
+
+func TestCollectorThrottlesIdlePublishesAndOmitsUnchangedLimits(t *testing.T) {
+	fakeExe := buildFakeTokscale(t)
+	logFile := filepath.Join(t.TempDir(), "invocations.log")
+	limitsCh := make(chan hubstore.Limits, 1)
+
+	var mu sync.Mutex
+	var snapshots []hubstore.NodeSnapshot
+	var okResults int
+
+	col, err := New(Config{
+		NodeID:            "idle-node",
+		NodeName:          "Idle Node",
+		DataDir:           t.TempDir(),
+		TokscalePath:      fakeExe,
+		CollectLimits:     true,
+		HistoryHome:       t.TempDir(), // Skip background usage/cursor/antigravity calls; feed limits via DesktopLimits.
+		DesktopLimits:     limitsCh,
+		PollInterval:      50 * time.Millisecond,
+		HeartbeatInterval: 500 * time.Millisecond,
+		OnResult: func(ok bool) {
+			if ok {
+				mu.Lock()
+				okResults++
+				mu.Unlock()
+			}
+		},
+		Env: append(os.Environ(), "FAKE_TOKSCALE_LOG="+logFile),
+	}, func(snap hubstore.NodeSnapshot) error {
+		mu.Lock()
+		snapshots = append(snapshots, snap)
+		mu.Unlock()
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		col.Run(ctx)
+	}()
+
+	// Wait for initial graph publish.
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(snapshots) >= 1
+	}, "initial graph snapshot")
+
+	// Feed a limits update once; it must be published immediately with Limits attached.
+	rem := 70.0
+	limitsCh <- hubstore.Limits{Providers: []hubstore.ProviderLimit{{
+		Provider: "claude", AccountLabel: "user@example.com", PlanLabel: "Max",
+		Windows: []hubstore.Window{{Kind: "session", Label: "5h", ShowMeter: true, RemainingPercent: &rem}},
+	}}}
+
+	// Wait until the subsequent idle heartbeat fires after HeartbeatInterval.
+	waitFor(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(snapshots) >= 3
+	}, "limits publish followed by idle heartbeat")
+
+	cancel()
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	if snapshots[0].Limits != nil {
+		t.Fatalf("initial graph publish should not have limits: %+v", snapshots[0].Limits)
+	}
+	if snapshots[1].Limits == nil || snapshots[1].LimitsUpdatedAt == nil {
+		t.Fatalf("second publish must include updated limits: %+v", snapshots[1])
+	}
+	if snapshots[2].Limits != nil || snapshots[2].LimitsUpdatedAt != nil {
+		t.Fatalf("subsequent idle heartbeat must omit unchanged limits, got %+v", snapshots[2])
+	}
+	if len(snapshots[2].Days) != 0 {
+		t.Fatalf("idle heartbeat must omit unchanged days, got %+v", snapshots[2].Days)
+	}
+	gap := snapshots[2].LastSeenAt.Sub(snapshots[1].LastSeenAt)
+	if gap < 450*time.Millisecond {
+		t.Fatalf("idle heartbeat fired too early: gap=%v (heartbeat=500ms)", gap)
+	}
+	// At least one skipped idle poll (initial + >=1 skipped + heartbeat) must report ok.
+	if okResults < 3 {
+		t.Fatalf("expected skipped idle polls to still report ok result, got okResults=%d", okResults)
 	}
 }

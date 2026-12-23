@@ -26,7 +26,7 @@ const (
 	Heartbeat            = 30 * time.Second
 	Timeout              = 15 * time.Second
 	TransferTimeout      = 2 * time.Minute
-	CompressionThreshold = 1024
+	CompressionThreshold = 128
 )
 
 // Remote management requires authenticated TLS. Plain HTTP is allowed only
