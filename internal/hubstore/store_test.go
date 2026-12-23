@@ -485,7 +485,7 @@ func TestImportedDaySurvivesIncompleteRescan(t *testing.T) {
 	old := NodeSnapshot{Days: map[string]DailyUsage{date: {Tokens: TokenCounts{Unclassified: 100}, CostUSD: 2}}}
 	for _, n := range []int64{99, 100, 101, 70} {
 		incoming := DailyUsage{Tokens: TokenCounts{Input: n, Reasoning: 9}, CostUSD: 1}
-		next, delta := mergeNode(old, true, NodeSnapshot{Days: map[string]DailyUsage{date: incoming}}, time.Now())
+		next, delta, _ := mergeNode(old, true, NodeSnapshot{Days: map[string]DailyUsage{date: incoming}}, time.Now())
 		if n <= 100 && old.Days[date].Tokens.Unclassified > 0 {
 			if len(delta.Days) != 0 || !reflect.DeepEqual(next.Days, old.Days) {
 				t.Fatalf("incomplete scan replaced history: %+v", next)
@@ -494,5 +494,118 @@ func TestImportedDaySurvivesIncompleteRescan(t *testing.T) {
 			t.Fatalf("expected replacement for %d: %+v", n, next)
 		}
 		old = next
+	}
+}
+
+func TestStoreSkipsDiskWriteForUnchangedHeartbeatAndFlushes(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return t0 }
+
+	if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+		NodeID:    "pc",
+		NodeName:  "PC",
+		UpdatedAt: t0,
+		Days:      map[string]DailyUsage{"2026-12-11": {Tokens: TokenCounts{Input: 100}, CostUSD: 0.1}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	nodePath := filepath.Join(dir, "hub", "nodes", "pc.json")
+	raw0, err := os.ReadFile(nodePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unchanged heartbeat within heartbeatFlushEvery must update memory/subscribers without rewriting disk.
+	_, subCh, unsub := store.Subscribe()
+	defer unsub()
+	t1 := t0.Add(2 * time.Minute)
+	store.now = func() time.Time { return t1 }
+	if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+		NodeID:    "pc",
+		NodeName:  "PC",
+		UpdatedAt: t1,
+		Days:      map[string]DailyUsage{},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case upd := <-subCh:
+		if len(upd.Nodes) != 1 || !upd.Nodes[0].LastSeenAt.Equal(t1) {
+			t.Fatalf("subscriber did not receive heartbeat lastSeenAt: %+v", upd)
+		}
+	default:
+		t.Fatal("expected subscriber notification on heartbeat")
+	}
+	raw1, err := os.ReadFile(nodePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw0, raw1) {
+		t.Fatal("unchanged heartbeat rewrote disk file unexpectedly")
+	}
+	if got := store.Snapshot().Nodes[0].LastSeenAt; !got.Equal(t1) {
+		t.Fatalf("in-memory LastSeenAt = %v, want %v", got, t1)
+	}
+
+	// Flush persists deferred LastSeenAt to disk.
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	reopened, err := Open(dir, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Snapshot().Nodes[0].LastSeenAt; !got.Equal(t1) {
+		t.Fatalf("reopened LastSeenAt after Flush = %v, want %v", got, t1)
+	}
+
+	// A real data change must persist immediately even inside heartbeatFlushEvery.
+	t2 := t1.Add(30 * time.Second)
+	store.now = func() time.Time { return t2 }
+	if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+		NodeID:    "pc",
+		NodeName:  "PC",
+		UpdatedAt: t2,
+		Days:      map[string]DailyUsage{"2026-12-11": {Tokens: TokenCounts{Input: 250}, CostUSD: 0.25}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	reopened2, err := Open(dir, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened2.Snapshot().Nodes[0].Days["2026-12-11"].Tokens.Input; got != 250 {
+		t.Fatalf("data change was not persisted immediately: got %d", got)
+	}
+
+	// Re-ingesting identical Days/Limits values or transient BurnRate-only decay
+	// must NOT trigger an immediate disk rewrite.
+	raw2, err := os.ReadFile(nodePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t3 := t2.Add(30 * time.Second)
+	store.now = func() time.Time { return t3 }
+	if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+		NodeID:    "pc",
+		NodeName:  "PC",
+		UpdatedAt: t3,
+		Days:      map[string]DailyUsage{"2026-12-11": {Tokens: TokenCounts{Input: 250}, CostUSD: 0.25}},
+		BurnRate:  &BurnRate{TokensPerMin: 10, CostUSDPerHour: 0.5, WindowMinutes: 15, ComputedAt: t3},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	raw3, err := os.ReadFile(nodePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw2, raw3) {
+		t.Fatal("identical Days and transient BurnRate-only update rewrote disk unexpectedly")
 	}
 }

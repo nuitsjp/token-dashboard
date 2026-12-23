@@ -25,6 +25,8 @@ func main() {
 			os.Exit(1)
 		}
 		args = args[3:]
+	} else if len(args) > 1 && args[0] == "--offline" {
+		args = args[1:]
 	}
 	switch args[0] {
 	case "graph", "usage":

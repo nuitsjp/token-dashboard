@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+var hasActiveCandidate = defaultHasActiveCandidate
+
+// OverrideCandidateCheck replaces the OS process check in tests and returns a restore function.
+func OverrideCandidateCheck(fn func(string) bool) func() {
+	prev := hasActiveCandidate
+	hasActiveCandidate = fn
+	return func() { hasActiveCandidate = prev }
+}
+
 // Run checks for a running IDE independently of Cursor, graph and quota reads.
 // The local reader needs a change signal. Collectors already poll graph.
 func Run(ctx context.Context, interval time.Duration, run func(context.Context, ...string) ([]byte, error), logger *slog.Logger, changed chan<- struct{}) {
@@ -21,7 +30,7 @@ func Run(ctx context.Context, interval time.Duration, run func(context.Context, 
 	}
 	failed := false
 	for ctx.Err() == nil {
-		if hasIDEData(home) {
+		if hasIDEData(home) && hasActiveCandidate(home) {
 			attempted, err := refresh(ctx, run)
 			if ctx.Err() != nil {
 				return

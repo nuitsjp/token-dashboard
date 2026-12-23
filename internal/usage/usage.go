@@ -408,6 +408,91 @@ func (d *Details) refreshActivity(now time.Time) *Details {
 	return d
 }
 
+// TouchHubNodes applies a pure already-online heartbeat update in place without
+// cloning or re-aggregating full multi-node history. It returns true when every
+// node in update carried no day/limit/burn-rate/metadata changes and was already online.
+func (s *State) TouchHubNodes(update hubstore.StreamUpdate, now time.Time) bool {
+	if len(update.Nodes) == 0 {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.latest == nil || s.latest.Details == nil || s.latest.Details.HubID == "" || s.latest.Details.HubID != update.HubID {
+		return false
+	}
+	d := s.latest.Details
+	idxByID := make(map[string]int, len(d.Nodes))
+	for i := range d.Nodes {
+		idxByID[d.Nodes[i].NodeID] = i
+	}
+	for _, n := range update.Nodes {
+		if len(n.Days) > 0 || n.Limits != nil {
+			return false
+		}
+		i, ok := idxByID[n.NodeID]
+		if !ok {
+			return false
+		}
+		cur := &d.Nodes[i]
+		if cur.Status != "online" {
+			return false
+		}
+		name := n.NodeName
+		if name == "" {
+			name = n.NodeID
+		}
+		if cur.NodeName != name || cur.Timezone != n.Timezone ||
+			cur.version != n.Version || cur.displaySource != n.DisplaySource ||
+			!slices.Equal(cur.Via, n.Via) || !sameBurnRate(cur.BurnRate, n.BurnRate) {
+			return false
+		}
+	}
+	nextNodes := slices.Clone(d.Nodes)
+	var nextStoreNodes []hubstore.NodeSnapshot
+	if len(s.latest.nodes) > 0 {
+		nextStoreNodes = slices.Clone(s.latest.nodes)
+	}
+	for _, n := range update.Nodes {
+		i := idxByID[n.NodeID]
+		seen := n.SeenAt()
+		if seen.IsZero() {
+			seen = now.UTC()
+		}
+		nextNodes[i].LastSeenAt = seen
+		if !n.UpdatedAt.IsZero() {
+			nextNodes[i].UpdatedAt = n.UpdatedAt
+		}
+		for j := range nextStoreNodes {
+			if nextStoreNodes[j].NodeID == n.NodeID {
+				nextStoreNodes[j].LastSeenAt = seen
+				if !n.UpdatedAt.IsZero() {
+					nextStoreNodes[j].UpdatedAt = n.UpdatedAt
+				}
+				break
+			}
+		}
+	}
+	nextDetails := *d
+	nextDetails.Nodes = nextNodes
+	nextStats := *s.latest
+	nextStats.Details = &nextDetails
+	nextStats.nodes = nextStoreNodes
+	s.latest = &nextStats
+	return true
+}
+
+func sameBurnRate(a *BurnRate, b *hubstore.BurnRate) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.TokensPerMin == b.TokensPerMin &&
+		a.CostUSDPerHour == b.CostUSDPerHour &&
+		a.WindowMinutes == b.WindowMinutes
+}
+
 // RefreshActivity ages Hub nodes even when no node sends another update.
 func (s *State) RefreshActivity(now time.Time) {
 	s.mu.Lock()

@@ -1,0 +1,1509 @@
+diff --git a/crates/tokscale-cli/src/commands/usage/grok.rs b/crates/tokscale-cli/src/commands/usage/grok.rs
+index c1d4d19..3caa05d 100644
+--- a/crates/tokscale-cli/src/commands/usage/grok.rs
++++ b/crates/tokscale-cli/src/commands/usage/grok.rs
+@@ -168,14 +168,100 @@ async fn fetch_billing_grpc(client: &reqwest::Client, token: &str) -> Result<Vec
+     Ok(resp.bytes().await?.to_vec())
+ }
+ 
++#[cfg(not(test))]
++const GROK_AGENT_COOLDOWN_SECS: u64 = 900;
++
++#[cfg(not(test))]
++#[derive(serde::Serialize, serde::Deserialize)]
++struct GrokAgentCooldown {
++    auth_len: u64,
++    auth_mtime_ns: u64,
++    failed_at_secs: u64,
++}
++
++#[cfg(not(test))]
++fn grok_auth_stamp() -> Option<(u64, u64)> {
++    let meta = std::fs::metadata(auth_path()).ok()?;
++    let mtime = meta.modified().ok()?;
++    let ns = mtime.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64;
++    Some((meta.len(), ns))
++}
++
++#[cfg(not(test))]
++fn grok_cooldown_path() -> std::path::PathBuf {
++    crate::paths::get_cache_dir().join("grok-agent-cooldown.json")
++}
++
++#[cfg(not(test))]
++fn grok_agent_in_cooldown() -> bool {
++    let Some((len, mtime_ns)) = grok_auth_stamp() else {
++        return false;
++    };
++    let Ok(raw) = std::fs::read_to_string(grok_cooldown_path()) else {
++        return false;
++    };
++    let Ok(entry) = serde_json::from_str::<GrokAgentCooldown>(&raw) else {
++        return false;
++    };
++    if entry.auth_len != len || entry.auth_mtime_ns != mtime_ns {
++        return false;
++    }
++    let now = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_secs())
++        .unwrap_or(0);
++    now.saturating_sub(entry.failed_at_secs) < GROK_AGENT_COOLDOWN_SECS
++}
++
++#[cfg(not(test))]
++fn record_grok_agent_result(ok: bool) {
++    let path = grok_cooldown_path();
++    if ok {
++        let _ = std::fs::remove_file(&path);
++        return;
++    }
++    let Some((auth_len, auth_mtime_ns)) = grok_auth_stamp() else {
++        return;
++    };
++    let failed_at_secs = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_secs())
++        .unwrap_or(0);
++    if let Some(dir) = path.parent() {
++        let _ = std::fs::create_dir_all(dir);
++    }
++    if let Ok(json) = serde_json::to_vec(&GrokAgentCooldown {
++        auth_len,
++        auth_mtime_ns,
++        failed_at_secs,
++    }) {
++        let _ = std::fs::write(&path, json);
++    }
++}
++
+ fn fetch_agent_billing(timeout: Duration) -> Option<Value> {
+-    let mut child = Command::new("grok")
+-        .args(["agent", "--no-leader", "stdio"])
++    #[cfg(not(test))]
++    if grok_agent_in_cooldown() {
++        return None;
++    }
++    let mut cmd = Command::new("grok");
++    cmd.args(["agent", "--no-leader", "stdio"])
+         .stdin(Stdio::piped())
+         .stdout(Stdio::piped())
+-        .stderr(Stdio::null())
+-        .spawn()
+-        .ok()?;
++        .stderr(Stdio::null());
++    #[cfg(windows)]
++    {
++        use std::os::windows::process::CommandExt;
++        cmd.creation_flags(0x0800_0000);
++    }
++    let mut child = match cmd.spawn() {
++        Ok(c) => c,
++        Err(_) => {
++            #[cfg(not(test))]
++            record_grok_agent_result(false);
++            return None;
++        }
++    };
+ 
+     let stdout = child.stdout.take()?;
+     let (tx, rx) = mpsc::channel();
+@@ -220,6 +306,9 @@ fn fetch_agent_billing(timeout: Duration) -> Option<Value> {
+     let _ = child.kill();
+     let _ = child.wait();
+ 
++    #[cfg(not(test))]
++    record_grok_agent_result(result.is_some());
++
+     result
+ }
+ 
+diff --git a/crates/tokscale-cli/src/main.rs b/crates/tokscale-cli/src/main.rs
+index c6afba9..d4342d9 100644
+--- a/crates/tokscale-cli/src/main.rs
++++ b/crates/tokscale-cli/src/main.rs
+@@ -826,6 +826,10 @@ fn validate_offline_command(command: Option<&Commands>) -> Result<()> {
+ fn main() -> Result<()> {
+     use std::io::IsTerminal;
+ 
++    if std::env::var_os("TOKEN_DASHBOARD_SERVE_STDIO").is_some() {
++        return run_serve_stdio();
++    }
++
+     let cli = Cli::parse();
+     if cli.debug {
+         tokscale_core::enable_codex_usage_debug();
+@@ -6699,6 +6703,104 @@ fn format_duration_ms(ms: i64) -> String {
+     }
+ }
+ 
++#[derive(serde::Deserialize)]
++#[serde(rename_all = "camelCase")]
++struct StdioRequest {
++    op: String,
++    #[serde(default)]
++    clients: Option<Vec<String>>,
++    #[serde(default)]
++    since: Option<String>,
++    #[serde(default)]
++    until: Option<String>,
++    #[serde(default)]
++    today: bool,
++    #[serde(default)]
++    home: Option<String>,
++    #[serde(default)]
++    incremental_since: Option<u64>,
++}
++
++fn run_serve_stdio() -> Result<()> {
++    use std::io::{BufRead, Write};
++    use tokscale_core::{generate_local_graph_report_v2, GroupBy};
++
++    tokscale_core::set_stdio_worker_mode(true);
++    tokscale_core::network::go_offline();
++    tui::settings::pin_bucket_timezone_if_unset(&None);
++    tokscale_core::model_alias::set_global(&tui::settings::load_model_aliases_for_home(&None));
++    let opencode_model_names = tokscale_core::opencode_model_name::load_for_home(None);
++    tokscale_core::opencode_model_name::set_global(opencode_model_names);
++
++    let rt = tokio::runtime::Runtime::new()?;
++    let stdin = std::io::stdin();
++    let stdout = std::io::stdout();
++    let mut out = std::io::BufWriter::new(stdout.lock());
++
++    for line in stdin.lock().lines() {
++        let line = match line {
++            Ok(l) => l,
++            Err(_) => break,
++        };
++        let trimmed = line.trim();
++        if trimmed.is_empty() {
++            continue;
++        }
++        let resp: serde_json::Value = match serde_json::from_str::<StdioRequest>(trimmed) {
++            Err(err) => serde_json::json!({ "ok": false, "error": format!("invalid request: {err}") }),
++            Ok(req) => match req.op.as_str() {
++                "ping" => serde_json::json!({ "ok": true }),
++                "antigravity_status" => match antigravity::detect_antigravity_connections() {
++                    Ok(conns) => serde_json::json!({
++                        "ok": true,
++                        "data": { "detectedConnections": conns.len() }
++                    }),
++                    Err(err) => serde_json::json!({ "ok": false, "error": err.to_string() }),
++                },
++                "graph" => {
++                    tokscale_core::set_incremental_since_override(req.incremental_since);
++                    let date = DateRangeFlags {
++                        today: req.today,
++                        yesterday: false,
++                        week: false,
++                        month: false,
++                        since: req.since,
++                        until: req.until,
++                        year: None,
++                    };
++                    let resolved_date = ResolvedReportDate::new(&date, &req.home);
++                    let options = tokscale_core::ReportOptions {
++                        home_dir: req.home.clone(),
++                        use_env_roots: use_env_roots(&req.home),
++                        clients: req.clients,
++                        since: resolved_date.since,
++                        until: resolved_date.until,
++                        year: resolved_date.year,
++                        group_by: GroupBy::default(),
++                        worktree_rollup: tokscale_core::WorktreeRollup::default(),
++                        scanner_settings: resolved_date.scanner_settings,
++                    };
++                    let res = rt.block_on(async { generate_local_graph_report_v2(options).await });
++                    tokscale_core::set_incremental_since_override(None);
++                    match res {
++                        Ok(graph_result) => {
++                            let data = to_ts_token_contribution_data(&graph_result, None, None);
++                            serde_json::json!({ "ok": true, "data": data })
++                        }
++                        Err(err) => serde_json::json!({ "ok": false, "error": err }),
++                    }
++                }
++                other => serde_json::json!({ "ok": false, "error": format!("unsupported op: {other}") }),
++            },
++        };
++        serde_json::to_writer(&mut out, &resp)?;
++        out.write_all(b"\n")?;
++        out.flush()?;
++    }
++    tokscale_core::flush_stdio_cache_if_needed(true);
++    Ok(())
++}
++
+ #[allow(clippy::too_many_arguments)]
+ fn run_graph_command(
+     output: Option<String>,
+diff --git a/crates/tokscale-core/src/lib.rs b/crates/tokscale-core/src/lib.rs
+index 3c35702..a97a2f5 100644
+--- a/crates/tokscale-core/src/lib.rs
++++ b/crates/tokscale-core/src/lib.rs
+@@ -1252,7 +1252,14 @@ impl PendingSourceCacheSave {
+ }
+ 
+ fn persist_source_cache(source_cache: &mut message_cache::SourceMessageCache) {
++    if message_cache::is_stdio_worker_mode() && incremental_since_cutoff().is_some() {
++        message_cache::flush_stdio_cache_if_needed(false);
++        return;
++    }
+     source_cache.save_if_dirty();
++    if message_cache::is_stdio_worker_mode() {
++        message_cache::clear_stdio_hot_dirty();
++    }
+ }
+ 
+ fn apply_source_cache_policy(
+@@ -1949,6 +1956,33 @@ pub fn enable_codex_usage_debug() {
+     CODEX_USAGE_DEBUG.store(true, std::sync::atomic::Ordering::Relaxed);
+ }
+ 
++pub use message_cache::{flush_stdio_cache_if_needed, set_stdio_worker_mode};
++
++static INCREMENTAL_SINCE_OVERRIDE: std::sync::atomic::AtomicU64 =
++    std::sync::atomic::AtomicU64::new(0);
++
++/// Sets an in-process mtime cutoff (UNIX seconds) for incremental local scans
++/// while preserving persistent shard caching. Pass `None` to clear.
++pub fn set_incremental_since_override(since_unix_secs: Option<u64>) {
++    INCREMENTAL_SINCE_OVERRIDE.store(
++        since_unix_secs.unwrap_or(0),
++        std::sync::atomic::Ordering::Relaxed,
++    );
++}
++
++fn incremental_since_cutoff() -> Option<std::time::SystemTime> {
++    let raw = INCREMENTAL_SINCE_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
++    let secs = if raw > 0 {
++        Some(raw)
++    } else {
++        std::env::var("TOKEN_DASHBOARD_INCREMENTAL_SINCE")
++            .ok()
++            .and_then(|value| value.parse::<u64>().ok())
++            .filter(|&seconds| seconds > 0)
++    }?;
++    std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs))
++}
++
+ #[derive(Default)]
+ struct CodexUsageGaps {
+     missing: usize,
+@@ -2174,7 +2208,28 @@ fn parse_all_messages_streaming<S: MessageSink>(
+         state: sessions::codex::CodexParseState,
+         fallback_timestamp_indices: Vec<usize>,
+     ) -> Option<message_cache::CachedSourceEntry> {
+-        let fingerprint = message_cache::SourceFingerprint::from_codex_path(path)?;
++        build_codex_cache_entry_with_fingerprint(
++            path,
++            raw_messages,
++            consumed_offset,
++            state,
++            fallback_timestamp_indices,
++            None,
++        )
++    }
++
++    fn build_codex_cache_entry_with_fingerprint(
++        path: &Path,
++        raw_messages: Vec<UnifiedMessage>,
++        consumed_offset: u64,
++        state: sessions::codex::CodexParseState,
++        fallback_timestamp_indices: Vec<usize>,
++        prefetched: Option<message_cache::SourceFingerprint>,
++    ) -> Option<message_cache::CachedSourceEntry> {
++        let fingerprint = match prefetched {
++            Some(fp) if !sessions::utils::is_zst_path(path) && fp.size == consumed_offset => fp,
++            _ => message_cache::SourceFingerprint::from_codex_path(path)?,
++        };
+         let codex_incremental = if sessions::utils::is_zst_path(path) {
+             message_cache::CodexIncrementalCache {
+                 state,
+@@ -3398,6 +3453,116 @@ fn parse_all_messages_streaming<S: MessageSink>(
+             // only to discard that digest before parsing it.
+             return parse_full_log_source(path, pricing, is_headless);
+         }
++        if !sessions::utils::is_zst_path(path) {
++            if let Some(ref entry) = cached {
++                if entry.billing_identity_generation > 0 {
++                    if let Some(check) = message_cache::check_codex_incremental_append(path, entry) {
++                        let fallback_timestamp = sessions::utils::file_modified_timestamp_ms(path);
++                        let cached = cached.expect("checked above");
++                        match check {
++                            message_cache::CodexAppendCheck::Unchanged => {
++                                let missing_usage = cached.codex_incremental.as_ref().map_or(
++                                    (false, false),
++                                    |incremental| {
++                                        (
++                                            incremental.state.is_missing_usage(),
++                                            incremental.state.has_own_synthetic_activity,
++                                        )
++                                    },
++                                );
++                                let turn_coverage = cached
++                                    .codex_incremental
++                                    .as_ref()
++                                    .map(|incremental| incremental.state.turn_coverage.clone())
++                                    .unwrap_or_default();
++                                return (
++                                    CachedParseOutcome {
++                                        messages: finalize_codex_messages(
++                                            cached.messages,
++                                            pricing,
++                                            is_headless,
++                                            &cached.fallback_timestamp_indices,
++                                            fallback_timestamp,
++                                        ),
++                                        retained_message_keys: HashSet::new(),
++                                        cache_entry: None,
++                                        invalidate_cache: false,
++                                    },
++                                    turn_coverage,
++                                    missing_usage,
++                                    None,
++                                );
++                            }
++                            message_cache::CodexAppendCheck::Appended { fingerprint } => {
++                                if let Some(codex_incremental) = cached.codex_incremental.as_ref() {
++                                    let parsed = sessions::codex::parse_codex_file_incremental(
++                                        path,
++                                        codex_incremental.consumed_offset,
++                                        codex_incremental.state.clone(),
++                                    );
++                                    if parsed.parse_succeeded && !parsed.unresolved_model_events {
++                                        let mut raw_messages = cached.messages.clone();
++                                        let mut fallback_timestamp_indices =
++                                            cached.fallback_timestamp_indices.clone();
++                                        let existing_len = raw_messages.len();
++                                        fallback_timestamp_indices.extend(
++                                            parsed
++                                                .fallback_timestamp_indices
++                                                .iter()
++                                                .map(|index| existing_len + index),
++                                        );
++                                        let missing_usage = (
++                                            parsed.is_missing_usage(),
++                                            parsed.state.has_own_synthetic_activity,
++                                        );
++                                        raw_messages.extend(parsed.messages);
++                                        let turn_coverage = parsed.state.turn_coverage.clone();
++                                        let cache_entry = build_codex_cache_entry_with_fingerprint(
++                                            path,
++                                            raw_messages.clone(),
++                                            parsed.consumed_offset,
++                                            parsed.state,
++                                            fallback_timestamp_indices.clone(),
++                                            Some(fingerprint),
++                                        );
++                                        if let Some(cache_entry) = cache_entry {
++                                            let messages = finalize_codex_messages(
++                                                raw_messages,
++                                                pricing,
++                                                is_headless,
++                                                &fallback_timestamp_indices,
++                                                fallback_timestamp,
++                                            );
++                                            return (
++                                                CachedParseOutcome {
++                                                    messages,
++                                                    retained_message_keys: HashSet::new(),
++                                                    cache_entry: Some(cache_entry),
++                                                    invalidate_cache: false,
++                                                },
++                                                turn_coverage,
++                                                missing_usage,
++                                                None,
++                                            );
++                                        }
++                                    }
++                                }
++                                let (mut outcome, turn_coverage, missing_usage, archive_failure) =
++                                    parse_full_log_source(path, pricing, is_headless);
++                                outcome.invalidate_cache = outcome.cache_entry.is_none();
++                                return (outcome, turn_coverage, missing_usage, archive_failure);
++                            }
++                            message_cache::CodexAppendCheck::Rewritten => {
++                                let (mut outcome, turn_coverage, missing_usage, archive_failure) =
++                                    parse_full_log_source(path, pricing, is_headless);
++                                outcome.invalidate_cache = outcome.cache_entry.is_none();
++                                return (outcome, turn_coverage, missing_usage, archive_failure);
++                            }
++                        }
++                    }
++                }
++            }
++        }
+         let Some(fingerprint_status) = message_cache::SourceFingerprint::check_codex_path(
+             path,
+             cached.as_ref().map(|entry| &entry.fingerprint),
+@@ -3553,6 +3718,7 @@ fn parse_all_messages_streaming<S: MessageSink>(
+     );
+     // Provisional offline count only. Keep databases (their WAL can be
+     // newer), and never write a partial scan to the shared message cache.
++    let incremental_cutoff = incremental_since_cutoff();
+     let cache_policy = if let Some(start) = std::env::var("TOKEN_DASHBOARD_RECENT_FROM")
+         .ok()
+         .and_then(|value| value.parse::<u64>().ok())
+@@ -3564,6 +3730,30 @@ fn parse_all_messages_streaming<S: MessageSink>(
+             });
+         }
+         SourceCachePolicy::InMemory
++    } else if let Some(start) = incremental_cutoff {
++        let keep_recent = |path: &PathBuf| {
++            let main_recent = path
++                .metadata()
++                .and_then(|m| m.modified())
++                .map_or(true, |t| t >= start);
++            if main_recent {
++                return true;
++            }
++            let mut wal = path.as_os_str().to_os_string();
++            wal.push("-wal");
++            std::fs::metadata(wal)
++                .ok()
++                .filter(|m| m.len() > 0)
++                .and_then(|m| m.modified().ok())
++                .is_some_and(|t| t >= start)
++        };
++        for paths in &mut scan_result.files {
++            paths.retain(&keep_recent);
++        }
++        scan_result.copilot_session_state_files.retain(&keep_recent);
++        scan_result.copilot_vscode_sessions.retain(&keep_recent);
++        scan_result.devin_session_logs.retain(&keep_recent);
++        cache_policy
+     } else {
+         cache_policy
+     };
+@@ -3779,7 +3969,11 @@ fn parse_all_messages_streaming<S: MessageSink>(
+             outcome
+         })
+         .collect();
+-    if include_all || include_synthetic || clients.iter().any(|client| client == "claude") {
++    let skip_missing_claude = incremental_cutoff.is_some()
++        || std::env::var_os("TOKEN_DASHBOARD_RECENT_FROM").is_some();
++    if !skip_missing_claude
++        && (include_all || include_synthetic || clients.iter().any(|client| client == "claude"))
++    {
+         let enabled = HashSet::from([ClientId::Claude]);
+         let mut history_roots = vec![PathBuf::from(
+             ClientId::Claude
+@@ -9923,6 +10117,7 @@ fn parse_antigravity_family_messages(
+         }
+         db_messages.extend(source_messages);
+     }
++    sessions::antigravity_cli::flush_antigravity_db_cache();
+ 
+     let mut messages = Vec::new();
+     messages.extend(antigravity_authoritative);
+@@ -10039,6 +10234,7 @@ fn parse_antigravity_family_messages_with_recount_proofs(
+         db_messages.extend(source_messages);
+         db_v1_messages.extend(source_v1_messages);
+     }
++    sessions::antigravity_cli::flush_antigravity_db_cache();
+ 
+     let mut messages = Vec::new();
+     messages.extend(antigravity_authoritative);
+diff --git a/crates/tokscale-core/src/message_cache.rs b/crates/tokscale-core/src/message_cache.rs
+index b6c291d..a8baa4e 100644
+--- a/crates/tokscale-core/src/message_cache.rs
++++ b/crates/tokscale-core/src/message_cache.rs
+@@ -12,8 +12,279 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+ use std::path::{Path, PathBuf};
+ #[cfg(test)]
+ use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Mutex, OnceLock};
+-use std::time::UNIX_EPOCH;
++use std::time::{Duration, Instant, UNIX_EPOCH};
++
++static STDIO_WORKER_MODE: AtomicBool = AtomicBool::new(false);
++static STDIO_HOT_DIRTY: AtomicBool = AtomicBool::new(false);
++static STDIO_HOT_OVERLAY: OnceLock<Mutex<HashMap<CacheKey, CachedSourceEntry>>> = OnceLock::new();
++static STDIO_WARM_READ_CACHE: OnceLock<Mutex<HashMap<CacheKey, CachedSourceEntry>>> =
++    OnceLock::new();
++static STDIO_LAST_FLUSH: OnceLock<Mutex<Instant>> = OnceLock::new();
++const STDIO_HOT_FLUSH_INTERVAL: Duration = Duration::from_secs(300);
++const STDIO_HOT_MAX_ENTRIES: usize = 64;
++const STDIO_WARM_READ_MAX_ENTRIES: usize = 64;
++
++/// Enables resident stdio-worker optimizations (in-memory hot entry overlay,
++/// deferred incremental shard flushing, and streaming Codex prefix hashing).
++pub fn set_stdio_worker_mode(enabled: bool) {
++    STDIO_WORKER_MODE.store(enabled, Ordering::Relaxed);
++    if enabled {
++        let _ = STDIO_LAST_FLUSH.get_or_init(|| Mutex::new(Instant::now()));
++    }
++}
++
++pub(crate) fn is_stdio_worker_mode() -> bool {
++    STDIO_WORKER_MODE.load(Ordering::Relaxed)
++}
++
++/// Flushes buffered hot entries from the resident stdio worker to disk shards
++/// when `force` is true or the deferred flush interval has elapsed.
++pub fn flush_stdio_cache_if_needed(force: bool) {
++    if !is_stdio_worker_mode() || !STDIO_HOT_DIRTY.load(Ordering::Relaxed) {
++        return;
++    }
++    let last_lock = STDIO_LAST_FLUSH.get_or_init(|| Mutex::new(Instant::now()));
++    if !force {
++        let last = *last_lock.lock().unwrap_or_else(|p| p.into_inner());
++        if last.elapsed() < STDIO_HOT_FLUSH_INTERVAL {
++            return;
++        }
++    }
++    let snapshot: Vec<CachedSourceEntry> = {
++        let overlay = STDIO_HOT_OVERLAY.get_or_init(|| Mutex::new(HashMap::new()));
++        overlay
++            .lock()
++            .unwrap_or_else(|p| p.into_inner())
++            .values()
++            .cloned()
++            .collect()
++    };
++    if !snapshot.is_empty() {
++        let mut cache = SourceMessageCache::load();
++        for entry in snapshot {
++            let key = CacheKey::from_entry(&entry);
++            let state = cache.state.get_mut().unwrap_or_else(|p| p.into_inner());
++            state.entries.insert(key.clone(), entry);
++            state.deleted_keys.remove(&key);
++            state.dirty_keys.insert(key);
++            state.dirty = true;
++        }
++        cache.save_if_dirty();
++    }
++    STDIO_HOT_DIRTY.store(false, Ordering::Relaxed);
++    *last_lock.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
++}
++
++pub(crate) fn clear_stdio_hot_dirty() {
++    STDIO_HOT_DIRTY.store(false, Ordering::Relaxed);
++    if let Some(last_lock) = STDIO_LAST_FLUSH.get() {
++        *last_lock.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
++    }
++}
++
++struct StreamingPrefixState {
++    offset: u64,
++    head: Vec<u8>,
++    mid: Vec<u8>,
++    tail: Vec<u8>,
++    hasher: Sha256,
++    digest: [u8; 32],
++}
++
++static CODEX_STREAMING_HASHERS: OnceLock<Mutex<HashMap<PathBuf, StreamingPrefixState>>> =
++    OnceLock::new();
++const CODEX_STREAMING_MAX_ENTRIES: usize = 64;
++const CODEX_STREAMING_SAMPLE_LEN: usize = 4096;
++
++fn read_window(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
++    if len == 0 {
++        return Some(Vec::new());
++    }
++    file.seek(SeekFrom::Start(offset)).ok()?;
++    let mut buf = vec![0u8; len];
++    file.read_exact(&mut buf).ok()?;
++    Some(buf)
++}
++
++fn read_streaming_windows(file: &mut File, size: u64) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
++    let head_len = (size as usize).min(CODEX_STREAMING_SAMPLE_LEN);
++    let head = read_window(file, 0, head_len)?;
++    let mid_off = size / 2;
++    let mid_len = (size.saturating_sub(mid_off) as usize).min(CODEX_STREAMING_SAMPLE_LEN);
++    let mid = read_window(file, mid_off, mid_len)?;
++    let tail_off = size.saturating_sub(CODEX_STREAMING_SAMPLE_LEN as u64);
++    let tail_len = (size.saturating_sub(tail_off) as usize).min(CODEX_STREAMING_SAMPLE_LEN);
++    let tail = read_window(file, tail_off, tail_len)?;
++    Some((head, mid, tail))
++}
++
++fn store_streaming_state(path: &Path, state: StreamingPrefixState) {
++    let lock = CODEX_STREAMING_HASHERS.get_or_init(|| Mutex::new(HashMap::new()));
++    let mut map = lock.lock().unwrap_or_else(|p| p.into_inner());
++    if map.len() >= CODEX_STREAMING_MAX_ENTRIES && !map.contains_key(path) {
++        map.clear();
++    }
++    map.insert(path.to_path_buf(), state);
++}
++
++pub(crate) enum CodexAppendCheck {
++    Unchanged,
++    Appended { fingerprint: SourceFingerprint },
++    Rewritten,
++}
++
++/// Checks a cached non-archive Codex transcript in at most one pass:
++/// - Unchanged files read only metadata + bounded samples (<=20 KiB).
++/// - Appended files in resident stdio mode resume the saved streaming SHA-256
++///   state after verifying head/mid/tail 4 KiB windows (~35 KiB read total).
++/// - Cold appends verify `0..consumed_offset` and hash `consumed_offset..size`
++///   in a single linear pass instead of hashing the entire file 3 times.
++pub(crate) fn check_codex_incremental_append(
++    path: &Path,
++    cached: &CachedSourceEntry,
++) -> Option<CodexAppendCheck> {
++    if primary_fingerprint_matches(path, &cached.fingerprint)? {
++        if codex_cache_entry_matches_fingerprint(cached, &cached.fingerprint) {
++            return Some(CodexAppendCheck::Unchanged);
++        }
++    }
++
++    let (new_size, modified_ns) = metadata_signature(path).ok()?;
++    let inc = match cached.codex_incremental.as_ref() {
++        Some(inc) if inc.ends_with_newline && new_size > inc.consumed_offset => inc,
++        _ => {
++            return Some(CodexAppendCheck::Rewritten);
++        }
++    };
++
++    if is_stdio_worker_mode() {
++        let saved_opt = CODEX_STREAMING_HASHERS
++            .get()
++            .and_then(|lock| {
++                let map = lock.lock().unwrap_or_else(|p| p.into_inner());
++                let saved = map.get(path)?;
++                if saved.offset == inc.consumed_offset && saved.digest == inc.prefix_hash {
++                    Some((
++                        saved.offset,
++                        saved.head.clone(),
++                        saved.mid.clone(),
++                        saved.tail.clone(),
++                        saved.hasher.clone(),
++                    ))
++                } else {
++                    None
++                }
++            });
++        if let Some((saved_offset, saved_head, saved_mid, saved_tail, mut hasher)) = saved_opt {
++            if let Ok(mut file) = File::open(path) {
++                if let Some((cur_head, cur_mid, cur_tail)) =
++                    read_streaming_windows(&mut file, saved_offset)
++                {
++                    if cur_head == saved_head && cur_mid == saved_mid && cur_tail == saved_tail {
++                        let mut ok = file.seek(SeekFrom::Start(saved_offset)).is_ok();
++                        let mut remaining = new_size.saturating_sub(saved_offset);
++                        let mut buf = [0u8; HASH_BUFFER_BYTES];
++                        while ok && remaining > 0 {
++                            let to_read = remaining.min(HASH_BUFFER_BYTES as u64) as usize;
++                            match file.read(&mut buf[..to_read]) {
++                                Ok(0) | Err(_) => ok = false,
++                                Ok(n) => {
++                                    hasher.update(&buf[..n]);
++                                    remaining -= n as u64;
++                                }
++                            }
++                        }
++                        if ok {
++                            let new_digest: [u8; 32] = hasher.clone().finalize().into();
++                            if let Some((new_head, new_mid, new_tail)) =
++                                read_streaming_windows(&mut file, new_size)
++                            {
++                                store_streaming_state(
++                                    path,
++                                    StreamingPrefixState {
++                                        offset: new_size,
++                                        head: new_head,
++                                        mid: new_mid,
++                                        tail: new_tail,
++                                        hasher,
++                                        digest: new_digest,
++                                    },
++                                );
++                            }
++                            let sample_hashes = compute_sample_hashes(path, new_size)?;
++                            return Some(CodexAppendCheck::Appended {
++                                fingerprint: SourceFingerprint {
++                                    size: new_size,
++                                    modified_ns,
++                                    sample_hashes,
++                                    content_hash: new_digest,
++                                    related_files: Vec::new(),
++                                },
++                            });
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    // Single-pass exact SHA-256 over [0..consumed_offset] and [consumed_offset..new_size].
++    let mut file = File::open(path).ok()?;
++    let mut hasher = Sha256::new();
++    let mut buf = [0u8; HASH_BUFFER_BYTES];
++    let mut remaining = inc.consumed_offset;
++    while remaining > 0 {
++        let to_read = remaining.min(HASH_BUFFER_BYTES as u64) as usize;
++        let n = file.read(&mut buf[..to_read]).ok()?;
++        if n == 0 {
++            return None;
++        }
++        hasher.update(&buf[..n]);
++        remaining -= n as u64;
++    }
++    let prefix_digest: [u8; 32] = hasher.clone().finalize().into();
++    let mut tail_remaining = new_size.saturating_sub(inc.consumed_offset);
++    while tail_remaining > 0 {
++        let to_read = tail_remaining.min(HASH_BUFFER_BYTES as u64) as usize;
++        let n = file.read(&mut buf[..to_read]).ok()?;
++        if n == 0 {
++            return None;
++        }
++        hasher.update(&buf[..n]);
++        tail_remaining -= n as u64;
++    }
++    let full_digest: [u8; 32] = hasher.clone().finalize().into();
++    if is_stdio_worker_mode() {
++        if let Some((head, mid, tail)) = read_streaming_windows(&mut file, new_size) {
++            store_streaming_state(
++                path,
++                StreamingPrefixState {
++                    offset: new_size,
++                    head,
++                    mid,
++                    tail,
++                    hasher,
++                    digest: full_digest,
++                },
++            );
++        }
++    }
++    let sample_hashes = compute_sample_hashes(path, new_size)?;
++    let fingerprint = SourceFingerprint {
++        size: new_size,
++        modified_ns,
++        sample_hashes,
++        content_hash: full_digest,
++        related_files: Vec::new(),
++    };
++    if prefix_digest == inc.prefix_hash {
++        Some(CodexAppendCheck::Appended { fingerprint })
++    } else {
++        Some(CodexAppendCheck::Rewritten)
++    }
++}
+ 
+ // CACHE_FORMAT_VERSION changes only when the serialized storage layout or a
+ // cross-client type such as UnifiedMessage changes incompatibly. Parser-only
+@@ -3828,6 +4099,7 @@ struct CacheState {
+     /// when the read fails so a broken cache directory cannot make every file
+     /// in a lane retry the same I/O.
+     loaded_namespaces: HashSet<&'static str>,
++    loaded_shards: HashSet<CacheShardKey>,
+     dirty: bool,
+     dirty_keys: HashSet<CacheKey>,
+     deleted_keys: HashMap<CacheKey, DeletionReason>,
+@@ -3943,6 +4215,115 @@ impl SourceMessageCache {
+             .unwrap_or_else(|poisoned| poisoned.into_inner())
+     }
+ 
++    fn apply_loaded_shard(
++        state: &mut CacheState,
++        identity: CacheIdentity,
++        shard_key: CacheShardKey,
++        path: &Path,
++    ) {
++        let (entries, migrated) = match read_shard(path, identity) {
++            ShardReadStatus::Loaded(entries) => (entries, false),
++            ShardReadStatus::Migrated(entries) => (entries, true),
++            ShardReadStatus::Missing => return,
++            ShardReadStatus::Stale => {
++                state.rewrite_shards.insert(shard_key);
++                state.dirty = true;
++                return;
++            }
++            ShardReadStatus::Invalid(error) => {
++                warn_cache_failure_once("source message cache shard is invalid", path, &error);
++                state.rewrite_shards.insert(shard_key);
++                state.dirty = true;
++                return;
++            }
++        };
++        if migrated {
++            state.rewrite_shards.insert(shard_key.clone());
++            state.dirty = true;
++        }
++        for mut entry in entries {
++            let key = CacheKey::from_entry(&entry);
++            if key.shard() != shard_key || !entry.identity_is_current() {
++                state.rewrite_shards.insert(shard_key.clone());
++                state.dirty = true;
++                continue;
++            }
++            let repaired_billing = entry.remove_legacy_claude_tool_result_billing();
++            if !key.path.to_path_buf().exists() && !entry.holds_retained_history() {
++                state.deleted_keys.insert(key, DeletionReason::Missing);
++                state.dirty = true;
++                continue;
++            }
++            if state.entries.contains_key(&key)
++                || state.dirty_keys.contains(&key)
++                || state.deleted_keys.contains_key(&key)
++            {
++                continue;
++            }
++            let repaired_placeholders = entry.remove_claude_synthetic_placeholders();
++            if repaired_billing || repaired_placeholders {
++                state.dirty_keys.insert(key.clone());
++                state.dirty = true;
++            }
++            state.entries.insert(key, entry);
++        }
++    }
++
++    fn ensure_shard_loaded(
++        &self,
++        state: &mut CacheState,
++        identity: CacheIdentity,
++        shard_key: CacheShardKey,
++    ) {
++        if !self.persistent
++            || state.loaded_namespaces.contains(identity.namespace)
++            || !state.loaded_shards.insert(shard_key.clone())
++        {
++            return;
++        }
++        let Some(shard_root) = cache_shard_dir() else {
++            return;
++        };
++        let path = shard_path(&shard_root, &shard_key);
++        if !path.exists() {
++            return;
++        }
++        let Some(lock_path) = cache_lock_path() else {
++            return;
++        };
++        if let Err(error) = ensure_cache_dir(&shard_root) {
++            warn_cache_failure_once(
++                "source message cache directory is unavailable",
++                &shard_root,
++                &error,
++            );
++            return;
++        }
++        remove_legacy_monolith_cache_once();
++        let lock_file = match OpenOptions::new()
++            .read(true)
++            .write(true)
++            .create(true)
++            .truncate(false)
++            .open(&lock_path)
++        {
++            Ok(file) => file,
++            Err(error) => {
++                warn_cache_failure_once(
++                    "source message cache lock is unavailable",
++                    &lock_path,
++                    &error,
++                );
++                return;
++            }
++        };
++        if let Err(error) = fs2::FileExt::lock_shared(&lock_file) {
++            warn_cache_failure_once("source message cache lock failed", &lock_path, &error);
++            return;
++        }
++        Self::apply_loaded_shard(state, identity, shard_key, &path);
++    }
++
+     /// Reads `namespace`'s shards into `state` the first time it is needed.
+     ///
+     /// Missing-source pruning happens here rather than in one pass over the
+@@ -4016,6 +4397,9 @@ impl SourceMessageCache {
+                 namespace: namespace.to_string(),
+                 index,
+             };
++            if !state.loaded_shards.insert(shard_key.clone()) {
++                continue;
++            }
+             let path = dir_entry.path();
+             let (entries, migrated) = match read_shard(&path, identity) {
+                 ShardReadStatus::Loaded(entries) => (entries, false),
+@@ -4083,6 +4467,23 @@ impl SourceMessageCache {
+ 
+     pub(crate) fn insert(&mut self, entry: CachedSourceEntry) {
+         let key = CacheKey::from_entry(&entry);
++        if self.persistent && is_stdio_worker_mode() {
++            if let Some(warm) = STDIO_WARM_READ_CACHE.get() {
++                warm.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
++            }
++            let overlay = STDIO_HOT_OVERLAY.get_or_init(|| Mutex::new(HashMap::new()));
++            let mut map = overlay.lock().unwrap_or_else(|p| p.into_inner());
++            if map.len() >= STDIO_HOT_MAX_ENTRIES && !map.contains_key(&key) {
++                drop(map);
++                flush_stdio_cache_if_needed(true);
++                let mut map2 = overlay.lock().unwrap_or_else(|p| p.into_inner());
++                map2.clear();
++                map2.insert(key.clone(), entry.clone());
++            } else {
++                map.insert(key.clone(), entry.clone());
++            }
++            STDIO_HOT_DIRTY.store(true, Ordering::Relaxed);
++        }
+         let state = self.state.get_mut().unwrap_or_else(|p| p.into_inner());
+         state.entries.insert(key.clone(), entry);
+         state.deleted_keys.remove(&key);
+@@ -4151,18 +4552,46 @@ impl SourceMessageCache {
+     ///   `save_if_dirty`, so its payload has to still be there.
+     pub(crate) fn take(&self, identity: CacheIdentity, path: &Path) -> Option<CachedSourceEntry> {
+         let key = CacheKey::new(identity, path);
++        if self.persistent && is_stdio_worker_mode() {
++            if let Some(overlay) = STDIO_HOT_OVERLAY.get() {
++                let map = overlay.lock().unwrap_or_else(|p| p.into_inner());
++                if let Some(entry) = map.get(&key) {
++                    if entry.matches_identity(identity) {
++                        return Some(entry.clone());
++                    }
++                }
++            }
++            if let Some(warm) = STDIO_WARM_READ_CACHE.get() {
++                let map = warm.lock().unwrap_or_else(|p| p.into_inner());
++                if let Some(entry) = map.get(&key) {
++                    if entry.matches_identity(identity) {
++                        return Some(entry.clone());
++                    }
++                }
++            }
++        }
+         let mut state = self.state();
+-        self.ensure_namespace_loaded(&mut state, identity.namespace);
++        self.ensure_shard_loaded(&mut state, identity, key.shard());
+         let retains_history = retained_history_key_filter(identity.namespace).is_some();
+         let dirty = state.dirty_keys.contains(&key);
+         let entry = state.entries.get_mut(&key)?;
+         if !entry.matches_identity(identity) {
+             return None;
+         }
+-        if dirty || (retains_history && entry.holds_retained_history()) {
+-            return Some(entry.clone());
++        let taken = if dirty || (retains_history && entry.holds_retained_history()) {
++            entry.clone()
++        } else {
++            entry.take_payload()
++        };
++        if self.persistent && is_stdio_worker_mode() && !dirty {
++            let warm = STDIO_WARM_READ_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
++            let mut map = warm.lock().unwrap_or_else(|p| p.into_inner());
++            if map.len() >= STDIO_WARM_READ_MAX_ENTRIES && !map.contains_key(&key) {
++                map.clear();
++            }
++            map.insert(key, taken.clone());
+         }
+-        Some(entry.take_payload())
++        Some(taken)
+     }
+ 
+     pub(crate) fn remove(&mut self, identity: CacheIdentity, path: &Path) {
+@@ -4173,10 +4602,21 @@ impl SourceMessageCache {
+     /// `take`. Persistence stays in the normal bounded lane flush.
+     pub(crate) fn invalidate(&self, identity: CacheIdentity, path: &Path) {
+         let key = CacheKey::new(identity, path);
++        if self.persistent && is_stdio_worker_mode() {
++            if let Some(overlay) = STDIO_HOT_OVERLAY.get() {
++                overlay
++                    .lock()
++                    .unwrap_or_else(|p| p.into_inner())
++                    .remove(&key);
++            }
++            if let Some(warm) = STDIO_WARM_READ_CACHE.get() {
++                warm.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
++            }
++        }
+         // Load first: an invalidation has to record the fingerprint it is
+         // replacing, and an unread namespace holds no entry to record.
+         let mut state = self.state();
+-        self.ensure_namespace_loaded(&mut state, identity.namespace);
++        self.ensure_shard_loaded(&mut state, identity, key.shard());
+         if let Some(entry) = state.entries.remove(&key) {
+             state.dirty_keys.remove(&key);
+             state
+@@ -4188,12 +4628,22 @@ impl SourceMessageCache {
+ 
+     #[cfg(test)]
+     pub(crate) fn loaded_namespace_count(&self) -> usize {
+-        self.state().loaded_namespaces.len()
++        let state = self.state();
++        let mut names: HashSet<&str> = state.loaded_namespaces.iter().copied().collect();
++        for shard in &state.loaded_shards {
++            names.insert(shard.namespace.as_str());
++        }
++        names.len()
+     }
+ 
+     #[cfg(test)]
+     pub(crate) fn namespace_is_loaded(&self, namespace: &str) -> bool {
+-        self.state().loaded_namespaces.contains(namespace)
++        let state = self.state();
++        state.loaded_namespaces.contains(namespace)
++            || state
++                .loaded_shards
++                .iter()
++                .any(|shard| shard.namespace == namespace)
+     }
+ 
+     /// Whether the cache is holding a husk: an entry it still knows about
+diff --git a/crates/tokscale-core/src/pricing/cache.rs b/crates/tokscale-core/src/pricing/cache.rs
+index bd4dfa1..760b326 100644
+--- a/crates/tokscale-core/src/pricing/cache.rs
++++ b/crates/tokscale-core/src/pricing/cache.rs
+@@ -1,9 +1,11 @@
++use bincode::Options;
+ use serde::{Deserialize, Serialize};
+ use std::fs;
+-use std::path::PathBuf;
++use std::path::{Path, PathBuf};
+ use std::time::SystemTime;
+ 
+ const CACHE_TTL_SECS: u64 = 3600;
++const PRICING_SIDECAR_MAGIC: u32 = 0x5444_5031; // "TDP1"
+ 
+ pub fn get_cache_dir() -> PathBuf {
+     crate::paths::get_cache_dir()
+@@ -19,20 +21,96 @@ pub struct CachedData<T> {
+     pub data: T,
+ }
+ 
+-fn load_cache_with_policy<T: for<'de> Deserialize<'de>>(
++#[derive(Serialize, Deserialize)]
++struct BinaryPricingSidecar<T> {
++    magic: u32,
++    json_len: u64,
++    mtime_secs: u64,
++    mtime_nanos: u32,
++    cached: CachedData<T>,
++}
++
++fn sidecar_path(canonical_path: &Path) -> PathBuf {
++    let mut name = canonical_path.as_os_str().to_os_string();
++    name.push(".bincode");
++    PathBuf::from(name)
++}
++
++fn file_stamp(path: &Path) -> Option<(u64, u64, u32)> {
++    let meta = fs::metadata(path).ok()?;
++    let modified = meta.modified().ok()?;
++    let dur = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
++    Some((meta.len(), dur.as_secs(), dur.subsec_nanos()))
++}
++
++fn load_binary_sidecar<T: for<'de> Deserialize<'de>>(
++    canonical_path: &Path,
++    stamp: (u64, u64, u32),
++) -> Option<CachedData<T>> {
++    let raw = fs::read(sidecar_path(canonical_path)).ok()?;
++    let sidecar: BinaryPricingSidecar<T> = bincode::options().deserialize(&raw).ok()?;
++    if sidecar.magic != PRICING_SIDECAR_MAGIC
++        || (sidecar.json_len, sidecar.mtime_secs, sidecar.mtime_nanos) != stamp
++    {
++        return None;
++    }
++    Some(sidecar.cached)
++}
++
++fn write_binary_sidecar<T: Serialize>(
++    canonical_path: &Path,
++    stamp: (u64, u64, u32),
++    cached: &CachedData<T>,
++) {
++    let sidecar = BinaryPricingSidecar {
++        magic: PRICING_SIDECAR_MAGIC,
++        json_len: stamp.0,
++        mtime_secs: stamp.1,
++        mtime_nanos: stamp.2,
++        cached: CachedData {
++            timestamp: cached.timestamp,
++            data: &cached.data,
++        },
++    };
++    let Ok(bytes) = bincode::options().serialize(&sidecar) else {
++        return;
++    };
++    let final_path = sidecar_path(canonical_path);
++    let Some(dir) = final_path.parent() else {
++        return;
++    };
++    let nanos = SystemTime::now()
++        .duration_since(SystemTime::UNIX_EPOCH)
++        .map(|d| d.as_nanos() as u64)
++        .unwrap_or(0);
++    let tmp_path = dir.join(format!(".pricing-bin.{}.{:x}.tmp", std::process::id(), nanos));
++    let ok = fs::write(&tmp_path, &bytes)
++        .and_then(|_| crate::fs_atomic::replace_file(&tmp_path, &final_path))
++        .is_ok();
++    if !ok {
++        let _ = fs::remove_file(&tmp_path);
++    }
++}
++
++fn load_cache_with_policy<T: Serialize + for<'de> Deserialize<'de>>(
+     filename: &str,
+     allow_stale: bool,
+ ) -> Option<T> {
+     let canonical_path = get_cache_path(filename);
+-    let cached: CachedData<T> = match fs::read_to_string(&canonical_path) {
+-        Ok(content) => serde_json::from_str(&content).ok()?,
+-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+-            legacy_cache_paths(filename).into_iter().find_map(|path| {
+-                let content = fs::read_to_string(&path).ok()?;
+-                serde_json::from_str(&content).ok()
+-            })?
++    let cached: CachedData<T> = if let Some(stamp) = file_stamp(&canonical_path) {
++        if let Some(fast) = load_binary_sidecar(&canonical_path, stamp) {
++            fast
++        } else {
++            let content = fs::read_to_string(&canonical_path).ok()?;
++            let parsed: CachedData<T> = serde_json::from_str(&content).ok()?;
++            write_binary_sidecar(&canonical_path, stamp, &parsed);
++            parsed
+         }
+-        Err(_) => return None,
++    } else {
++        legacy_cache_paths(filename).into_iter().find_map(|path| {
++            let content = fs::read_to_string(&path).ok()?;
++            serde_json::from_str(&content).ok()
++        })?
+     };
+ 
+     let now = SystemTime::now()
+@@ -51,11 +129,11 @@ fn load_cache_with_policy<T: for<'de> Deserialize<'de>>(
+     Some(cached.data)
+ }
+ 
+-pub fn load_cache<T: for<'de> Deserialize<'de>>(filename: &str) -> Option<T> {
++pub fn load_cache<T: Serialize + for<'de> Deserialize<'de>>(filename: &str) -> Option<T> {
+     load_cache_with_policy(filename, false)
+ }
+ 
+-pub fn load_cache_any_age<T: for<'de> Deserialize<'de>>(filename: &str) -> Option<T> {
++pub fn load_cache_any_age<T: Serialize + for<'de> Deserialize<'de>>(filename: &str) -> Option<T> {
+     load_cache_with_policy(filename, true)
+ }
+ 
+@@ -97,6 +175,8 @@ pub fn save_cache<T: Serialize>(filename: &str, data: &T) -> Result<(), std::io:
+ 
+     if write_result.is_err() {
+         let _ = fs::remove_file(&tmp_path);
++    } else if let Some(stamp) = file_stamp(&final_path) {
++        write_binary_sidecar(&final_path, stamp, &cached);
+     }
+ 
+     write_result
+diff --git a/crates/tokscale-core/src/sessions/antigravity_cli.rs b/crates/tokscale-core/src/sessions/antigravity_cli.rs
+index dff5f63..4d8768b 100644
+--- a/crates/tokscale-core/src/sessions/antigravity_cli.rs
++++ b/crates/tokscale-core/src/sessions/antigravity_cli.rs
+@@ -61,10 +61,20 @@
+ use super::utils::{open_readonly_sqlite_opt, sqlite_for_each_row_on, SqliteScan};
+ use super::{normalize_workspace_key, workspace_label_from_key, UnifiedMessage};
+ use crate::{pricing, provider_identity, TokenBreakdown};
++#[cfg(not(test))]
++use bincode::Options;
+ use rusqlite::Connection;
++#[cfg(not(test))]
++use serde::{Deserialize, Serialize};
+ use std::collections::{HashMap, HashSet};
+ use std::ops::RangeInclusive;
+ use std::path::Path;
++#[cfg(not(test))]
++use std::path::PathBuf;
++#[cfg(not(test))]
++use std::sync::{Mutex, OnceLock};
++#[cfg(not(test))]
++use std::time::{SystemTime, UNIX_EPOCH};
+ 
+ /// Bump when parsing behavior for Antigravity generation databases changes.
+ /// The CLI and IDE extension clients share this parser and cache generation.
+@@ -112,11 +122,181 @@ fn parse_antigravity_db_file_with_v1(
+     parse_antigravity_db_file_inner(path, client, true)
+ }
+ 
++#[cfg(not(test))]
++const AG_DB_CACHE_MAGIC: u32 = 0x5444_4147; // "TDAG"
++#[cfg(not(test))]
++const AG_DB_CACHE_VERSION: u32 = 1;
++#[cfg(not(test))]
++const AG_DB_CACHE_FILENAME: &str = "antigravity-db-cache-v1.bin";
++
++#[cfg(not(test))]
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++struct AgDbFingerprint {
++    parser_version: u32,
++    client: String,
++    include_v1: bool,
++    db_size: u64,
++    db_mtime_ns: u64,
++    wal_exists: bool,
++    wal_size: u64,
++    wal_mtime_ns: u64,
++}
++
++#[cfg(not(test))]
++#[derive(Clone, Serialize, Deserialize)]
++struct AgDbCacheEntry {
++    fingerprint: AgDbFingerprint,
++    messages: Vec<UnifiedMessage>,
++    v1_messages: Vec<UnifiedMessage>,
++}
++
++#[cfg(not(test))]
++#[derive(Serialize, Deserialize)]
++struct AgDbCacheFile {
++    magic: u32,
++    version: u32,
++    entries: HashMap<String, AgDbCacheEntry>,
++}
++
++#[cfg(not(test))]
++#[derive(Default)]
++struct AgDbCacheState {
++    cache_path: Option<PathBuf>,
++    entries: HashMap<String, AgDbCacheEntry>,
++    dirty: bool,
++}
++
++#[cfg(not(test))]
++static AG_DB_CACHE: OnceLock<Mutex<AgDbCacheState>> = OnceLock::new();
++
++#[cfg(not(test))]
++fn ag_db_cache_path() -> PathBuf {
++    crate::paths::get_cache_dir().join(AG_DB_CACHE_FILENAME)
++}
++
++#[cfg(not(test))]
++fn ag_db_file_stamp(path: &Path) -> Option<(u64, u64)> {
++    let meta = std::fs::metadata(path).ok()?;
++    let modified = meta.modified().ok()?;
++    let ns = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos() as u64;
++    Some((meta.len(), ns))
++}
++
++#[cfg(not(test))]
++fn ag_db_fingerprint(path: &Path, client: &str, include_v1: bool) -> Option<AgDbFingerprint> {
++    let (db_size, db_mtime_ns) = ag_db_file_stamp(path)?;
++    let mut wal_path = path.as_os_str().to_os_string();
++    wal_path.push("-wal");
++    let (wal_exists, wal_size, wal_mtime_ns) = match ag_db_file_stamp(Path::new(&wal_path)) {
++        Some((sz, ns)) if sz > 0 => (true, sz, ns),
++        _ => (false, 0, 0),
++    };
++    Some(AgDbFingerprint {
++        parser_version: ANTIGRAVITY_DB_PARSER_BASE_VERSION,
++        client: client.to_string(),
++        include_v1,
++        db_size,
++        db_mtime_ns,
++        wal_exists,
++        wal_size,
++        wal_mtime_ns,
++    })
++}
++
++#[cfg(not(test))]
++fn ag_db_cache_key(path: &Path, client: &str, include_v1: bool) -> String {
++    format!(
++        "{}|{}|{}",
++        client,
++        if include_v1 { 1 } else { 0 },
++        path.to_string_lossy()
++    )
++}
++
++#[cfg(not(test))]
++fn ensure_ag_db_cache_loaded(state: &mut AgDbCacheState) {
++    let path = ag_db_cache_path();
++    if state.cache_path.as_ref() == Some(&path) {
++        return;
++    }
++    state.cache_path = Some(path.clone());
++    state.entries.clear();
++    state.dirty = false;
++    if let Ok(raw) = std::fs::read(&path) {
++        if let Ok(file) = bincode::options().deserialize::<AgDbCacheFile>(&raw) {
++            if file.magic == AG_DB_CACHE_MAGIC && file.version == AG_DB_CACHE_VERSION {
++                state.entries = file.entries;
++            }
++        }
++    }
++}
++
++#[cfg(not(test))]
++pub(crate) fn flush_antigravity_db_cache() {
++    let Some(lock) = AG_DB_CACHE.get() else {
++        return;
++    };
++    let (path, snapshot) = {
++        let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
++        if !state.dirty {
++            return;
++        }
++        let Some(path) = state.cache_path.clone() else {
++            return;
++        };
++        state.dirty = false;
++        (path, state.entries.clone())
++    };
++    let payload = AgDbCacheFile {
++        magic: AG_DB_CACHE_MAGIC,
++        version: AG_DB_CACHE_VERSION,
++        entries: snapshot,
++    };
++    let Ok(bytes) = bincode::options().serialize(&payload) else {
++        return;
++    };
++    let Some(dir) = path.parent() else {
++        return;
++    };
++    if std::fs::create_dir_all(dir).is_err() {
++        return;
++    }
++    let nanos = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_nanos() as u64)
++        .unwrap_or(0);
++    let tmp = dir.join(format!(".agdb-cache.{}.{:x}.tmp", std::process::id(), nanos));
++    let ok = std::fs::write(&tmp, &bytes)
++        .and_then(|_| crate::fs_atomic::replace_file(&tmp, &path))
++        .is_ok();
++    if !ok {
++        let _ = std::fs::remove_file(&tmp);
++    }
++}
++
++#[cfg(test)]
++pub(crate) fn flush_antigravity_db_cache() {}
++
+ fn parse_antigravity_db_file_inner(
+     path: &Path,
+     client: &'static str,
+     include_v1: bool,
+ ) -> (Vec<UnifiedMessage>, Vec<UnifiedMessage>, bool) {
++    #[cfg(not(test))]
++    let pre_fp = ag_db_fingerprint(path, client, include_v1);
++    #[cfg(not(test))]
++    if let Some(ref fp) = pre_fp {
++        let lock = AG_DB_CACHE.get_or_init(|| Mutex::new(AgDbCacheState::default()));
++        let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
++        ensure_ag_db_cache_loaded(&mut state);
++        let key = ag_db_cache_key(path, client, include_v1);
++        if let Some(cached) = state.entries.get(&key) {
++            if cached.fingerprint == *fp {
++                return (cached.messages.clone(), cached.v1_messages.clone(), true);
++            }
++        }
++    }
++
+     let Some(conn) = open_readonly_sqlite_opt(path) else {
+         return (Vec::new(), Vec::new(), false);
+     };
+@@ -196,6 +376,27 @@ fn parse_antigravity_db_file_inner(
+         }
+     }
+ 
++    #[cfg(not(test))]
++    if read_complete {
++        if let (Some(before), Some(after)) = (pre_fp, ag_db_fingerprint(path, client, include_v1)) {
++            if before == after {
++                let lock = AG_DB_CACHE.get_or_init(|| Mutex::new(AgDbCacheState::default()));
++                let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
++                ensure_ag_db_cache_loaded(&mut state);
++                let key = ag_db_cache_key(path, client, include_v1);
++                state.entries.insert(
++                    key,
++                    AgDbCacheEntry {
++                        fingerprint: after,
++                        messages: messages.clone(),
++                        v1_messages: v1_messages.clone(),
++                    },
++                );
++                state.dirty = true;
++            }
++        }
++    }
++
+     (messages, v1_messages, read_complete)
+ }
+ 
+diff --git a/crates/tokscale-core/src/sessions/utils.rs b/crates/tokscale-core/src/sessions/utils.rs
+index c6dbe22..9dad278 100644
+--- a/crates/tokscale-core/src/sessions/utils.rs
++++ b/crates/tokscale-core/src/sessions/utils.rs
+@@ -308,12 +308,71 @@ pub(crate) fn file_modified_timestamp_ms(path: &Path) -> i64 {
+     file_modified_timestamp_ms_opt(path).unwrap_or_else(|| chrono::Utc::now().timestamp_millis())
+ }
+ 
++fn sqlite_is_wal_mode(path: &Path) -> bool {
++    let Ok(mut file) = std::fs::File::open(path) else {
++        return false;
++    };
++    let mut header = [0u8; 20];
++    file.read_exact(&mut header).is_ok()
++        && &header[..16] == b"SQLite format 3\0"
++        && header[18] == 2
++        && header[19] == 2
++}
++
++fn sqlite_has_non_empty_wal(path: &Path) -> bool {
++    let mut wal = path.as_os_str().to_os_string();
++    wal.push("-wal");
++    std::fs::metadata(wal).is_ok_and(|meta| meta.len() > 0)
++}
++
++fn sqlite_immutable_uri(path: &Path) -> Option<String> {
++    let raw = path.to_str()?;
++    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(raw);
++    let normalized = stripped.replace('\\', "/");
++    let mut encoded = String::with_capacity(normalized.len() + 32);
++    encoded.push_str("file:");
++    let rest = if let Some(unc) = normalized.strip_prefix("//") {
++        encoded.push_str("//");
++        unc
++    } else if normalized.as_bytes().get(1) == Some(&b':') {
++        encoded.push_str("///");
++        normalized.as_str()
++    } else {
++        normalized.as_str()
++    };
++    for ch in rest.chars() {
++        match ch {
++            '%' => encoded.push_str("%25"),
++            '?' => encoded.push_str("%3F"),
++            '#' => encoded.push_str("%23"),
++            _ => encoded.push(ch),
++        }
++    }
++    encoded.push_str("?mode=ro&immutable=1");
++    Some(encoded)
++}
++
+ /// Open a SQLite file for read-only access with no mutex (single-threaded parser use).
+ ///
+ /// The `NO_MUTEX` flag is safe here because each parser uses its connection on
+-/// one thread. Returning the original `rusqlite::Error` lets callers preserve
+-/// useful open-failure context in their logs.
++/// one thread. For WAL-mode databases that have no non-empty `-wal` sidecar,
++/// opens via SQLite URI `mode=ro&immutable=1` so read-only scans do not create
++/// or touch `-shm`/`-wal` sidecar files on disk (which otherwise trigger
++/// filesystem watchers). Rollback-journal databases and active WAL databases
++/// use normal locking.
+ pub(crate) fn open_readonly_sqlite(path: &Path) -> rusqlite::Result<Connection> {
++    if sqlite_is_wal_mode(path) && !sqlite_has_non_empty_wal(path) {
++        if let Some(uri) = sqlite_immutable_uri(path) {
++            if let Ok(conn) = Connection::open_with_flags(
++                uri,
++                OpenFlags::SQLITE_OPEN_READ_ONLY
++                    | OpenFlags::SQLITE_OPEN_NO_MUTEX
++                    | OpenFlags::SQLITE_OPEN_URI,
++            ) {
++                return Ok(conn);
++            }
++        }
++    }
+     Connection::open_with_flags(
+         path,
+         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

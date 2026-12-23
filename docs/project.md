@@ -18,7 +18,7 @@
 - **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は WebSocket で行い、切断時は1秒から倍（上限60秒）で再接続します。
 - **秘密情報の保護**: 認証トークンは画面やログに出力しません。接続先の Hub URL は接続設定で確認でき、ログには記録しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows 版のデスクトップとサービスは DPAPI で PC 単位に暗号化し、アクセスを制限した ProgramData 配下に保存します。デーモンでは環境変数または所有者権限の設定ファイルで扱います。
 - **SYSTEM の画面**: Connection、Notifications、General は外周の余白と角丸をなくし、サイドバー右側の全領域を使います。画面内部の操作に必要な余白は維持します。
-- **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
+- **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、WebView2 を常駐させないネイティブ描画（Win32 + `resvg.dll`）の常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
 - **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
 - **配布と更新**: デスクトップ版は NSIS インストーラー、Agent は Linux・Windows の OS・CPU 別 ZIP を公開し、各配布物の情報に Ed25519 で署名します。デスクトップでこの PC だけ、指定した1台だけ、または最上位 Hub の配下を含む全体を選べます。更新対象を事前に確認し、各端末で更新情報の署名と配布物のハッシュを検証してから適用します。
 - **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とし、USB 実機表示や実 Hub 接続は実環境で確認します。
@@ -52,7 +52,7 @@
 
 ### tokscale
 
-- [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/292f84c4881560a3a77c492b2409b45fa56ac4a1) を使います。Windows の同梱版は[ビルド時](../native/tokscale/build.mjs)にこのコミットを取得し、[Antigravity の検出と利用枠取得の変更](../native/tokscale/antigravity.patch)、[ローカル接続の確認処理](../native/tokscale/windows_hub.rs)、[起動時の処理の変更](../native/tokscale/startup.patch)を適用します。Windows のプロセス一覧に候補があるときだけ PowerShell から詳細を UTF-8 で受け取り、Antigravity が `daemon/hub_*.json` に登録したプロセスとループバックの HTTPS 待ち受けを照合し、応答する接続だけを数えます。
+- [junhoyeo/tokscale v4.25.0](https://github.com/junhoyeo/tokscale/tree/292f84c4881560a3a77c492b2409b45fa56ac4a1) を使います。Windows の同梱版は[ビルド時](../native/tokscale/build.mjs)にこのコミットを取得し、[Antigravity の検出と利用枠取得の変更](../native/tokscale/antigravity.patch)、[ローカル接続の Win32 直接確認処理](../native/tokscale/windows_hub.rs)、[起動時の処理の変更](../native/tokscale/startup.patch)、[キャッシュ・増分収集・常駐ワーカー最適化](../native/tokscale/perf.patch)を適用します。PowerShell や `netstat` を起動せず Win32 API（PEB 読み取りと `GetExtendedTcpTable`）で直接 Antigravity 候補プロセスとループバック HTTPS 待ち受けを照合します。また、シャード単位のオンデマンド読み込み、キャッシュ維持型増分スキャン、Codex 追記時の単一パス／ストリーミング SHA-256 検証、読み取り専用 SQLite の非破壊オープン（`immutable=1`）、Antigravity DB キャッシュ、料金表バイナリサイドカー、オンデマンド stdio ワーカーと遅延シャード書き出し、Grok RPC 失敗クールダウンを提供します。
 - Windows 同梱版が Antigravity CLI から利用枠を取得するには `agy` 1.5.22 以降が必要です。バージョンを確認して `agy usage --json` を実行し、認証できない場合もブラウザーでログインを求めません。
 - [Antigravity の CLI 実装](https://github.com/junhoyeo/tokscale/blob/v4.25.0/crates/tokscale-cli/src/antigravity.rs) では、`antigravity status --json` の `detectedConnections` で稼働中の接続数を取得できます。`antigravity sync` は一部のセッションを保存してもエラーを返すことがあります。
 - `graph --no-spinner` の日別の `tokenBreakdown`（`input`・`output`・`cacheRead`・`cacheWrite`）と `totals.cost` から求めた期間集計が `--today --json`・`--month --json`・`--json` の合計と一致し、日別の `clients[]` がツールごとの `tokens`（`reasoning` を含む5種）と `cost` を持つことを確認済みです。

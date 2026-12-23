@@ -422,6 +422,43 @@ func SaveWidgetBounds(s *Service, x, y, width, height int) error {
 	return s.write(saved)
 }
 
+// SetWidgetView updates the active mini-widget view without restarting roles.
+func SetWidgetView(s *Service, view string) error {
+	if !validWidgetView(view) {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return err
+	}
+	w := widgetOf(saved)
+	if w.View == view {
+		return nil
+	}
+	w.View = view
+	saved.Widget = &w
+	return s.write(saved)
+}
+
+// SetWidgetUnpinned updates the native mini-widget always-on-top state without restarting roles.
+func SetWidgetUnpinned(s *Service, unpinned bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	if err != nil {
+		return err
+	}
+	w := widgetOf(saved)
+	if w.Unpinned == unpinned {
+		return nil
+	}
+	w.Unpinned = unpinned
+	saved.Widget = &w
+	return s.write(saved)
+}
+
 // NotificationsSetting returns the current saved notification rules.
 func NotificationsSetting(s *Service) NotificationConfig {
 	s.mu.Lock()

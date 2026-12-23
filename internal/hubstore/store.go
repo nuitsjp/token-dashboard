@@ -15,17 +15,23 @@ import (
 	"time"
 )
 
-const tempPrefix = ".tmp-"
+const (
+	tempPrefix                 = ".tmp-"
+	defaultHeartbeatFlushEvery = 10 * time.Minute
+)
 
 // Store owns the persisted and in-memory state of all nodes in a Hub.
 type Store struct {
-	mu       sync.Mutex
-	hubID    string
-	host     Host
-	nodesDir string
-	nodes    map[string]NodeSnapshot
-	now      func() time.Time
-	subs     map[chan StreamUpdate]struct{}
+	mu                  sync.Mutex
+	hubID               string
+	host                Host
+	nodesDir            string
+	nodes               map[string]NodeSnapshot
+	lastPersisted       map[string]time.Time
+	dirtyDisk           map[string]bool
+	heartbeatFlushEvery time.Duration
+	now                 func() time.Time
+	subs                map[chan StreamUpdate]struct{}
 }
 
 // Open initializes the Hub store and restores every saved node file from <dataDir>/hub/nodes/*.json.
@@ -65,12 +71,19 @@ func Open(dataDir, hubID string) (*Store, error) {
 		}
 		nodes[snap.NodeID] = snap
 	}
+	lastPersisted := make(map[string]time.Time, len(nodes))
+	for id, snap := range nodes {
+		lastPersisted[id] = snap.SeenAt().UTC()
+	}
 	return &Store{
-		hubID:    hubID,
-		nodesDir: nodesDir,
-		nodes:    nodes,
-		now:      func() time.Time { return time.Now().UTC() },
-		subs:     make(map[chan StreamUpdate]struct{}),
+		hubID:               hubID,
+		nodesDir:            nodesDir,
+		nodes:               nodes,
+		lastPersisted:       lastPersisted,
+		dirtyDisk:           make(map[string]bool),
+		heartbeatFlushEvery: defaultHeartbeatFlushEvery,
+		now:                 func() time.Time { return time.Now().UTC() },
+		subs:                make(map[chan StreamUpdate]struct{}),
 	}, nil
 }
 
@@ -151,7 +164,50 @@ func (s *Store) Subscribe() (StreamSnapshot, <-chan StreamUpdate, func()) {
 	return snap, ch, unsubscribe
 }
 
-// Ingest validates, cumulatively merges, atomically persists each node JSON file, and notifies subscribers.
+// Flush persists any nodes whose in-memory LastSeenAt advanced via heartbeat
+// without triggering an immediate disk rewrite.
+func (s *Store) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.dirtyDisk) == 0 {
+		return nil
+	}
+	now := s.now().UTC()
+	var firstErr error
+	for _, id := range sortedKeys(s.nodes) {
+		if !s.dirtyDisk[id] {
+			continue
+		}
+		encoded, err := json.Marshal(s.nodes[id])
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		encoded = append(encoded, '\n')
+		tmp, err := writeTempFile(s.nodesDir, id, encoded)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		dst := filepath.Join(s.nodesDir, id+".json")
+		if err := os.Rename(tmp, dst); err != nil {
+			_ = os.Remove(tmp)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		s.lastPersisted[id] = now
+		delete(s.dirtyDisk, id)
+	}
+	return firstErr
+}
+
+// Ingest validates, cumulatively merges, atomically persists each changed node JSON file, and notifies subscribers.
 func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,80 +219,108 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 	type stagedNode struct {
 		merged             NodeSnapshot
 		delta              NodeSnapshot
+		persist            bool
 		data               []byte
 		path, temp, backup string
 	}
 	staged := make([]stagedNode, 0, len(req.Nodes))
+	persistCount := 0
 	for _, in := range req.Nodes {
 		existing, hasExisting := s.nodes[in.NodeID]
-		merged, delta := mergeNode(existing, hasExisting, in, now)
-		encoded, err := json.Marshal(merged)
-		if err != nil {
-			return StreamUpdate{}, fmt.Errorf("marshal node %s: %w", in.NodeID, err)
+		merged, delta, changedData := mergeNode(existing, hasExisting, in, now)
+		needPersist := changedData || now.Sub(s.lastPersisted[in.NodeID]) >= s.heartbeatFlushEvery
+		item := stagedNode{merged: merged, delta: delta, persist: needPersist}
+		if needPersist {
+			encoded, err := json.Marshal(merged)
+			if err != nil {
+				return StreamUpdate{}, fmt.Errorf("marshal node %s: %w", in.NodeID, err)
+			}
+			item.data = append(encoded, '\n')
+			persistCount++
 		}
-		encoded = append(encoded, '\n')
-		staged = append(staged, stagedNode{merged: merged, delta: delta, data: encoded})
+		staged = append(staged, item)
 	}
 
-	// Write and sync all temp files before renaming so write errors leave existing files and memory untouched.
-	defer func() {
-		for _, item := range staged {
-			if item.temp != "" {
-				_ = os.Remove(item.temp)
+	if persistCount > 0 {
+		// Write and sync all temp files before renaming so write errors leave existing files and memory untouched.
+		defer func() {
+			for _, item := range staged {
+				if item.temp != "" {
+					_ = os.Remove(item.temp)
+				}
+				if item.backup != "" {
+					_ = os.Remove(item.backup)
+				}
 			}
-			if item.backup != "" {
-				_ = os.Remove(item.backup)
+		}()
+		persistedSeen := 0
+		for i := range staged {
+			item := &staged[i]
+			if !item.persist {
+				continue
+			}
+			persistedSeen++
+			id := item.merged.NodeID
+			item.path = filepath.Join(s.nodesDir, id+".json")
+			tmp, err := writeTempFile(s.nodesDir, id, item.data)
+			if err != nil {
+				return StreamUpdate{}, err
+			}
+			item.temp = tmp
+			// Only a later replacement can require rolling this one back.
+			if persistedSeen == persistCount {
+				continue
+			}
+			previous, err := os.ReadFile(item.path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return StreamUpdate{}, fmt.Errorf("read node %s for rollback: %w", id, err)
+			}
+			item.backup, err = writeTempFile(s.nodesDir, "backup-"+id, previous)
+			if err != nil {
+				return StreamUpdate{}, err
 			}
 		}
-	}()
-	for i := range staged {
-		item := &staged[i]
-		id := item.merged.NodeID
-		item.path = filepath.Join(s.nodesDir, id+".json")
-		tmp, err := writeTempFile(s.nodesDir, id, item.data)
-		if err != nil {
-			return StreamUpdate{}, err
-		}
-		item.temp = tmp
-		// Only a later replacement can require rolling this one back.
-		if i == len(staged)-1 {
-			continue
-		}
-		previous, err := os.ReadFile(item.path)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return StreamUpdate{}, fmt.Errorf("read node %s for rollback: %w", id, err)
-		}
-		item.backup, err = writeTempFile(s.nodesDir, "backup-"+id, previous)
-		if err != nil {
-			return StreamUpdate{}, err
+
+		for i, item := range staged {
+			if !item.persist {
+				continue
+			}
+			if err := os.Rename(item.temp, item.path); err != nil {
+				failure := fmt.Errorf("commit node file %s: %w", item.merged.NodeID, err)
+				for j := i - 1; j >= 0; j-- {
+					prev := &staged[j]
+					if !prev.persist {
+						continue
+					}
+					if prev.backup == "" {
+						err = os.Remove(prev.path)
+					} else {
+						err = os.Rename(prev.backup, prev.path)
+						prev.backup = "" // Keep the backup on disk if restore itself failed.
+					}
+					if err != nil {
+						failure = errors.Join(failure, fmt.Errorf("rollback node %s: %w", prev.merged.NodeID, err))
+					}
+				}
+				return StreamUpdate{}, failure
+			}
+			staged[i].temp = ""
 		}
 	}
 
-	for i, item := range staged {
-		if err := os.Rename(item.temp, item.path); err != nil {
-			failure := fmt.Errorf("commit node file %s: %w", item.merged.NodeID, err)
-			for j := i - 1; j >= 0; j-- {
-				prev := &staged[j]
-				if prev.backup == "" {
-					err = os.Remove(prev.path)
-				} else {
-					err = os.Rename(prev.backup, prev.path)
-					prev.backup = "" // Keep the backup on disk if restore itself failed.
-				}
-				if err != nil {
-					failure = errors.Join(failure, fmt.Errorf("rollback node %s: %w", prev.merged.NodeID, err))
-				}
-			}
-			return StreamUpdate{}, failure
-		}
-		staged[i].temp = ""
-	}
 	committedDeltas := make([]NodeSnapshot, 0, len(staged))
 	for _, item := range staged {
-		s.nodes[item.merged.NodeID] = item.merged
+		id := item.merged.NodeID
+		s.nodes[id] = item.merged
+		if item.persist {
+			s.lastPersisted[id] = now
+			delete(s.dirtyDisk, id)
+		} else {
+			s.dirtyDisk[id] = true
+		}
 		committedDeltas = append(committedDeltas, item.delta)
 	}
 
@@ -308,7 +392,7 @@ func (s *Store) snapshotLocked() StreamSnapshot {
 	}
 }
 
-func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now time.Time) (merged NodeSnapshot, delta NodeSnapshot) {
+func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now time.Time) (merged NodeSnapshot, delta NodeSnapshot, changedData bool) {
 	merged = NodeSnapshot{
 		Version: in.Version, DisplaySource: in.DisplaySource,
 		ViaHosts:      maps.Clone(in.ViaHosts),
@@ -349,11 +433,15 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	deltaDays := make(map[string]DailyUsage, len(in.Days))
 	for date, day := range in.Days {
 		// A rescan can lack logs or reprice the same historical usage.
-		old := merged.Days[date].Tokens
+		prev, existed := merged.Days[date]
+		old := prev.Tokens
 		if old.Unclassified > 0 && day.Tokens.totalWithoutReasoning() <= old.totalWithoutReasoning() {
 			continue
 		}
 		cloned := day.clone()
+		if existed && dailyUsageEqual(prev, cloned) {
+			continue
+		}
 		merged.Days[date] = cloned
 		deltaDays[date] = cloned.clone()
 	}
@@ -371,6 +459,15 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	if in.BurnRate != nil {
 		merged.BurnRate = in.BurnRate.clone()
 	}
+
+	metaChanged := !hasExisting ||
+		existing.Version != merged.Version ||
+		existing.DisplaySource != merged.DisplaySource ||
+		existing.NodeName != merged.NodeName ||
+		existing.Timezone != merged.Timezone ||
+		!slices.Equal(existing.Via, merged.Via) ||
+		!maps.Equal(existing.ViaHosts, merged.ViaHosts)
+	changedData = !hasExisting || len(deltaDays) > 0 || limitsUpdated || metaChanged
 
 	delta = NodeSnapshot{
 		Version:       merged.Version,
@@ -392,7 +489,14 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	if len(merged.Via) > 0 {
 		delta.Via = append([]string(nil), merged.Via...)
 	}
-	return merged, delta
+	return merged, delta, changedData
+}
+
+func dailyUsageEqual(a, b DailyUsage) bool {
+	return a.Tokens == b.Tokens &&
+		a.CostUSD == b.CostUSD &&
+		maps.Equal(a.Clients, b.Clients) &&
+		maps.Equal(a.Models, b.Models)
 }
 
 // MergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel, planLabel),

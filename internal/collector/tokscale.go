@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -81,11 +83,20 @@ type tokMetric struct {
 // ParseGraph converts `tokscale graph --no-spinner` JSON output into per-day DailyUsage records
 // preserving 5-way token breakdowns, per-client breakdowns, and per-model breakdowns.
 func ParseGraph(raw []byte) (map[string]hubstore.DailyUsage, []string, error) {
+	days, _, clients, err := ParseGraphByClient(raw)
+	return days, clients, err
+}
+
+// ParseGraphByClient parses `tokscale graph` JSON into both daily totals and a
+// per-client daily breakdown map (client -> date -> DailyUsage) so incremental
+// single-client rescans can be merged without rescanning untouched clients.
+func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]map[string]hubstore.DailyUsage, []string, error) {
 	var g tokGraph
 	if err := json.Unmarshal(raw, &g); err != nil {
-		return nil, nil, fmt.Errorf("parse tokscale graph: %w", err)
+		return nil, nil, nil, fmt.Errorf("parse tokscale graph: %w", err)
 	}
 	days := make(map[string]hubstore.DailyUsage, len(g.Contributions))
+	byClient := make(map[string]map[string]hubstore.DailyUsage)
 	for _, c := range g.Contributions {
 		if c.Date == "" {
 			continue
@@ -123,6 +134,32 @@ func ParseGraph(raw []byte) (map[string]hubstore.DailyUsage, []string, error) {
 					b.Tokens = addTokens(b.Tokens, tc)
 					b.CostUSD += cost
 					clients[item.Client] = b
+
+					cDays := byClient[item.Client]
+					if cDays == nil {
+						cDays = make(map[string]hubstore.DailyUsage)
+						byClient[item.Client] = cDays
+					}
+					cd := cDays[c.Date]
+					cd.Tokens = addTokens(cd.Tokens, tc)
+					cd.CostUSD += cost
+					if cd.Clients == nil {
+						cd.Clients = make(map[string]hubstore.Breakdown, 1)
+					}
+					cb := cd.Clients[item.Client]
+					cb.Tokens = addTokens(cb.Tokens, tc)
+					cb.CostUSD += cost
+					cd.Clients[item.Client] = cb
+					if item.ModelID != "" {
+						if cd.Models == nil {
+							cd.Models = make(map[string]hubstore.Breakdown)
+						}
+						mb := cd.Models[item.ModelID]
+						mb.Tokens = addTokens(mb.Tokens, tc)
+						mb.CostUSD += cost
+						cd.Models[item.ModelID] = mb
+					}
+					cDays[c.Date] = cd
 				}
 				if item.ModelID != "" {
 					b := models[item.ModelID]
@@ -137,10 +174,105 @@ func ParseGraph(raw []byte) (map[string]hubstore.DailyUsage, []string, error) {
 			if len(models) > 0 {
 				day.Models = models
 			}
+		} else {
+			cDays := byClient[""]
+			if cDays == nil {
+				cDays = make(map[string]hubstore.DailyUsage)
+				byClient[""] = cDays
+			}
+			cDays[c.Date] = day
 		}
 		days[c.Date] = day
 	}
-	return days, g.Summary.Clients, nil
+	return days, byClient, g.Summary.Clients, nil
+}
+
+// MergeClientDays combines per-client daily records back into unified daily totals.
+func MergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
+	days := make(map[string]hubstore.DailyUsage)
+	for _, clientDays := range byClient {
+		for date, cd := range clientDays {
+			day := days[date]
+			day.Tokens = addTokens(day.Tokens, cd.Tokens)
+			day.CostUSD += cd.CostUSD
+			if len(cd.Clients) > 0 {
+				if day.Clients == nil {
+					day.Clients = make(map[string]hubstore.Breakdown)
+				}
+				for k, v := range cd.Clients {
+					cur := day.Clients[k]
+					cur.Tokens = addTokens(cur.Tokens, v.Tokens)
+					cur.CostUSD += v.CostUSD
+					day.Clients[k] = cur
+				}
+			}
+			if len(cd.Models) > 0 {
+				if day.Models == nil {
+					day.Models = make(map[string]hubstore.Breakdown)
+				}
+				for k, v := range cd.Models {
+					cur := day.Models[k]
+					cur.Tokens = addTokens(cur.Tokens, v.Tokens)
+					cur.CostUSD += v.CostUSD
+					day.Models[k] = cur
+				}
+			}
+			days[date] = day
+		}
+	}
+	return days
+}
+
+type tokScanPath struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+}
+
+type tokClientsPayload struct {
+	Clients []struct {
+		Client          string        `json:"client"`
+		SessionsPath    string        `json:"sessionsPath"`
+		AdditionalPaths []tokScanPath `json:"additionalPaths"`
+		HeadlessPaths   []tokScanPath `json:"headlessPaths"`
+		LegacyPaths     []tokScanPath `json:"legacyPaths"`
+	} `json:"clients"`
+}
+
+// ParseClientWatchPaths extracts existing local directories grouped by client ID
+// from `tokscale clients --json`. Sync-driven caches (cursor, antigravity) are
+// excluded because their dedicated sync jobs signal updates directly.
+func ParseClientWatchPaths(raw []byte) (map[string][]string, error) {
+	var payload tokClientsPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("parse tokscale clients: %w", err)
+	}
+	out := make(map[string][]string)
+	for _, client := range payload.Clients {
+		if client.Client == "" || client.Client == "cursor" || client.Client == "antigravity" {
+			continue
+		}
+		candidates := []string{client.SessionsPath}
+		for _, list := range [][]tokScanPath{client.AdditionalPaths, client.HeadlessPaths, client.LegacyPaths} {
+			for _, p := range list {
+				candidates = append(candidates, p.Path)
+			}
+		}
+		seen := make(map[string]bool)
+		for _, p := range candidates {
+			if p == "" {
+				continue
+			}
+			clean := filepath.Clean(p)
+			if seen[clean] {
+				continue
+			}
+			if info, err := os.Stat(clean); err == nil && info.IsDir() {
+				seen[clean] = true
+				out[client.Client] = append(out[client.Client], clean)
+			}
+		}
+	}
+	return out, nil
 }
 
 // ParseLimits converts `tokscale usage --json` output into hubstore.Limits.

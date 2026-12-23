@@ -10,6 +10,8 @@ import (
 type scan struct {
 	// Paths are the scan locations to watch.
 	Paths []string `json:"paths"`
+	// ClientPaths maps each watched client ID to its local directories for scoped rescans.
+	ClientPaths map[string][]string `json:"clientPaths,omitempty"`
 	// Clients are the tools that graph showed when the paths were saved.
 	Clients []string `json:"clients"`
 }

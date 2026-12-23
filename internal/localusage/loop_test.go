@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"token-monitor-turzx/internal/antigravity"
 	"token-monitor-turzx/internal/usage"
 )
 
@@ -295,6 +296,7 @@ func TestWatchAntigravityDatabasesButNotSyncedCache(t *testing.T) {
 }
 
 func TestAntigravityConnectionTriggersSyncAndGraphWithoutWatcherEvent(t *testing.T) {
+	t.Cleanup(antigravity.OverrideCandidateCheck(func(string) bool { return true }))
 	f := newFakeTokscale(t)
 	t.Setenv("HOME", f.dir)
 	t.Setenv("USERPROFILE", f.dir)
