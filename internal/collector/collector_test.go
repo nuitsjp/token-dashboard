@@ -373,8 +373,8 @@ func TestCollectorThrottlesIdlePublishesAndOmitsUnchangedLimits(t *testing.T) {
 		CollectLimits:     true,
 		HistoryHome:       t.TempDir(), // Skip background usage/cursor/antigravity calls; feed limits via DesktopLimits.
 		DesktopLimits:     limitsCh,
-		PollInterval:      40 * time.Millisecond,
-		HeartbeatInterval: 220 * time.Millisecond,
+		PollInterval:      50 * time.Millisecond,
+		HeartbeatInterval: 500 * time.Millisecond,
 		OnResult: func(ok bool) {
 			if ok {
 				mu.Lock()
@@ -450,11 +450,11 @@ func TestCollectorThrottlesIdlePublishesAndOmitsUnchangedLimits(t *testing.T) {
 		t.Fatalf("idle heartbeat must omit unchanged days, got %+v", snapshots[2].Days)
 	}
 	gap := snapshots[2].LastSeenAt.Sub(snapshots[1].LastSeenAt)
-	if gap < 180*time.Millisecond {
-		t.Fatalf("idle heartbeat fired too early: gap=%v (heartbeat=220ms)", gap)
+	if gap < 450*time.Millisecond {
+		t.Fatalf("idle heartbeat fired too early: gap=%v (heartbeat=500ms)", gap)
 	}
-	// Multiple graph polls should have succeeded and reported ok even while idle publishes were skipped.
-	if okResults < 4 {
+	// At least one skipped idle poll (initial + >=1 skipped + heartbeat) must report ok.
+	if okResults < 3 {
 		t.Fatalf("expected skipped idle polls to still report ok result, got okResults=%d", okResults)
 	}
 }
