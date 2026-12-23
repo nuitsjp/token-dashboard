@@ -20,24 +20,26 @@ import (
 )
 
 const (
-	defaultPollInterval   = 30 * time.Second
-	defaultLimitsInterval = 2 * time.Minute
-	defaultCommandTimeout = 45 * time.Second
-	burnRateWindow        = 15 * time.Minute
+	defaultPollInterval      = 30 * time.Second
+	defaultLimitsInterval    = 2 * time.Minute
+	defaultHeartbeatInterval = 2 * time.Minute
+	defaultCommandTimeout    = 45 * time.Second
+	burnRateWindow           = 15 * time.Minute
 )
 
 // Config configures a local tokscale Collector.
 type Config struct {
-	NodeID         string
-	NodeName       string
-	Timezone       string
-	DataDir        string
-	TokscalePath   string
-	CollectLimits  bool
-	PollInterval   time.Duration
-	LimitsInterval time.Duration
-	CommandTimeout time.Duration
-	Env            []string
+	NodeID            string
+	NodeName          string
+	Timezone          string
+	DataDir           string
+	TokscalePath      string
+	CollectLimits     bool
+	PollInterval      time.Duration
+	LimitsInterval    time.Duration
+	HeartbeatInterval time.Duration
+	CommandTimeout    time.Duration
+	Env               []string
 	// The desktop Local reader syncs Antigravity when it shares this cache.
 	LocalReaderActive bool
 	OnResult          func(ok bool)
@@ -87,6 +89,12 @@ func New(cfg Config, sink func(hubstore.NodeSnapshot) error, logger *slog.Logger
 	if cfg.LimitsInterval <= 0 {
 		cfg.LimitsInterval = defaultLimitsInterval
 	}
+	if cfg.HeartbeatInterval <= 0 {
+		cfg.HeartbeatInterval = min(cfg.PollInterval*4, defaultHeartbeatInterval)
+		if cfg.HeartbeatInterval < cfg.PollInterval {
+			cfg.HeartbeatInterval = cfg.PollInterval
+		}
+	}
 	if cfg.CommandTimeout <= 0 {
 		cfg.CommandTimeout = defaultCommandTimeout
 	}
@@ -126,12 +134,15 @@ func (c *Collector) Run(ctx context.Context) {
 	}
 
 	var (
-		lastDays      map[string]hubstore.DailyUsage
-		lastLimits    *hubstore.Limits
-		lastLimitsAt  *time.Time
-		publishedDays map[string]hubstore.DailyUsage
-		samples       []burnSample
-		cursorEnabled = c.cfg.HistoryHome == ""
+		lastDays          map[string]hubstore.DailyUsage
+		lastLimits        *hubstore.Limits
+		lastLimitsAt      *time.Time
+		limitsDirty       bool
+		publishedDays     map[string]hubstore.DailyUsage
+		lastPublishedAt   time.Time
+		lastPublishedBurn *hubstore.BurnRate
+		samples           []burnSample
+		cursorEnabled     = c.cfg.HistoryHome == ""
 	)
 
 	publish := func(reportGraph bool) {
@@ -140,17 +151,31 @@ func (c *Collector) Run(ctx context.Context) {
 		}
 		now := c.now().UTC()
 		burn := computeBurnRate(samples, now)
+		days := changedDays(publishedDays, lastDays)
+		burnChanged := lastPublishedBurn == nil ||
+			lastPublishedBurn.TokensPerMin != burn.TokensPerMin ||
+			lastPublishedBurn.CostUSDPerHour != burn.CostUSDPerHour
+		// Skip idle publishes inside the heartbeat window so unchanged nodes avoid
+		// redundant Hub writes and WebSocket fan-out while staying well inside OnlineWindow.
+		if publishedDays != nil && len(days) == 0 && !limitsDirty && !burnChanged && now.Sub(lastPublishedAt) < c.cfg.HeartbeatInterval {
+			if reportGraph {
+				reportResult(true)
+			}
+			return
+		}
 		snap := hubstore.NodeSnapshot{
-			SchemaVersion:   hubstore.SchemaVersion,
-			NodeID:          c.cfg.NodeID,
-			NodeName:        c.cfg.NodeName,
-			Timezone:        c.cfg.Timezone,
-			UpdatedAt:       now,
-			LastSeenAt:      now,
-			Days:            changedDays(publishedDays, lastDays),
-			LimitsUpdatedAt: lastLimitsAt,
-			Limits:          lastLimits,
-			BurnRate:        burn,
+			SchemaVersion: hubstore.SchemaVersion,
+			NodeID:        c.cfg.NodeID,
+			NodeName:      c.cfg.NodeName,
+			Timezone:      c.cfg.Timezone,
+			UpdatedAt:     now,
+			LastSeenAt:    now,
+			Days:          days,
+			BurnRate:      burn,
+		}
+		if limitsDirty {
+			snap.LimitsUpdatedAt = lastLimitsAt
+			snap.Limits = lastLimits
 		}
 		if err := c.sink(snap); err != nil {
 			reportResult(false)
@@ -158,6 +183,9 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		}
 		publishedDays = lastDays
+		lastPublishedAt = now
+		lastPublishedBurn = burn
+		limitsDirty = false
 		if reportGraph {
 			reportResult(true)
 		}
@@ -198,6 +226,7 @@ func (c *Collector) Run(ctx context.Context) {
 		now := c.now().UTC()
 		lastLimits = &merged
 		lastLimitsAt = &now
+		limitsDirty = true
 		publish(false)
 	}
 

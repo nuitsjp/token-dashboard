@@ -86,6 +86,46 @@ func TestSlowSubscriberRetainsMissedDates(t *testing.T) {
 	}
 }
 
+func TestCoalesceUpdatesPreservesPendingLimitsAcrossHeartbeat(t *testing.T) {
+	store, err := Open(t.TempDir(), "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ch, unsubscribe := store.Subscribe()
+	defer unsubscribe()
+	now := time.Now().UTC()
+	// Fill subscriber buffer with a limits update first, then overflow with a limits-omitted heartbeat.
+	if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+		NodeID: "pc", UpdatedAt: now, LimitsUpdatedAt: &now,
+		Limits: &Limits{Providers: []ProviderLimit{{
+			Provider: "claude", AccountLabel: "acct",
+			Windows: []Window{{Kind: "session", RemainingPercent: floatPtr(65)}},
+		}}},
+		Days: map[string]DailyUsage{"2026-05-01": {Tokens: TokenCounts{Input: 10}}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range cap(ch) {
+		if _, err := store.Ingest(IngestRequest{Nodes: []NodeSnapshot{{
+			NodeID: "pc", UpdatedAt: now.Add(time.Duration(i+1) * time.Second),
+			Days: map[string]DailyUsage{},
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var gotLimits *Limits
+	for len(ch) > 0 {
+		for _, n := range (<-ch).Nodes {
+			if n.Limits != nil {
+				gotLimits = n.Limits
+			}
+		}
+	}
+	if gotLimits == nil || len(gotLimits.Providers) != 1 || *gotLimits.Providers[0].Windows[0].RemainingPercent != 65 {
+		t.Fatalf("coalesced updates lost limits: %+v", gotLimits)
+	}
+}
+
 func TestStoreCumulativeMergeAndRestartRestore(t *testing.T) {
 	dir := t.TempDir()
 	store, err := Open(dir, "home-ubuntu")
@@ -145,6 +185,12 @@ func TestStoreCumulativeMergeAndRestartRestore(t *testing.T) {
 	}
 	if len(upd.Nodes) != 1 || len(upd.Nodes[0].Days) != 1 || upd.Nodes[0].Days["2026-12-11"].Tokens.Input != 250 {
 		t.Fatalf("expected delta with only updated day 2026-12-11, got %+v", upd.Nodes)
+	}
+	if upd.Nodes[0].Limits != nil || upd.Nodes[0].LimitsUpdatedAt != nil {
+		t.Fatalf("expected unchanged node limits omitted from delta, got %+v", upd.Nodes[0])
+	}
+	if len(upd.Limits.Providers) != 1 || *upd.Limits.Providers[0].Windows[0].RemainingPercent != 80 {
+		t.Fatalf("expected top-level merged limits preserved in update, got %+v", upd.Limits)
 	}
 
 	// Reopen from disk and verify full history and preserved limits.

@@ -255,12 +255,17 @@ func coalesceUpdates(ch <-chan StreamUpdate, latest StreamUpdate) StreamUpdate {
 	nodes := make(map[string]NodeSnapshot)
 	merge := func(update StreamUpdate) {
 		for _, n := range update.Nodes {
-			days := nodes[n.NodeID].Days
+			prev := nodes[n.NodeID]
+			days := prev.Days
 			if days == nil {
 				days = make(map[string]DailyUsage)
 			}
 			maps.Copy(days, n.Days)
 			n.Days = days
+			if n.Limits == nil {
+				n.Limits = prev.Limits
+				n.LimitsUpdatedAt = prev.LimitsUpdatedAt
+			}
 			nodes[n.NodeID] = n
 		}
 	}
@@ -344,12 +349,14 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		deltaDays[date] = cloned.clone()
 	}
 
+	limitsUpdated := false
 	if in.Limits != nil && in.LimitsUpdatedAt != nil {
 		inTime := in.LimitsUpdatedAt.UTC()
 		if merged.LimitsUpdatedAt == nil || !inTime.Before(*merged.LimitsUpdatedAt) {
 			merged.Limits = in.Limits.clone()
 			t := inTime
 			merged.LimitsUpdatedAt = &t
+			limitsUpdated = true
 		}
 	}
 	if in.BurnRate != nil {
@@ -357,18 +364,21 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	}
 
 	delta = NodeSnapshot{
-		Version: merged.Version, DisplaySource: merged.DisplaySource,
-		ViaHosts:        maps.Clone(merged.ViaHosts),
-		SchemaVersion:   SchemaVersion,
-		NodeID:          merged.NodeID,
-		NodeName:        merged.NodeName,
-		Timezone:        merged.Timezone,
-		UpdatedAt:       merged.UpdatedAt,
-		LastSeenAt:      merged.LastSeenAt,
-		Days:            deltaDays,
-		LimitsUpdatedAt: merged.LimitsUpdatedAt,
-		Limits:          merged.Limits.clone(),
-		BurnRate:        merged.BurnRate.clone(),
+		Version:       merged.Version,
+		DisplaySource: merged.DisplaySource,
+		ViaHosts:      maps.Clone(merged.ViaHosts),
+		SchemaVersion: SchemaVersion,
+		NodeID:        merged.NodeID,
+		NodeName:      merged.NodeName,
+		Timezone:      merged.Timezone,
+		UpdatedAt:     merged.UpdatedAt,
+		LastSeenAt:    merged.LastSeenAt,
+		Days:          deltaDays,
+		BurnRate:      merged.BurnRate.clone(),
+	}
+	if limitsUpdated {
+		delta.LimitsUpdatedAt = merged.LimitsUpdatedAt
+		delta.Limits = merged.Limits.clone()
 	}
 	if len(merged.Via) > 0 {
 		delta.Via = append([]string(nil), merged.Via...)
