@@ -1,10 +1,16 @@
 package agentconfig
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+
+	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/fleet"
 )
 
 func TestUpdateRemotePreservesEnvOnlyTokensAndStructure(t *testing.T) {
@@ -15,7 +21,6 @@ func TestUpdateRemotePreservesEnvOnlyTokensAndStructure(t *testing.T) {
   "nodeId": "home-node",
   "nodeName": "home-ubuntu",
   "dataDir": "./data",
-  "allowRemoteConfig": true,
   "hub": {
     "enabled": true,
     "listen": "127.0.0.1:17321"
@@ -32,13 +37,13 @@ func TestUpdateRemotePreservesEnvOnlyTokensAndStructure(t *testing.T) {
 	}
 	t.Setenv(EnvIngestToken, "secret-env-ingest")
 	t.Setenv(EnvReadToken, "secret-env-read")
-	t.Setenv(EnvUpdateToken, "secret-env-admin")
+	t.Setenv(EnvUpstreamIngestToken, "secret-env-upstream")
 
-	updated, err := UpdateRemote(path, "home-renamed", false, false)
+	updated, err := UpdateRemote(path, fleet.RemoteConfigSave{NodeName: "home-renamed", HubEnabled: true, UpstreamEnabled: true, UpstreamURL: "http://up", UpstreamToken: "ignored-input"})
 	if err != nil {
 		t.Fatalf("UpdateRemote failed: %v", err)
 	}
-	if updated.NodeName != "home-renamed" || updated.Collector.Enabled || updated.Collector.ShouldCollectLimits() {
+	if updated.NodeName != "home-renamed" || updated.Collector.Enabled || updated.Collector.ShouldCollectLimits() || updated.Upstream.IngestToken != "secret-env-upstream" {
 		t.Fatalf("unexpected updated config: %#v", updated)
 	}
 
@@ -47,7 +52,7 @@ func TestUpdateRemotePreservesEnvOnlyTokensAndStructure(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := string(afterBytes)
-	for _, secret := range []string{"secret-env-ingest", "secret-env-read", "secret-env-admin"} {
+	for _, secret := range []string{"secret-env-ingest", "secret-env-read", "secret-env-upstream", "ignored-input"} {
 		if strings.Contains(after, secret) {
 			t.Fatalf("env-supplied token leaked into agent.json: %s", secret)
 		}
@@ -60,21 +65,72 @@ func TestUpdateRemotePreservesEnvOnlyTokensAndStructure(t *testing.T) {
 	}
 }
 
-func TestUpdateRemoteRejectsDisabledAndCollectorOnlyOff(t *testing.T) {
-	dir := t.TempDir()
-	disabled := filepath.Join(dir, "disabled.json")
-	if err := os.WriteFile(disabled, []byte(`{"hubId":"h","dataDir":"./d","hub":{"enabled":true,"listen":"127.0.0.1:1","ingestToken":"i","readToken":"r"}}`), 0o600); err != nil {
+func TestRemoteRolesAndSecretPermissions(t *testing.T) {
+	for _, env := range []string{EnvIngestToken, EnvReadToken, EnvUpstreamIngestToken} {
+		t.Setenv(env, "")
+	}
+	path := filepath.Join(t.TempDir(), "agent.json")
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UpdateRemote(disabled, "x", false, false); err == nil {
-		t.Fatal("expected disabled agent to reject remote update")
+	raw := []byte(`{"dataDir":"data","collector":{"tokscalePath":"` + filepath.ToSlash(exe) + `"}}`)
+	if err := os.WriteFile(path, raw, 0644); err != nil {
+		t.Fatal(err)
 	}
+	req := fleet.RemoteConfigSave{CollectorEnabled: true, HubEnabled: true, HubName: "Home", UpstreamEnabled: true, UpstreamURL: "http://parent", UpstreamToken: "send"}
+	cfg, err := UpdateRemote(path, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uuid := regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
+	if !uuid.MatchString(cfg.NodeID) || !uuid.MatchString(cfg.HubID) || cfg.HubName() != "Home" || cfg.Hub.Listen != "0.0.0.0:17321" || cfg.Hub.IngestToken == "" || cfg.Hub.ReadToken == "" {
+		t.Fatal("missing generated fields")
+	}
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatal(info, err)
+	}
+	again, err := Load(path)
+	if err != nil || again.Hub != cfg.Hub || again.Upstream != cfg.Upstream {
+		t.Fatal(err)
+	}
+	req.UpstreamToken = ""
+	if _, err := UpdateRemote(path, req); err != nil {
+		t.Fatal(err)
+	}
+	req.UpstreamURL = "http://other"
+	if _, err := UpdateRemote(path, req); err == nil {
+		t.Fatal("reused token on new origin")
+	}
+	for _, collect := range []bool{true, false} {
+		if _, err := UpdateRemote(path, fleet.RemoteConfigSave{CollectorEnabled: collect}); err != nil {
+			t.Fatal(err)
+		}
+		if c, err := Load(path); err != nil || c.Hub.Enabled || c.Upstream.Enabled || c.Collector.Enabled != collect {
+			t.Fatal(err)
+		}
+	}
+}
 
-	collectorOnly := filepath.Join(dir, "collector.json")
-	if err := os.WriteFile(collectorOnly, []byte(`{"nodeId":"n","dataDir":"./d","allowRemoteConfig":true,"collector":{"enabled":true},"upstream":{"enabled":true,"url":"http://127.0.0.1:1","ingestToken":"i"}}`), 0o600); err != nil {
+func TestAgentValidationLeavesFileUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.json")
+	raw := `{"dataDir":"data","collector":{"tokscalePath":"does-not-exist"}}`
+	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UpdateRemote(collectorOnly, "n", false, false); err == nil {
-		t.Fatal("expected collector-only agent to reject disabling collector")
+	t.Setenv(EnvIngestToken, "env")
+	t.Setenv(EnvReadToken, "env")
+	_, err := UpdateRemote(path, fleet.RemoteConfigSave{HubEnabled: true, HubListen: "bad", HubIngestToken: "new", HubReadToken: "new", CollectorEnabled: true, UpstreamEnabled: true, UpstreamURL: "http://bad/path"})
+	var fe *fault.Error
+	if !errors.As(err, &fe) {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"hubListen", "hubIngestToken", "hubReadToken", "collectorEnabled", "upstreamUrl"} {
+		if fe.FieldErrors[key] == "" {
+			t.Fatal(key)
+		}
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != raw {
+		t.Fatal("file changed", err)
 	}
 }

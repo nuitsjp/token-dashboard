@@ -23,20 +23,17 @@ import (
 )
 
 type Config struct {
-	Fleet             *fleet.Manager
-	UpdateToken       string
-	AllowRemoteUpdate bool
-	AllowRemoteConfig bool
-	BaseURL           string
-	IngestToken       string
-	ReadToken         string
-	Receiver          *hub.Receiver
-	HubID             string
-	FirstDelay        time.Duration
-	MaxDelay          time.Duration
-	TransferTimeout   time.Duration
-	OnResult          func(bool)
-	OnHub             func(*hubwire.HubIdentity)
+	Fleet           *fleet.Manager
+	BaseURL         string
+	IngestToken     string
+	ReadToken       string
+	Receiver        *hub.Receiver
+	HubID           string
+	FirstDelay      time.Duration
+	MaxDelay        time.Duration
+	TransferTimeout time.Duration
+	OnResult        func(bool)
+	OnHub           func(*hubwire.HubIdentity)
 }
 
 type Forwarder struct {
@@ -123,10 +120,6 @@ func (f *Forwarder) session(parent context.Context) (bool, string) {
 	if f.cfg.ReadToken != "" {
 		headers.Set(hubwire.ReadHeader, "Bearer "+f.cfg.ReadToken)
 	}
-	secure := hubwire.SecureURL(f.cfg.BaseURL)
-	if secure && f.cfg.UpdateToken != "" {
-		headers.Set(hubwire.UpdateHeader, "Bearer "+f.cfg.UpdateToken)
-	}
 	// A redirect must never send credentials to another host.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	dialCtx, stop := context.WithTimeout(ctx, hubwire.Timeout)
@@ -173,8 +166,8 @@ func (f *Forwarder) session(parent context.Context) (bool, string) {
 		return reason
 	}
 	var peer *fleet.Link
-	if secure && allowed.Devices && f.cfg.Fleet != nil && (send || allowed.Manage || f.cfg.AllowRemoteUpdate || f.cfg.AllowRemoteConfig) {
-		peer = f.cfg.Fleet.Connect(true, allowed.Manage && f.cfg.UpdateToken != "")
+	if allowed.Devices && f.cfg.Fleet != nil {
+		peer = f.cfg.Fleet.Connect(true, true)
 		defer peer.Close()
 		wg.Go(func() { peer.Write(ctx, conn) })
 	}
@@ -237,6 +230,7 @@ func (f *Forwarder) send(ctx context.Context, conn *websocket.Conn, acks <-chan 
 				if !ok {
 					return ""
 				}
+				f.host = f.store.Host()
 				f.pending = f.outgoing(upd.Nodes)
 				split = false
 				continue

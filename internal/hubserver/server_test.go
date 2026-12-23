@@ -13,9 +13,45 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"token-monitor-turzx/internal/fleet"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
 )
+
+func TestManagementOnEitherUsageCredential(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	store, err := hubstore.Open(dir, "top")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := fleet.New(ctx, fleet.Config{HubID: "top", Dir: dir})
+	srv, err := New(Config{IngestToken: "upload", ReadToken: "display", Fleet: manager}, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "192.0.2.10:1234"
+		srv.Handler().ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	for header, token := range map[string]string{hubwire.IngestHeader: "upload", hubwire.ReadHeader: "display"} {
+		c, _, err := websocket.Dial(ctx, ts.URL+hubwire.Path, &websocket.DialOptions{
+			HTTPHeader: http.Header{header: {"Bearer " + token}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := hubwire.Read(ctx, c)
+		c.CloseNow()
+		var perms hubwire.Permissions
+		if err != nil || msg.Type != hubwire.Ready || json.Unmarshal(msg.Payload, &perms) != nil ||
+			!perms.Devices || !perms.Manage || perms.Read != (header == hubwire.ReadHeader) || perms.Send != (header == hubwire.IngestHeader) {
+			t.Fatalf("permissions for %s: %+v, %v", header, perms, err)
+		}
+	}
+}
 
 func TestServerAuthErrorsAndTokenNonDisclosure(t *testing.T) {
 	const (

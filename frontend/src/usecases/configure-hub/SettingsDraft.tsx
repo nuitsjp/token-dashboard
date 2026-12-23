@@ -5,9 +5,9 @@ import type { Presentation, ServiceContent } from '@bindings/token-monitor-turzx
 import { getHubAccess, getSettings, useSaveSettings } from '../../features/settings/queries';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { publicError } from '../../shared/errors';
-import { useDraftDirty } from '../../shared/ExitContext';
+import type { RemoteConfigSave, RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
 
-type Scope = 'connection' | 'display' | 'service-interval';
+type Scope = 'display' | 'service-interval';
 type DisplayChange = {
   display?: string;
   style?: string;
@@ -26,35 +26,34 @@ function hubURL(value: string) {
   return value.trim().replace(/\/$/, '');
 }
 
-// All windows show the saved state until the Connection preview is applied.
 function displayOffHint(saved: View) {
   const roles = saved.roles;
   if (!roles || roles.displayEnabled) return;
   if (!roles.collectorEnabled && !roles.hubEnabled) {
-    return 'In Connection → This PC, enable Collector or Hub, then turn on Display and save.';
+    return 'In Connection → This PC, enable Collector or Hub, then turn on Display.';
   }
   if (!roles.hubEnabled && roles.upstreamEnabled &&
     (!saved.tokenSet || hubURL(roles.upstreamUrl) !== hubURL(saved.url))) {
-    return 'In Connection → This PC, add a read token, turn on Display and save.';
+    return 'In Connection → This PC, add a read token and turn on Display.';
   }
-  return 'In Connection → This PC, turn on Display and save.';
+  return 'In Connection → This PC, turn on Display.';
 }
 
 function useDraft(saved: View) {
   const save = useSaveSettings();
-  const [preferLocal, setPreferLocal] = useState(saved.source === 'Local' && !!saved.roles?.hubEnabled);
-  const [displayRequested, setDisplayRequested] = useState(saved.roles?.displayEnabled ?? true);
-  const [hubName, setHubName] = useState(saved.roles?.hubName ?? '');
-  const [token, setToken] = useState('');
-
-  const [collectorEnabled, setCollectorEnabled] = useState(saved.roles?.collectorEnabled ?? true);
-  const collectLimits = saved.roles?.collectLimits ?? true;
-  const nodeId = saved.roles?.nodeId ?? '';
-  const [nodeName, setNodeName] = useState(saved.roles?.nodeName ?? '');
-  const [hubEnabled, setHubEnabled] = useState(saved.roles?.hubEnabled ?? false);
-  const hubId = saved.roles?.hubId ?? '';
-  const [hubListen, setHubListen] = useState(saved.roles?.hubListen || '0.0.0.0:17321');
-  const [profiles, setProfiles] = useState(saved.roles?.firewallProfiles ?? 2);
+  const r = saved.roles;
+  const upstreamUrl = r?.upstreamUrl || saved.url || '';
+  const local: RemoteConfigView = {
+    kind: 'desktop', targetId: 'pc', instance: '',
+    nodeId: r?.nodeId, hubId: r?.hubId, nodeName: r?.nodeName ?? '',
+    collectorEnabled: r?.collectorEnabled ?? true, collectLimits: r?.collectLimits ?? true,
+    hubEnabled: !!r?.hubEnabled, hubListen: r?.hubListen || '0.0.0.0:17321', hubName: r?.hubName,
+    hubIngestTokenSet: r?.hubIngestTokenSet, hubReadTokenSet: r?.hubReadTokenSet,
+    upstreamEnabled: !!r?.upstreamEnabled, upstreamUrl, upstreamTokenSet: r?.upstreamTokenSet,
+    upstreamReadSet: saved.tokenSet && hubURL(upstreamUrl) === hubURL(saved.url),
+    displayEnabled: r?.displayEnabled ?? true, displaySource: saved.source,
+  };
+  const profiles = r?.firewallProfiles ?? 2;
   const client = useQueryClient();
   const firewall = useMutation({
     mutationFn: () => getHubAccess(true),
@@ -63,117 +62,29 @@ function useDraft(saved: View) {
       client.setQueryData(['hub-access'], access);
     },
   });
-  const [hubIngestToken, setHubIngestToken] = useState('');
-  const [hubReadToken, setHubReadToken] = useState('');
-  const [allowRemoteUpdate, setAllowRemoteUpdate] = useState(saved.roles?.allowRemoteUpdate ?? false);
-  const [allowRemoteConfig, setAllowRemoteConfig] = useState(saved.roles?.allowRemoteConfig ?? false);
-  const [hubUpdateToken, setHubUpdateToken] = useState('');
-  const [upstreamUpdateToken, setUpstreamUpdateToken] = useState('');
-  const [clearHubUpdateToken, setClearHubUpdateToken] = useState(false);
-  const [clearUpstreamUpdateToken, setClearUpstreamUpdateToken] = useState(false);
-  const [upstreamEnabled, setUpstreamEnabled] = useState(saved.roles?.upstreamEnabled ?? false);
-  const [upstreamUrl, setUpstreamUrl] = useState(saved.roles?.upstreamUrl || saved.url);
-  const [upstreamToken, setUpstreamToken] = useState('');
-  const destinationChanged = hubURL(upstreamUrl) !== hubURL(saved.roles?.upstreamUrl || saved.url);
-  const canReadUpstream = !!token.trim() || (saved.tokenSet && hubURL(upstreamUrl) === hubURL(saved.url));
-  // A saved read-only session can keep displaying until the user changes its roles.
-  const readOnly = saved.source === 'Hub' && !saved.roles?.upstreamEnabled && !upstreamEnabled &&
-    !hubEnabled && !collectorEnabled && displayRequested;
-  const upstreamDisplay = upstreamEnabled && canReadUpstream && (!hubEnabled || !preferLocal);
-  const displayEnabled = displayRequested && (readOnly || upstreamDisplay || hubEnabled || (!upstreamEnabled && collectorEnabled));
-  const source = displayEnabled && (readOnly || upstreamDisplay) ? 'Hub' : 'Local';
-  const url = upstreamUrl;
-
   const [pending, setPending] = useState<DisplayChange>({});
-  const [done, setDone] = useState(false);
   const [failed, setFailed] = useState<Scope | null>(null);
 
-  const rolesDirty =
-    collectorEnabled !== (saved.roles?.collectorEnabled ?? true) ||
-    displayEnabled !== (saved.roles?.displayEnabled ?? true) ||
-    nodeName !== (saved.roles?.nodeName ?? '') ||
-    hubEnabled !== (saved.roles?.hubEnabled ?? false) ||
-    hubName !== (saved.roles?.hubName ?? '') ||
-    hubListen !== (saved.roles?.hubListen || '0.0.0.0:17321') ||
-    profiles !== (saved.roles?.firewallProfiles ?? 2) ||
-    hubIngestToken !== '' ||
-    hubReadToken !== '' || hubUpdateToken !== '' || upstreamUpdateToken !== '' ||
-    clearHubUpdateToken || clearUpstreamUpdateToken ||
-    allowRemoteUpdate !== (saved.roles?.allowRemoteUpdate ?? false) ||
-    allowRemoteConfig !== (saved.roles?.allowRemoteConfig ?? false) ||
-    upstreamEnabled !== (saved.roles?.upstreamEnabled ?? false) ||
-    (upstreamEnabled && (destinationChanged || upstreamToken !== '' || token !== ''));
-
-  const connectionDirty = source !== (saved.source || 'Local') || rolesDirty ||
-    (readOnly && (destinationChanged || token !== ''));
-  useDraftDirty(connectionDirty);
-  const edit = <T,>(set: (value: T) => void) => (value: T) => { set(value); setDone(false); };
-  function changeRoles(collect: boolean, host: boolean) {
-    setCollectorEnabled(collect);
-    setHubEnabled(host);
-    if (!collect && !host) {
-      setUpstreamEnabled(false);
-      setDisplayRequested(false);
-    }
-  }
-
-  async function submitConnection() {
-    setDone(false);
+  async function saveConnection(next: RemoteConfigSave, firewallProfiles = profiles) {
+    const roles: RolesSave = {
+      nodeId: r?.nodeId ?? '', nodeName: next.nodeName,
+      collectorEnabled: next.collectorEnabled, collectLimits: next.collectLimits,
+      hubEnabled: next.hubEnabled, hubId: r?.hubId ?? '', hubName: next.hubName ?? '',
+      hubListen: next.hubListen ?? '', hubIngestToken: next.hubIngestToken ?? '',
+      hubReadToken: next.hubReadToken ?? '', firewallProfiles,
+      upstreamEnabled: !!next.upstreamEnabled, upstreamUrl: next.upstreamUrl ?? '',
+      upstreamToken: next.upstreamToken ?? '', useDisplayHub: false, displayEnabled: !!next.displayEnabled,
+    };
     setFailed(null);
-    const roles: RolesSave | undefined = rolesDirty || upstreamEnabled ? {
-      displayEnabled, hubName,
-      collectorEnabled,
-      collectLimits,
-      nodeId,
-      nodeName,
-      hubEnabled,
-      hubId,
-      hubListen, firewallProfiles: profiles,
-      hubIngestToken: hubEnabled ? hubIngestToken : '',
-      hubReadToken: hubEnabled ? hubReadToken : '',
-      upstreamEnabled,
-      useDisplayHub: false,
-      upstreamUrl,
-      upstreamToken: upstreamEnabled ? upstreamToken : '',
-      allowRemoteUpdate: (hubEnabled || upstreamEnabled || readOnly) && allowRemoteUpdate,
-      allowRemoteConfig: (hubEnabled || upstreamEnabled || readOnly) && allowRemoteConfig,
-      hubUpdateToken: hubEnabled ? hubUpdateToken : '',
-      upstreamUpdateToken: upstreamEnabled || readOnly ? upstreamUpdateToken : '',
-      clearHubUpdateToken, clearUpstreamUpdateToken,
-    } : undefined;
-    try {
-      const view = await save.mutateAsync({
-        source, url, token,
-        displayID: saved.displayID, limitStyle: saved.limitStyle,
-        cycle: saved.cycle, cycleSeconds: saved.cycleSeconds,
-        serviceCycleSeconds: saved.serviceCycleSeconds, awayMinutes: saved.awayMinutes,
-        presentation: saved.presentation,
-        roles,
-      });
-      setPreferLocal(view.source === 'Local' && !!view.roles?.hubEnabled);
-      setToken('');
-      if (view.roles) {
-        setCollectorEnabled(view.roles.collectorEnabled);
-        setDisplayRequested(view.roles.displayEnabled);
-        setNodeName(view.roles.nodeName);
-        setHubEnabled(view.roles.hubEnabled);
-        setHubName(view.roles.hubName);
-        setHubListen(view.roles.hubListen);
-        setAllowRemoteUpdate(view.roles.allowRemoteUpdate);
-        setAllowRemoteConfig(view.roles.allowRemoteConfig);
-        setUpstreamEnabled(view.roles.upstreamEnabled);
-        setUpstreamUrl(view.roles.upstreamUrl || view.url);
-      }
-      setHubIngestToken('');
-      setHubReadToken('');
-      setHubUpdateToken('');
-      setUpstreamUpdateToken('');
-      setClearHubUpdateToken(false);
-      setClearUpstreamUpdateToken(false);
-      setUpstreamToken('');
-      if (hubEnabled || saved.roles?.hubEnabled) firewall.mutate();
-      setDone(true);
-    } catch { setFailed('connection'); }
+    await save.mutateAsync({
+      source: next.displaySource || 'Local', url: roles.upstreamUrl, token: next.upstreamReadToken ?? '',
+      displayID: saved.displayID, limitStyle: saved.limitStyle,
+      cycle: saved.cycle, cycleSeconds: saved.cycleSeconds,
+      serviceCycleSeconds: saved.serviceCycleSeconds, awayMinutes: saved.awayMinutes,
+      presentation: saved.presentation, roles,
+    });
+    if (roles.hubEnabled !== local.hubEnabled || (roles.hubEnabled &&
+      (roles.hubListen !== local.hubListen || profiles !== firewallProfiles))) firewall.mutate();
   }
 
   async function applyDisplay(change: DisplayChange) {
@@ -219,49 +130,7 @@ function useDraft(saved: View) {
   };
 
   return {
-    saved, source, url, token, connectionDirty, done, displayOffHint: displayOffHint(saved),
-    collectorEnabled, collectLimits, nodeId, nodeName,
-    hubEnabled, hubId, hubListen, hubIngestToken, hubReadToken,
-    upstreamEnabled, upstreamUrl, upstreamToken, destinationChanged, canReadUpstream, displayEnabled, hubName,
-    sameHub: source === 'Hub' && upstreamEnabled,
-    setCollectorEnabled: edit((value: boolean) => changeRoles(value, hubEnabled)),
-    setNodeName: edit(setNodeName),
-    setHubEnabled: edit((value: boolean) => changeRoles(collectorEnabled, value)),
-    setHubName: edit(setHubName),
-    setDisplayEnabled: edit(setDisplayRequested),
-    setHubListen: edit(setHubListen),
-    setHubIngestToken: edit(setHubIngestToken),
-    setHubReadToken: edit(setHubReadToken),
-    allowRemoteUpdate, setAllowRemoteUpdate: edit(setAllowRemoteUpdate),
-    allowRemoteConfig, setAllowRemoteConfig: edit(setAllowRemoteConfig),
-    hubUpdateToken, setHubUpdateToken: edit(setHubUpdateToken),
-    upstreamUpdateToken, setUpstreamUpdateToken: edit(setUpstreamUpdateToken),
-    clearHubUpdateToken, setClearHubUpdateToken: edit(setClearHubUpdateToken),
-    clearUpstreamUpdateToken, setClearUpstreamUpdateToken: edit(setClearUpstreamUpdateToken),
-    setUpstreamEnabled: edit(setUpstreamEnabled),
-    setUpstreamUrl: edit((value: string) => {
-      if (hubURL(value) !== hubURL(upstreamUrl)) {
-        setUpstreamToken('');
-        setUpstreamUpdateToken('');
-        setAllowRemoteUpdate(false);
-        setAllowRemoteConfig(false);
-        setToken('');
-      }
-      setUpstreamUrl(value);
-    }),
-    connectHub: edit((info: { address: string; send: string; read?: string }) => {
-      if (hubURL(info.address) !== hubURL(upstreamUrl)) {
-        setUpstreamUpdateToken('');
-        setAllowRemoteUpdate(false);
-        setAllowRemoteConfig(false);
-      }
-      setUpstreamUrl(info.address);
-      setUpstreamToken(info.send);
-      setToken(info.read ?? '');
-      setDisplayRequested(!!info.read || hubEnabled);
-      setPreferLocal(!info.read);
-    }),
-    setUpstreamToken: edit(setUpstreamToken),
+    saved, local, saveConnection, profiles, firewall, displayOffHint: displayOffHint(saved),
     display: pending.display ?? (saved.displayID || automatic),
     style: pending.style ?? (saved.limitStyle || 'Gauges'),
     cycle: pending.cycle ?? saved.cycle,
@@ -270,8 +139,6 @@ function useDraft(saved: View) {
     awayMinutes: saved.awayMinutes,
     widget: currentWidget,
     notifications: currentNotifications,
-    setSource: edit((value: string) => setPreferLocal(value === 'Local')),
-    setToken: edit(setToken),
     setDisplay: (display: string) => void applyDisplay({ display }),
     setStyle: (style: string) => void applyDisplay({ style }),
     setCycle: (cycle: boolean) => void applyDisplay({ cycle }),
@@ -284,11 +151,9 @@ function useDraft(saved: View) {
     setNotifications: (change: Partial<NotificationConfig>) => void applyDisplay({ notifications: { ...currentNotifications, ...change } }),
     setPresentation, setService,
     serviceLayout: saved.themes?.find(theme => theme.id === (pending.style ?? saved.limitStyle))?.dataLayout.startsWith('service-') ?? false,
-    profiles, setProfiles: edit(setProfiles), firewall,
     saving: save.isPending || firewall.isPending,
     errorFor: (scope: Scope) => failed === scope ? save.error : null,
     fields: save.error ? publicError(save.error).fieldErrors ?? {} : {},
-    submitConnection: () => void submitConnection(),
   };
 }
 

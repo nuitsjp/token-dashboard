@@ -4,114 +4,93 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"net"
-	"net/netip"
 	"os"
-	"strconv"
 	"strings"
 	"unicode"
 
+	"token-monitor-turzx/internal/hubinvite"
 	"token-monitor-turzx/internal/hubwire"
 )
 
 // RolesView exposes the independent Collector / Built-in Hub / Upstream Link settings without secrets.
 type RolesView struct {
-	FirewallProfiles       int    `json:"firewallProfiles"`
-	AllowRemoteUpdate      bool   `json:"allowRemoteUpdate"`
-	AllowRemoteConfig      bool   `json:"allowRemoteConfig"`
-	HubUpdateTokenSet      bool   `json:"hubUpdateTokenSet"`
-	UpstreamUpdateTokenSet bool   `json:"upstreamUpdateTokenSet"`
-	DisplayEnabled         bool   `json:"displayEnabled"`
-	CollectorEnabled       bool   `json:"collectorEnabled"`
-	CollectLimits          bool   `json:"collectLimits"`
-	NodeID                 string `json:"nodeId"`
-	NodeName               string `json:"nodeName"`
-	HubEnabled             bool   `json:"hubEnabled"`
-	HubID                  string `json:"hubId"`
-	HubName                string `json:"hubName"`
-	HubListen              string `json:"hubListen"`
-	HubIngestTokenSet      bool   `json:"hubIngestTokenSet"`
-	HubReadTokenSet        bool   `json:"hubReadTokenSet"`
-	UpstreamEnabled        bool   `json:"upstreamEnabled"`
-	UseDisplayHub          bool   `json:"useDisplayHub"`
-	UpstreamURL            string `json:"upstreamUrl"`
-	UpstreamTokenSet       bool   `json:"upstreamTokenSet"`
+	FirewallProfiles  int    `json:"firewallProfiles"`
+	DisplayEnabled    bool   `json:"displayEnabled"`
+	CollectorEnabled  bool   `json:"collectorEnabled"`
+	CollectLimits     bool   `json:"collectLimits"`
+	NodeID            string `json:"nodeId"`
+	NodeName          string `json:"nodeName"`
+	HubEnabled        bool   `json:"hubEnabled"`
+	HubID             string `json:"hubId"`
+	HubName           string `json:"hubName"`
+	HubListen         string `json:"hubListen"`
+	HubIngestTokenSet bool   `json:"hubIngestTokenSet"`
+	HubReadTokenSet   bool   `json:"hubReadTokenSet"`
+	UpstreamEnabled   bool   `json:"upstreamEnabled"`
+	UseDisplayHub     bool   `json:"useDisplayHub"`
+	UpstreamURL       string `json:"upstreamUrl"`
+	UpstreamTokenSet  bool   `json:"upstreamTokenSet"`
 }
 
 // RolesSave carries updated independent role settings. Empty tokens preserve saved values.
 type RolesSave struct {
-	FirewallProfiles         int    `json:"firewallProfiles"`
-	AllowRemoteUpdate        bool   `json:"allowRemoteUpdate,omitempty"`
-	AllowRemoteConfig        bool   `json:"allowRemoteConfig,omitempty"`
-	HubUpdateToken           string `json:"hubUpdateToken,omitempty"`
-	ClearHubUpdateToken      bool   `json:"clearHubUpdateToken,omitempty"`
-	UpstreamUpdateToken      string `json:"upstreamUpdateToken,omitempty"`
-	ClearUpstreamUpdateToken bool   `json:"clearUpstreamUpdateToken,omitempty"`
-	DisplayEnabled           bool   `json:"displayEnabled"`
-	CollectorEnabled         bool   `json:"collectorEnabled"`
-	CollectLimits            bool   `json:"collectLimits"`
-	NodeID                   string `json:"nodeId"`
-	NodeName                 string `json:"nodeName"`
-	HubEnabled               bool   `json:"hubEnabled"`
-	HubID                    string `json:"hubId"`
-	HubName                  string `json:"hubName"`
-	HubListen                string `json:"hubListen"`
-	HubIngestToken           string `json:"hubIngestToken"`
-	HubReadToken             string `json:"hubReadToken"`
-	UpstreamEnabled          bool   `json:"upstreamEnabled"`
-	UseDisplayHub            bool   `json:"useDisplayHub"`
-	UpstreamURL              string `json:"upstreamUrl"`
-	UpstreamToken            string `json:"upstreamToken"`
+	FirewallProfiles int    `json:"firewallProfiles"`
+	DisplayEnabled   bool   `json:"displayEnabled"`
+	CollectorEnabled bool   `json:"collectorEnabled"`
+	CollectLimits    bool   `json:"collectLimits"`
+	NodeID           string `json:"nodeId"`
+	NodeName         string `json:"nodeName"`
+	HubEnabled       bool   `json:"hubEnabled"`
+	HubID            string `json:"hubId"`
+	HubName          string `json:"hubName"`
+	HubListen        string `json:"hubListen"`
+	HubIngestToken   string `json:"hubIngestToken"`
+	HubReadToken     string `json:"hubReadToken"`
+	UpstreamEnabled  bool   `json:"upstreamEnabled"`
+	UseDisplayHub    bool   `json:"useDisplayHub"`
+	UpstreamURL      string `json:"upstreamUrl"`
+	UpstreamToken    string `json:"upstreamToken"`
 }
 
 // RolesRuntime returns the decrypted role settings for backend runners only (never bound to Wails).
 type RolesRuntime struct {
-	AllowRemoteUpdate                              bool
-	AllowRemoteConfig                              bool
-	HubUpdateToken, UpstreamUpdateToken, UpdateURL string
-	DisplayEnabled                                 bool
-	CollectorEnabled                               bool
-	CollectLimits                                  bool
-	NodeID                                         string
-	NodeName                                       string
-	HubEnabled                                     bool
-	HubID                                          string
-	HubName                                        string
-	HubListen                                      string
-	HubIngestToken                                 string
-	HubReadToken                                   string
-	UpstreamEnabled                                bool
-	UpstreamURL                                    string
-	UpstreamToken                                  string
+	DisplayEnabled   bool
+	CollectorEnabled bool
+	CollectLimits    bool
+	NodeID           string
+	NodeName         string
+	HubEnabled       bool
+	HubID            string
+	HubName          string
+	HubListen        string
+	HubIngestToken   string
+	HubReadToken     string
+	UpstreamEnabled  bool
+	UpstreamURL      string
+	UpstreamToken    string
 }
 
 type storedRoles struct {
-	FirewallProfiles  *int   `json:"firewallProfiles,omitempty"`
-	AllowRemoteUpdate bool   `json:"allowRemoteUpdate,omitempty"`
-	AllowRemoteConfig bool   `json:"allowRemoteConfig,omitempty"`
-	DisplayEnabled    *bool  `json:"displayEnabled,omitempty"`
-	CollectorEnabled  *bool  `json:"collectorEnabled,omitempty"`
-	CollectLimits     *bool  `json:"collectLimits,omitempty"`
-	NodeID            string `json:"nodeId,omitempty"`
-	NodeName          string `json:"nodeName,omitempty"`
-	HubEnabled        bool   `json:"hubEnabled,omitempty"`
-	HubID             string `json:"hubId,omitempty"`
-	HubName           string `json:"hubName,omitempty"`
-	HubListen         string `json:"hubListen,omitempty"`
-	UpstreamEnabled   bool   `json:"upstreamEnabled,omitempty"`
-	UseDisplayHub     bool   `json:"useDisplayHub,omitempty"`
-	UpstreamURL       string `json:"upstreamUrl,omitempty"`
+	FirewallProfiles *int   `json:"firewallProfiles,omitempty"`
+	DisplayEnabled   *bool  `json:"displayEnabled,omitempty"`
+	CollectorEnabled *bool  `json:"collectorEnabled,omitempty"`
+	CollectLimits    *bool  `json:"collectLimits,omitempty"`
+	NodeID           string `json:"nodeId,omitempty"`
+	NodeName         string `json:"nodeName,omitempty"`
+	HubEnabled       bool   `json:"hubEnabled,omitempty"`
+	HubID            string `json:"hubId,omitempty"`
+	HubName          string `json:"hubName,omitempty"`
+	HubListen        string `json:"hubListen,omitempty"`
+	UpstreamEnabled  bool   `json:"upstreamEnabled,omitempty"`
+	UseDisplayHub    bool   `json:"useDisplayHub,omitempty"`
+	UpstreamURL      string `json:"upstreamUrl,omitempty"`
 }
 
 type rolesSecrets struct {
-	HubUpdateToken      string `json:"hubUpdateToken,omitempty"`
-	UpstreamUpdateToken string `json:"upstreamUpdateToken,omitempty"`
-	UpdateURL           string `json:"updateUrl,omitempty"`
-	HubIngestToken      string `json:"hubIngestToken,omitempty"`
-	HubReadToken        string `json:"hubReadToken,omitempty"`
-	UpstreamURL         string `json:"upstreamUrl,omitempty"`
-	UpstreamToken       string `json:"upstreamToken,omitempty"`
+	HubIngestToken string `json:"hubIngestToken,omitempty"`
+	HubReadToken   string `json:"hubReadToken,omitempty"`
+	UpstreamURL    string `json:"upstreamUrl,omitempty"`
+	UpstreamToken  string `json:"upstreamToken,omitempty"`
 }
 
 // WidgetConfig controls the desktop mini widget.
@@ -135,14 +114,6 @@ type NotificationConfig struct {
 	NotifyReset          bool    `json:"notifyReset"`
 	DailyCostLimitUSD    float64 `json:"dailyCostLimitUsd"`
 	NodeOfflineMinutes   int     `json:"nodeOfflineMinutes"`
-}
-
-func newRoleID() string {
-	var id [16]byte
-	rand.Read(id[:])
-	id[6] = id[6]&0x0f | 0x40
-	id[8] = id[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 func defaultWidget() WidgetConfig {
@@ -232,26 +203,22 @@ func (s *Service) rolesViewOf(saved file, sec rolesSecrets) RolesView {
 		profiles = *r.FirewallProfiles
 	}
 	return RolesView{
-		FirewallProfiles:       profiles,
-		AllowRemoteUpdate:      r.AllowRemoteUpdate,
-		AllowRemoteConfig:      r.AllowRemoteConfig,
-		HubUpdateTokenSet:      sec.HubUpdateToken != "",
-		UpstreamUpdateTokenSet: sec.UpstreamUpdateToken != "",
-		DisplayEnabled:         displayEnabled,
-		CollectorEnabled:       collectorEnabled,
-		CollectLimits:          collectLimits,
-		NodeID:                 nodeID,
-		NodeName:               nodeName,
-		HubEnabled:             r.HubEnabled,
-		HubID:                  hubID,
-		HubName:                r.HubName,
-		HubListen:              hubListen,
-		HubIngestTokenSet:      sec.HubIngestToken != "",
-		HubReadTokenSet:        sec.HubReadToken != "",
-		UpstreamEnabled:        active && r.UpstreamEnabled,
-		UseDisplayHub:          r.UseDisplayHub,
-		UpstreamURL:            sec.UpstreamURL,
-		UpstreamTokenSet:       sec.UpstreamToken != "",
+		FirewallProfiles:  profiles,
+		DisplayEnabled:    displayEnabled,
+		CollectorEnabled:  collectorEnabled,
+		CollectLimits:     collectLimits,
+		NodeID:            nodeID,
+		NodeName:          nodeName,
+		HubEnabled:        r.HubEnabled,
+		HubID:             hubID,
+		HubName:           r.HubName,
+		HubListen:         hubListen,
+		HubIngestTokenSet: sec.HubIngestToken != "",
+		HubReadTokenSet:   sec.HubReadToken != "",
+		UpstreamEnabled:   active && r.UpstreamEnabled,
+		UseDisplayHub:     r.UseDisplayHub,
+		UpstreamURL:       sec.UpstreamURL,
+		UpstreamTokenSet:  sec.UpstreamToken != "",
 	}
 }
 
@@ -293,28 +260,6 @@ func (s *Service) sealRolesSecrets(sec rolesSecrets) (string, error) {
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// validListenAddress checks the local HTTP listener syntax without resolving a
-// hostname or binding a socket. net.SplitHostPort keeps bracketed IPv6 and
-// empty hosts (":17321") valid; the host is otherwise left for net.Listen to
-// resolve when the role actually starts.
-func validListenAddress(value string) bool {
-	host, port, err := net.SplitHostPort(value)
-	if err != nil {
-		return false
-	}
-	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		return false
-	}
-	if strings.ContainsFunc(host, unicode.IsSpace) || strings.ContainsFunc(host, unicode.IsControl) {
-		return false
-	}
-	if strings.Contains(host, ":") {
-		_, err := netip.ParseAddr(host)
-		return err == nil
-	}
-	return true
-}
-
 func validateRolesSave(req *RolesSave, current RolesView, displayURL string, existing rolesSecrets, fields map[string]string) (storedRoles, rolesSecrets) {
 	if req.FirewallProfiles < 0 || req.FirewallProfiles > 7 {
 		fields["roles.firewallProfiles"] = "Choose valid network profiles."
@@ -338,7 +283,10 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 	}
 	hubListen := strings.TrimSpace(req.HubListen)
 	if req.HubEnabled {
-		if !validListenAddress(hubListen) {
+		if hubListen == "" {
+			hubListen = current.HubListen
+		}
+		if !hubwire.ValidListenAddress(hubListen) {
 			fields["roles.hubListen"] = "Enter a valid host:port address such as 0.0.0.0:17321 or [::]:17321."
 		}
 		if sec.HubIngestToken == "" {
@@ -353,7 +301,7 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 		origin := displayURL
 		if !req.UseDisplayHub {
 			var ok bool
-			origin, ok = parseOrigin(req.UpstreamURL)
+			origin, ok = hubinvite.ParseOrigin(req.UpstreamURL)
 			if !ok {
 				fields["roles.upstreamUrl"] = "Enter an http:// or https:// URL with a host and an optional port."
 			}
@@ -374,45 +322,19 @@ func validateRolesSave(req *RolesSave, current RolesView, displayURL string, exi
 		}
 	}
 
-	target := displayURL
-	if req.UpstreamEnabled {
-		target = sec.UpstreamURL
-	}
-	if req.ClearHubUpdateToken {
-		sec.HubUpdateToken = ""
-	}
-	if req.ClearUpstreamUpdateToken || target != existing.UpdateURL {
-		sec.UpstreamUpdateToken = ""
-	}
-	if t := strings.TrimSpace(req.HubUpdateToken); t != "" {
-		sec.HubUpdateToken = t
-	}
-	if t := strings.TrimSpace(req.UpstreamUpdateToken); t != "" {
-		sec.UpstreamUpdateToken = t
-	}
-	sec.UpdateURL = ""
-	if target != "" && (req.AllowRemoteUpdate || req.AllowRemoteConfig || sec.UpstreamUpdateToken != "") {
-		if !hubwire.SecureURL(target) {
-			fields["roles.upstreamUpdateToken"] = "Use HTTPS or a loopback address for remote updates."
-		}
-		sec.UpdateURL = target
-	}
-
 	return storedRoles{
-		AllowRemoteUpdate: req.AllowRemoteUpdate && (target != "" || req.HubEnabled),
-		AllowRemoteConfig: req.AllowRemoteConfig && (target != "" || req.HubEnabled),
-		DisplayEnabled:    &req.DisplayEnabled,
-		CollectorEnabled:  &ce,
-		CollectLimits:     &cl,
-		NodeID:            current.NodeID,
-		NodeName:          strings.TrimSpace(req.NodeName),
-		HubEnabled:        req.HubEnabled,
-		FirewallProfiles:  &req.FirewallProfiles,
-		HubID:             current.HubID,
-		HubName:           strings.TrimSpace(req.HubName),
-		HubListen:         hubListen,
-		UpstreamEnabled:   req.UpstreamEnabled,
-		UseDisplayHub:     req.UseDisplayHub,
+		DisplayEnabled:   &req.DisplayEnabled,
+		CollectorEnabled: &ce,
+		CollectLimits:    &cl,
+		NodeID:           current.NodeID,
+		NodeName:         strings.TrimSpace(req.NodeName),
+		HubEnabled:       req.HubEnabled,
+		FirewallProfiles: &req.FirewallProfiles,
+		HubID:            current.HubID,
+		HubName:          strings.TrimSpace(req.HubName),
+		HubListen:        hubListen,
+		UpstreamEnabled:  req.UpstreamEnabled,
+		UseDisplayHub:    req.UseDisplayHub,
 	}, sec
 }
 
@@ -433,25 +355,20 @@ func Roles(s *Service) (RolesRuntime, error) {
 		v.HubName = v.NodeName
 	}
 	return RolesRuntime{
-		AllowRemoteUpdate:   v.AllowRemoteUpdate,
-		AllowRemoteConfig:   v.AllowRemoteConfig,
-		HubUpdateToken:      sec.HubUpdateToken,
-		UpstreamUpdateToken: sec.UpstreamUpdateToken,
-		UpdateURL:           sec.UpdateURL,
-		DisplayEnabled:      v.DisplayEnabled,
-		CollectorEnabled:    v.CollectorEnabled,
-		CollectLimits:       v.CollectLimits,
-		NodeID:              v.NodeID,
-		NodeName:            v.NodeName,
-		HubEnabled:          v.HubEnabled,
-		HubID:               v.HubID,
-		HubName:             v.HubName,
-		HubListen:           v.HubListen,
-		HubIngestToken:      sec.HubIngestToken,
-		HubReadToken:        sec.HubReadToken,
-		UpstreamEnabled:     v.UpstreamEnabled,
-		UpstreamURL:         v.UpstreamURL,
-		UpstreamToken:       sec.UpstreamToken,
+		DisplayEnabled:   v.DisplayEnabled,
+		CollectorEnabled: v.CollectorEnabled,
+		CollectLimits:    v.CollectLimits,
+		NodeID:           v.NodeID,
+		NodeName:         v.NodeName,
+		HubEnabled:       v.HubEnabled,
+		HubID:            v.HubID,
+		HubName:          v.HubName,
+		HubListen:        v.HubListen,
+		HubIngestToken:   sec.HubIngestToken,
+		HubReadToken:     sec.HubReadToken,
+		UpstreamEnabled:  v.UpstreamEnabled,
+		UpstreamURL:      v.UpstreamURL,
+		UpstreamToken:    sec.UpstreamToken,
 	}, nil
 }
 

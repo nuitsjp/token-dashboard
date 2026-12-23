@@ -582,11 +582,26 @@ func (s *State) Latest() *Stats {
 
 // SetSource clears data from the previous source before the new reader starts.
 func (s *State) SetSource(source string) {
+	s.ResetSource(source, false, false)
+}
+
+// ResetSource drops the old display data while keeping results from live connections.
+func (s *State) ResetSource(source string, keepParent, keepListener bool) {
 	s.mu.Lock()
 	s.source = source
 	s.latest = nil
 	s.initial, s.pending = nil, ""
+	old := s.links
 	s.links = Connection{Source: source}
+	if keepParent {
+		s.links.Upstream, s.links.SendOK = old.Upstream, old.SendOK
+		if source == "Hub" {
+			s.links.ReadOK = old.ReadOK
+		}
+	}
+	if keepListener {
+		s.links.ListenOK = old.ListenOK
+	}
 	s.serviceConnection = nil
 	s.localDetails = nil
 	s.notifyLocked()

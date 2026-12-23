@@ -33,13 +33,14 @@ type workerRequest struct {
 }
 
 type workerReply struct {
-	Error      *fault.Error       `json:",omitempty"`
-	Usage      *usage.Publication `json:",omitempty"`
-	Connection *usage.Connection  `json:",omitempty"`
-	Reload     bool               `json:",omitempty"`
-	Fleet      *fleet.Reply       `json:",omitempty"`
-	Install    string             `json:",omitempty"`
-	Deadline   time.Time          `json:",omitzero"`
+	FleetChanged bool               `json:",omitempty"`
+	Error        *fault.Error       `json:",omitempty"`
+	Usage        *usage.Publication `json:",omitempty"`
+	Connection   *usage.Connection  `json:",omitempty"`
+	Reload       bool               `json:",omitempty"`
+	Fleet        *fleet.Reply       `json:",omitempty"`
+	Install      string             `json:",omitempty"`
+	Deadline     time.Time          `json:",omitzero"`
 }
 
 type installRequest struct {
@@ -49,9 +50,10 @@ type installRequest struct {
 }
 
 type pipeServer struct {
-	worker  usageWorker
-	reload  chan struct{}
-	install chan installRequest
+	fleetChanged chan struct{}
+	worker       usageWorker
+	reload       chan struct{}
+	install      chan installRequest
 }
 
 func runService(local winservice.Local, cfg appConfig, dir, home string) error {
@@ -74,7 +76,7 @@ func runService(local winservice.Local, cfg appConfig, dir, home string) error {
 			return err
 		}
 		defer ln.Close()
-		s := &pipeServer{reload: make(chan struct{}, 1), install: make(chan installRequest)}
+		s := &pipeServer{fleetChanged: make(chan struct{}, 1), reload: make(chan struct{}, 1), install: make(chan installRequest)}
 		var install func(context.Context, string) error
 		if cfg.UpdateSource != "" && cfg.UpdatePublicKey != "" {
 			install = s.installOnDesktop
@@ -86,8 +88,13 @@ func runService(local winservice.Local, cfg appConfig, dir, home string) error {
 			dir: dir, fleet: fleet.NewWorker(cfg.Version, install), version: cfg.Version,
 			historyHome: home, limits: make(chan hubstore.Limits, 1),
 		}
+		s.worker.fleet.OnChange = func() {
+			select {
+			case s.fleetChanged <- struct{}{}:
+			default:
+			}
+		}
 		store.OnSaved = func() {
-			s.worker.state.InvalidateConnection()
 			select {
 			case changed <- struct{}{}:
 			default:
@@ -220,6 +227,8 @@ func (s *pipeServer) watch(ctx context.Context, conn net.Conn) {
 				sendUsage, sendLinks = true, true
 			case <-state.ConnectionChanged():
 				sendLinks = true
+			case <-s.fleetChanged:
+				msg.FleetChanged = true
 			case <-s.reload:
 				msg.Reload = true
 			case <-heartbeat.C:
@@ -359,6 +368,9 @@ func (b *background) receive(ctx context.Context, report func(error)) error {
 		if !b.connected.Swap(true) {
 			report(nil)
 			event.Reload = true
+		}
+		if event.FleetChanged || event.Reload {
+			b.controls.Emit("fleet:changed", nil)
 		}
 		if event.Reload {
 			b.controls.Emit("settings:changed", nil)

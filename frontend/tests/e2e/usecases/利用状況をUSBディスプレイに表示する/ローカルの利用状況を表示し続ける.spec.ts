@@ -149,13 +149,12 @@ test('ローカルの利用記録の変化に合わせて表示を更新し、�
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill('e2e-hub-token');
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams(), { timeout: 10_000 }).toBeGreaterThan(0);
       // Uploading still needs local collection. Turn off the last producer to stop it.
       await page.getByRole('switch', { name: 'Collector', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click();
       await expect(page.getByRole('switch', { name: 'Usage upload', exact: true })).toBeDisabled();
-      await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
+      await expect.poll(hub.streams).toBe(0);
       await page.getByRole('link', { name: 'USB Display' }).click();
       await expect.poll(() => tokscale!.running(), { timeout: 5_000 }).toBe(false);
       const stoppedAt = Date.now();

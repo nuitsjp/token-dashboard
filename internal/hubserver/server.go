@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,7 +20,6 @@ import (
 
 type Config struct {
 	Fleet             *fleet.Manager
-	UpdateToken       string
 	IngestToken       string
 	ReadToken         string
 	HeartbeatInterval time.Duration
@@ -41,9 +39,6 @@ func New(cfg Config, store *hubstore.Store, logger *slog.Logger) (*Server, error
 	}
 	if cfg.IngestToken == "" || cfg.ReadToken == "" {
 		return nil, errors.New("ingestToken and readToken are required")
-	}
-	if cfg.UpdateToken != "" && (cfg.UpdateToken == cfg.IngestToken || cfg.UpdateToken == cfg.ReadToken) {
-		return nil, errors.New("the update token must be separate from usage tokens")
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -79,9 +74,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	permissions.Devices = s.cfg.Fleet != nil && (r.TLS != nil || net.ParseIP(host).IsLoopback())
-	permissions.Manage = permissions.Devices && authorizeBearer(r.Header.Get(hubwire.UpdateHeader), s.cfg.UpdateToken)
+	permissions.Devices = s.cfg.Fleet != nil
+	permissions.Manage = permissions.Devices
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{

@@ -31,12 +31,10 @@ type Device struct {
 	Version         string `json:"version"`
 	Instance        string `json:"instance"`
 	Depth           int    `json:"depth"`
-	Enabled         bool   `json:"enabled"`
 	Supported       bool   `json:"supported"`
 	State           string `json:"state"`
 	NodeID          string `json:"nodeId,omitempty"`
 	HubID           string `json:"hubId,omitempty"`
-	ConfigEnabled   bool   `json:"configEnabled,omitempty"`
 	ConfigSupported bool   `json:"configSupported,omitempty"`
 	ConfigKind      string `json:"configKind,omitempty"`
 }
@@ -66,7 +64,9 @@ type Overview struct {
 
 type Config struct {
 	NodeID, HubID, Name, Version, Dir string
-	Parent, Agent, Allow, AllowConfig bool
+	Parent, Agent                     bool
+	OnChange                          func()
+	Invite                            func(string, bool) (string, error)
 	Install                           func(context.Context, string) error
 	GetConfig                         func() (RemoteConfigView, error)
 	SetConfig                         func(RemoteConfigSave) (RemoteConfigView, func(), error)
@@ -75,22 +75,21 @@ type Config struct {
 }
 
 type Manager struct {
-	mu              sync.Mutex
-	ctx             context.Context
-	cfg             Config
-	self            Device
-	parent          *Link
-	children        map[*Link][]Device
-	known           map[string]Device
-	pendingConfig   map[string]*pendingConfig
-	upstream        inventory
-	job             *Job
-	path            string
-	consent         string
-	approvedVersion string
-	response        chan bool
-	installing      bool
-	lastID          string
+	mu            sync.Mutex
+	ctx           context.Context
+	cfg           Config
+	self          Device
+	parent        *Link
+	children      map[*Link][]Device
+	known         map[string]Device
+	pendingConfig map[string]*pendingConfig
+	upstream      inventory
+	job           *Job
+	path          string
+	requestID     string
+	response      chan bool
+	installing    bool
+	lastID        string
 }
 
 func New(ctx context.Context, cfg Config) *Manager {
@@ -99,25 +98,13 @@ func New(ctx context.Context, cfg Config) *Manager {
 		configKind = "agent"
 	}
 	self := Device{
-		ID: "node:" + cfg.NodeID, Name: cfg.Name, Version: cfg.Version,
-		Enabled: cfg.Allow, Supported: cfg.Install != nil,
-		Instance: rand.Text(), Role: "Desktop",
-		NodeID: cfg.NodeID, HubID: cfg.HubID,
-		ConfigEnabled: cfg.AllowConfig, ConfigSupported: cfg.GetConfig != nil && cfg.SetConfig != nil,
-		ConfigKind: configKind,
+		Version:         cfg.Version,
+		Supported:       cfg.Install != nil,
+		Instance:        rand.Text(),
+		ConfigSupported: cfg.GetConfig != nil && cfg.SetConfig != nil,
+		ConfigKind:      configKind,
 	}
-	if cfg.Agent {
-		self.Role = "Agent"
-	}
-	if cfg.HubID != "" {
-		self.ID, self.Role = "hub:"+cfg.HubID, "Hub"
-		if cfg.Parent {
-			self.Role = "Relay Hub"
-		}
-	}
-	if self.Name == "" {
-		self.Name = self.ID
-	}
+	self.identify(cfg)
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -225,8 +212,6 @@ func preview(inv inventory, origin, version string) Overview {
 			d.State = "newer"
 		case !d.Supported:
 			d.State = "unsupported"
-		case !d.Enabled && d.ID != origin:
-			d.State = "disabled"
 		default:
 			d.State = "ready"
 		}
@@ -245,7 +230,7 @@ func (m *Manager) overview(version string) Overview {
 	}
 	access := "local"
 	if m.cfg.Parent {
-		access = "denied"
+		access = "unsupported"
 		if m.parent == nil {
 			access = "offline"
 		}
@@ -287,15 +272,11 @@ func (m *Manager) startUpdate(ctx context.Context, version, plan, target string)
 	}
 	id := rand.Text()
 	req := request{Origin: m.self.ID, Target: target, Plan: scopedPlan(plan, target), Version: version}
-	m.consent = id
-	m.approvedVersion = ""
-	if target == "" || target == m.self.ID {
-		m.approvedVersion = version
-	}
+	m.requestID = id
 	if !m.cfg.Parent {
 		accepted := m.begin(id, req)
 		if !accepted {
-			m.consent = ""
+			m.requestID = ""
 		}
 		m.mu.Unlock()
 		if !accepted {
@@ -303,8 +284,8 @@ func (m *Manager) startUpdate(ctx context.Context, version, plan, target string)
 		}
 		return nil
 	}
-	if m.parent == nil || !m.parent.admin || !m.parent.enqueue(requestType, id, req) {
-		m.consent = ""
+	if m.parent == nil || !m.parent.enqueue(requestType, id, req) {
+		m.requestID = ""
 		m.mu.Unlock()
 		return errRejected
 	}
@@ -315,8 +296,8 @@ func (m *Manager) startUpdate(ctx context.Context, version, plan, target string)
 	defer func() {
 		m.mu.Lock()
 		m.response = nil
-		if !accepted && m.consent == id {
-			m.consent = ""
+		if !accepted && m.requestID == id {
+			m.requestID = ""
 		}
 		m.mu.Unlock()
 	}()
@@ -333,11 +314,11 @@ func (m *Manager) startUpdate(ctx context.Context, version, plan, target string)
 }
 
 func (m *Manager) answer(id string, ok bool) {
-	if id != m.consent {
+	if id != m.requestID {
 		return
 	}
 	if !ok {
-		m.consent = ""
+		m.requestID = ""
 	}
 	if m.response != nil {
 		select {
@@ -345,4 +326,48 @@ func (m *Manager) answer(id string, ok bool) {
 		default:
 		}
 	}
+}
+
+func (d *Device) identify(cfg Config) {
+	d.NodeID, d.HubID, d.Name = cfg.NodeID, cfg.HubID, cfg.Name
+	d.ID, d.Role = "node:"+cfg.NodeID, "Desktop"
+	if cfg.Agent {
+		d.Role = "Agent"
+	}
+	if cfg.HubID != "" {
+		d.ID, d.Role = "hub:"+cfg.HubID, "Hub"
+		if cfg.Parent {
+			d.Role = "Relay Hub"
+		}
+	}
+	if d.Name == "" {
+		d.Name = d.ID
+	}
+}
+
+// UpdateSelf preserves live sessions when only local roles or names change.
+func (m *Manager) UpdateSelf(nodeID, hubID, name string, parent bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cfg.NodeID == nodeID && m.cfg.HubID == hubID && m.cfg.Name == name && m.cfg.Parent == parent {
+		return
+	}
+	m.cfg.NodeID, m.cfg.HubID, m.cfg.Name, m.cfg.Parent = nodeID, hubID, name, parent
+	m.self.identify(m.cfg)
+	if !parent && hubID != "" {
+		if m.path == "" {
+			m.path = filepath.Join(m.cfg.Dir, "hub", "last-update.json")
+			m.restore()
+			if m.cfg.Store != nil {
+				m.rememberHistory(m.cfg.Store.Snapshot())
+			}
+		}
+	} else if m.path != "" {
+		m.path = ""
+		m.job = nil
+	}
+	if m.parent != nil {
+		m.parent.signal()
+	}
+	m.publish()
 }

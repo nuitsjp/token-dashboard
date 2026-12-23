@@ -1,51 +1,16 @@
 package settings
 
 import (
-	"crypto/rand"
 	"reflect"
 	"strings"
-	"unicode"
 
 	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/fleet"
+	"token-monitor-turzx/internal/hubinvite"
 )
 
-// RemoteRoles carries the non-secret desktop role configuration exposed over
-// the Hub management channel when AllowRemoteConfig is enabled.
-type RemoteRoles struct {
-	NodeID            string
-	HubID             string
-	NodeName          string
-	CollectorEnabled  bool
-	CollectLimits     bool
-	HubEnabled        bool
-	HubName           string
-	HubListen         string
-	HubIngestTokenSet bool
-	HubReadTokenSet   bool
-	HubUpdateTokenSet bool
-	UpstreamEnabled   bool
-	UpstreamReadSet   bool
-	DisplayEnabled    bool
-	DisplaySource     string
-}
-
-// RemoteRolesUpdate carries the subset of desktop role settings editable from
-// another device. Parent Hub URL/tokens and remote permissions stay local-only.
-type RemoteRolesUpdate struct {
-	NodeName            string
-	CollectorEnabled    bool
-	CollectLimits       bool
-	HubEnabled          bool
-	HubName             string
-	HubListen           string
-	HubIngestToken      string
-	HubReadToken        string
-	HubUpdateToken      string
-	ClearHubUpdateToken bool
-	UpstreamEnabled     bool
-	DisplayEnabled      bool
-	DisplaySource       string
-}
+type RemoteRoles = fleet.RemoteConfigView
+type RemoteRolesUpdate = fleet.RemoteConfigSave
 
 func (s *Service) remoteRolesOf(saved file, conn connection, sec rolesSecrets) RemoteRoles {
 	v := s.rolesViewOf(saved, sec)
@@ -72,7 +37,9 @@ func (s *Service) remoteRolesOf(saved file, conn connection, sec rolesSecrets) R
 		HubListen:         v.HubListen,
 		HubIngestTokenSet: v.HubIngestTokenSet,
 		HubReadTokenSet:   v.HubReadTokenSet,
-		HubUpdateTokenSet: v.HubUpdateTokenSet,
+		Kind:              "desktop",
+		UpstreamURL:       parentURL,
+		UpstreamTokenSet:  v.UpstreamTokenSet,
 		UpstreamEnabled:   v.UpstreamEnabled,
 		UpstreamReadSet:   upstreamReadSet,
 		DisplayEnabled:    v.DisplayEnabled,
@@ -83,6 +50,11 @@ func (s *Service) remoteRolesOf(saved file, conn connection, sec rolesSecrets) R
 // RemoteSnapshot returns the device's non-secret role settings for remote inspection.
 // It is a function, not a method, so Wails does not bind it directly.
 func RemoteSnapshot(s *Service) (RemoteRoles, error) {
+	v, err := s.remoteSnapshot()
+	return withInvite(v), err
+}
+
+func (s *Service) remoteSnapshot() (RemoteRoles, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	saved, conn, err := s.read()
@@ -93,9 +65,6 @@ func RemoteSnapshot(s *Service) (RemoteRoles, error) {
 	if err != nil {
 		return RemoteRoles{}, fault.New("SETTINGS_UNREADABLE", "The saved role settings cannot be read.")
 	}
-	if !s.rolesViewOf(saved, sec).AllowRemoteConfig {
-		return RemoteRoles{}, fault.New("REMOTE_CONFIG_DISABLED", "Remote configuration is disabled on this device.")
-	}
 	return s.remoteRolesOf(saved, conn, sec), nil
 }
 
@@ -103,6 +72,11 @@ func RemoteSnapshot(s *Service) (RemoteRoles, error) {
 // The returned notify function triggers runtime reloads and should be called
 // after the remote caller's reply frame is written so the link is not torn down early.
 func ApplyRemote(s *Service, req RemoteRolesUpdate) (RemoteRoles, func(), error) {
+	v, done, err := s.applyRemote(req)
+	return withInvite(v), done, err
+}
+
+func (s *Service) applyRemote(req RemoteRolesUpdate) (RemoteRoles, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	saved, conn, err := s.read()
@@ -114,145 +88,49 @@ func ApplyRemote(s *Service, req RemoteRolesUpdate) (RemoteRoles, func(), error)
 		return RemoteRoles{}, nil, fault.New("SETTINGS_UNREADABLE", "The saved role settings cannot be read.")
 	}
 	current := s.rolesViewOf(saved, prevSec)
-	if !current.AllowRemoteConfig {
-		return RemoteRoles{}, nil, fault.New("REMOTE_CONFIG_DISABLED", "Remote configuration is disabled on this device.")
-	}
 
+	source := req.DisplaySource
+	if source == "" {
+		source = "Local"
+	}
+	url := req.UpstreamURL
+	if url == "" {
+		url = prevSec.UpstreamURL
+		if url == "" {
+			url = conn.URL
+		}
+	}
+	roles := &RolesSave{NodeName: req.NodeName, CollectorEnabled: req.CollectorEnabled, CollectLimits: req.CollectLimits,
+		HubEnabled: req.HubEnabled, HubName: req.HubName, HubListen: req.HubListen, HubIngestToken: req.HubIngestToken, HubReadToken: req.HubReadToken,
+		FirewallProfiles: current.FirewallProfiles, UpstreamEnabled: req.UpstreamEnabled, UpstreamURL: url, UpstreamToken: req.UpstreamToken,
+		DisplayEnabled: req.DisplayEnabled, UseDisplayHub: source == "Hub" && req.DisplayEnabled}
 	fields := map[string]string{}
-	nodeName := strings.TrimSpace(req.NodeName)
-	if nodeName == "" {
-		fields["nodeName"] = "Enter a device name."
-	}
-
-	nextSec := prevSec
-	if t := strings.TrimSpace(req.HubIngestToken); t != "" {
-		if strings.ContainsFunc(t, unicode.IsControl) {
-			fields["hubIngestToken"] = "Token must not contain control characters."
-		} else {
-			nextSec.HubIngestToken = t
-		}
-	}
-	if t := strings.TrimSpace(req.HubReadToken); t != "" {
-		if strings.ContainsFunc(t, unicode.IsControl) {
-			fields["hubReadToken"] = "Token must not contain control characters."
-		} else {
-			nextSec.HubReadToken = t
-		}
-	}
-	if req.ClearHubUpdateToken {
-		nextSec.HubUpdateToken = ""
-	}
-	if t := strings.TrimSpace(req.HubUpdateToken); t != "" {
-		nextSec.HubUpdateToken = t
-	}
-
-	hubListen := strings.TrimSpace(req.HubListen)
-	if req.HubEnabled {
-		if hubListen == "" {
-			hubListen = current.HubListen
-		}
-		if hubListen == "" {
-			hubListen = "0.0.0.0:17321"
-		}
-		if !validListenAddress(hubListen) {
-			fields["hubListen"] = "Enter a valid host:port address such as 0.0.0.0:17321 or [::]:17321."
-		}
-		if nextSec.HubIngestToken == "" {
-			nextSec.HubIngestToken = rand.Text()
-		}
-		if nextSec.HubReadToken == "" {
-			nextSec.HubReadToken = rand.Text()
-		}
-	}
-
-	if t := nextSec.HubUpdateToken; t != "" && (strings.ContainsFunc(t, unicode.IsControl) || t == conn.Token ||
-		t == nextSec.HubIngestToken || t == nextSec.HubReadToken || t == nextSec.UpstreamToken) {
-		fields["hubUpdateToken"] = "Use a separate update token without control characters."
-	}
-
-	parentURL := prevSec.UpstreamURL
-	if parentURL == "" && conn.URL != "" {
-		parentURL = conn.URL
-	}
-	hasParent := parentURL != ""
-	upstreamReadSet := conn.Token != "" && (parentURL == "" || conn.URL == parentURL)
-	active := req.CollectorEnabled || req.HubEnabled
-	upstreamEnabled := active && req.UpstreamEnabled
-	if upstreamEnabled && (prevSec.UpstreamURL == "" || prevSec.UpstreamToken == "") {
-		fields["upstreamEnabled"] = "Configure the parent Hub URL and send token on this device first."
-	}
-
-	displaySource := req.DisplaySource
-	if displaySource != "Local" && displaySource != "Hub" {
-		if upstreamReadSet {
-			displaySource = "Hub"
-		} else {
-			displaySource = "Local"
-		}
-	}
-	displayEnabled := req.DisplayEnabled
-	nextSource := "Local"
-	if displayEnabled {
-		switch {
-		case displaySource == "Hub" && upstreamReadSet:
-			nextSource = "Hub"
-		case active:
-			nextSource = "Local"
-		case upstreamReadSet:
-			nextSource = "Hub"
-		default:
-			displayEnabled = false
-		}
-	}
-
-	if hasParent {
-		keepsUpload := upstreamEnabled && prevSec.UpstreamURL != "" && prevSec.UpstreamToken != ""
-		keepsStream := displayEnabled && nextSource == "Hub" && upstreamReadSet
-		if !keepsUpload && !keepsStream {
-			fields["upstreamEnabled"] = "Keep Usage upload or Upstream Hub display enabled so this device stays connected to its parent Hub."
-		}
-	} else if !req.HubEnabled {
-		// Top-level desktop Hub cannot disable its own Hub role remotely without severing management.
-		fields["hubEnabled"] = "Disable this Hub directly on the device."
-	}
-
-	if len(fields) > 0 {
-		return RemoteRoles{}, nil, fault.Validation(fields)
-	}
-
-	ce := req.CollectorEnabled
-	cl := req.CollectLimits
-	de := displayEnabled
-	nextRoles := storedRoles{
-		FirewallProfiles:  &current.FirewallProfiles,
-		AllowRemoteUpdate: current.AllowRemoteUpdate,
-		AllowRemoteConfig: true,
-		DisplayEnabled:    &de,
-		CollectorEnabled:  &ce,
-		CollectLimits:     &cl,
-		NodeID:            current.NodeID,
-		NodeName:          nodeName,
-		HubEnabled:        req.HubEnabled,
-		HubID:             current.HubID,
-		HubName:           strings.TrimSpace(req.HubName),
-		HubListen:         hubListen,
-		UpstreamEnabled:   upstreamEnabled,
-		UseDisplayHub:     current.UseDisplayHub,
-	}
-
 	next := cloneFile(saved)
-	next.Source = nextSource
-	next.Roles = &nextRoles
-	sealedRoles, err := s.sealRolesSecrets(nextSec)
+	before := conn
+	conn, nextSec, err := s.prepareConnection(SaveRequest{Source: source, URL: url, Token: req.UpstreamReadToken, Roles: roles}, saved, &next, conn, prevSec, fields)
 	if err != nil {
 		return RemoteRoles{}, nil, err
 	}
-	next.RolesSecrets = sealedRoles
+	if len(fields) > 0 {
+		public := map[string]string{}
+		for key, val := range fields {
+			switch key {
+			case "url":
+				key = "upstreamUrl"
+			case "token":
+				key = "upstreamReadToken"
+			case "source":
+				key = "displaySource"
+			}
+			public[strings.TrimPrefix(key, "roles.")] = val
+		}
+		return RemoteRoles{}, nil, fault.Validation(public)
+	}
 	if err := s.write(next); err != nil {
 		return RemoteRoles{}, nil, err
 	}
 
-	sourceChanged := next.Source != saved.Source
+	sourceChanged := next.Source != saved.Source || next.Source == "Hub" && before != conn
 	rolesChanged := !reflect.DeepEqual(next.Roles, saved.Roles) || nextSec != prevSec
 	s.generation++
 	s.logger.Info("remote_settings_saved")
@@ -266,4 +144,13 @@ func ApplyRemote(s *Service, req RemoteRolesUpdate) (RemoteRoles, func(), error)
 		}
 	}
 	return s.remoteRolesOf(next, conn, nextSec), notify, nil
+}
+
+// Tailscale discovery can take seconds. Never hold the settings lock while it runs.
+func withInvite(v RemoteRoles) RemoteRoles {
+	if v.HubEnabled {
+		v.InviteAddresses = hubinvite.Addresses(v.HubListen)
+		v.CanInviteRead = v.HubReadTokenSet
+	}
+	return v
 }

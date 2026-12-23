@@ -1,4 +1,4 @@
-package main
+package hubinvite
 
 import (
 	"context"
@@ -23,7 +23,7 @@ type serveConfig struct {
 	Foreground map[string]serveConfig
 }
 
-func serveURLs(addr *net.TCPAddr) ([]string, error) {
+func ServeURLs(addr *net.TCPAddr) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "tailscale", "serve", "status", "--json")

@@ -11,13 +11,15 @@ import (
 // Service is the desktop boundary. The UI can return a reviewed plan hash,
 // never a command, installer name, release URL or a version of its own choice.
 type Service struct {
-	active   atomic.Pointer[Manager]
-	relay    atomic.Pointer[Relay]
-	desktops atomic.Int32
-	install  func(context.Context, string) error
-	updater  *updates.Service
-	version  string
-	quit     func()
+	WriteClipboard func(string) bool
+	OnChange       func()
+	active         atomic.Pointer[Manager]
+	relay          atomic.Pointer[Relay]
+	desktops       atomic.Int32
+	install        func(context.Context, string) error
+	updater        *updates.Service
+	version        string
+	quit           func()
 }
 
 func NewService(updater *updates.Service, version string, quit func()) *Service {
@@ -26,6 +28,9 @@ func NewService(updater *updates.Service, version string, quit func()) *Service 
 
 func Attach(s *Service, ctx context.Context, cfg Config) *Manager {
 	cfg.Version = s.version
+	if cfg.OnChange == nil {
+		cfg.OnChange = s.OnChange
+	}
 	if s.install != nil {
 		cfg.Install = s.install
 	}
@@ -139,7 +144,7 @@ func (s *Service) startDevice(ctx context.Context, plan, target, version string)
 		return nil
 	}
 	if m.startUpdate(ctx, version, plan, target) != nil {
-		return fault.New("UPDATE_REJECTED", "Device update rejected. Check the connection, permissions and Hub support for individual updates.")
+		return fault.New("UPDATE_REJECTED", "Device update rejected. Check the connection and Hub support for individual updates.")
 	}
 	return nil
 }
@@ -184,4 +189,32 @@ func (s *Service) SaveRemoteConfig(ctx context.Context, req RemoteConfigSave) (R
 	}
 	saveReq := req
 	return m.requestConfig(ctx, configSetType, configRequest{Target: req.TargetID, Instance: req.Instance, Save: &saveReq})
+}
+
+func (s *Service) remoteAction(ctx context.Context, cmd Request) (string, error) {
+	if relay := s.relay.Load(); relay != nil {
+		r, err := (*relay)(ctx, cmd)
+		return r.Value, err
+	}
+	m := s.active.Load()
+	if m == nil {
+		return "", fault.New("REMOTE_CONFIG_UNAVAILABLE", "No active Hub connection.")
+	}
+	r, err := m.exchange(ctx, cmd.Method, configRequest{Target: cmd.Target, Instance: cmd.Instance, Address: cmd.Address, Display: cmd.Display, Send: cmd.Send, Read: cmd.Read})
+	return r.Value, err
+}
+
+func (s *Service) CopyRemoteConnectionString(ctx context.Context, targetID, instance, address string, display bool) error {
+	value, err := s.remoteAction(ctx, Request{Method: configInviteType, Target: targetID, Instance: instance, Address: address, Display: display})
+	if err != nil {
+		return err
+	}
+	if value == "" || s.WriteClipboard == nil || !s.WriteClipboard(value) {
+		return fault.New("CLIPBOARD_UNAVAILABLE", "Could not copy the connection string.")
+	}
+	return nil
+}
+
+func (s *Service) TestRemoteConnection(ctx context.Context, targetID, instance, address, send, read string) (string, error) {
+	return s.remoteAction(ctx, Request{Method: configTestType, Target: targetID, Instance: instance, Address: address, Send: send, Read: read})
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"token-monitor-turzx/internal/hubwire"
 	"token-monitor-turzx/internal/turzx"
 )
 
@@ -114,8 +115,8 @@ func TestValidListenAddress(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := validListenAddress(tt.address); got != tt.valid {
-				t.Fatalf("validListenAddress(%q) = %v, want %v", tt.address, got, tt.valid)
+			if got := hubwire.ValidListenAddress(tt.address); got != tt.valid {
+				t.Fatalf("hubwire.ValidListenAddress(%q) = %v, want %v", tt.address, got, tt.valid)
 			}
 		})
 	}

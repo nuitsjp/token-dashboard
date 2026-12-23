@@ -3,7 +3,6 @@ import { formatTokens } from '../../features/analytics/metrics';
 import { cardHeight, cardWidth, type Edge, type Role, type GraphNode, type connectionGraph } from './connectionGraph';
 import styles from './ConnectionFlow.module.css';
 
-const actions = { pc: 'Edit this PC', read: 'Edit Hub connection' } as const;
 type SelectNode = (node: GraphNode) => void;
 
 const icons = {
@@ -28,7 +27,7 @@ function Card({ item, onSelect, selected, children }: { children: ReactNode; ite
   const detail = [status, local && title !== 'This PC' && 'This PC'].filter(Boolean).join(' · ');
   const label = [title, detail, ...active.map(role => role + ' ' + (item.roles[role]?.toLocaleString('en-US') ?? '—'))]
     .filter(Boolean).join(' · ');
-  const action = edit === 'pc' || edit === 'read' ? actions[edit] : edit === 'remote' ? 'Edit ' + title : 'Inspect ' + title;
+  const action = edit === 'pc' ? 'Edit this PC' : edit === 'remote' ? 'Edit ' + title : 'Inspect ' + title;
   const props = {
     'data-selected': selected === item.id || undefined,
     className: styles.node, 'data-kind': local ? 'pc' : hub ? 'hub' : 'device', 'data-status': status,
@@ -81,7 +80,7 @@ function Cut({ id, x, y, dx, dy, start, end }: {
 const mint = 'var(--mint)';
 const violet = 'var(--lilac)';
 const error = 'var(--rose)';
-function Wire({ edge, preview, prefix }: { edge: Edge; preview: boolean; prefix: string }) {
+function Wire({ edge, prefix }: { edge: Edge; prefix: string }) {
   const id = useId();
   const { child, parent, upload, stream, offset } = edge;
   const forward = child.x < parent.x;
@@ -98,14 +97,14 @@ function Wire({ edge, preview, prefix }: { edge: Edge; preview: boolean; prefix:
   const path = `M${x} ${y} C${mid} ${y} ${mid} ${bottom} ${end} ${bottom}`;
   const cut = { x: mid, y: (y + bottom) / 2, dx: end - x, dy: 2 * (bottom - y) };
   const colors = { upload: mint, stream: violet, error };
-  const pending = !(preview && child.local) && (upload === null || stream === null);
+  const pending = upload === null || stream === null;
   return <g className={styles.wire} opacity={pending ? .68 : 1}>
     {start && finish && <Cut id={id} {...cut}
       start={colors[start]} end={colors[finish]} />}
     <path d={path} fill="none" strokeWidth="4.25" strokeLinecap="round" strokeDasharray={pending ? '5 7' : undefined}
       markerStart={start && `url(#${prefix}-${start})`} markerEnd={finish && `url(#${prefix}-${finish})`}
       stroke={start && finish ? `url(#${id})` : colors[(start ?? finish)!]} />
-    {[stream, upload].map((result, index) => (result || (preview && child.local && result === null)) &&
+    {[stream, upload].map((result, index) => result &&
       <path key={index} className={styles.pulse} d={path} pathLength="1"
         style={{ animationDirection: (index === 1) === forward ? 'normal' : 'reverse',
           animationDelay: index === 1 ? '40ms' : '840ms' }} />)}
@@ -131,8 +130,8 @@ function zoom(view: View, factor: number, x: number, y: number, min: number) {
   return { scale, x: x - (x - view.x) * scale / view.scale, y: y - (y - view.y) * scale / view.scale };
 }
 
-export function NetworkMap({ graph, onSelect, header, preview, selected, renderUpdate }: {
-  graph: ReturnType<typeof connectionGraph>; onSelect: SelectNode; header: ReactNode; preview: boolean;
+export function NetworkMap({ graph, onSelect, header, selected, renderUpdate }: {
+  graph: ReturnType<typeof connectionGraph>; onSelect: SelectNode; header: ReactNode;
   selected?: string;
   renderUpdate?: (item: GraphNode) => ReactNode;
 }) {
@@ -195,7 +194,7 @@ export function NetworkMap({ graph, onSelect, header, preview, selected, renderU
         if (start?.id === event.pointerId) setManual({ scale: view.scale, x: event.clientX - start.x, y: event.clientY - start.y });
       }}
       onLostPointerCapture={() => { drag.current = null; }}>
-      <div className={styles.graph} data-preview={preview} style={{
+      <div className={styles.graph} style={{
         width: graph.width, height: graph.height, transform: 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')',
       }}>
         <svg width={graph.width} height={graph.height} aria-hidden>
@@ -205,7 +204,7 @@ export function NetworkMap({ graph, onSelect, header, preview, selected, renderU
             <Arrow id={prefix + '-error'} color={error} />
           </defs>
           {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id}
-            edge={edge} prefix={prefix} preview={preview} />)}
+            edge={edge} prefix={prefix} />)}
         </svg>
         {graph.nodes.map(item => <Card key={item.id} item={item} onSelect={onSelect} selected={selected}>{renderUpdate?.(item)}</Card>)}
       </div>

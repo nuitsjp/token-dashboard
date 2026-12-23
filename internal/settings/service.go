@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,6 +20,8 @@ import (
 
 	"token-monitor-turzx/internal/display"
 	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/hubinvite"
+	"token-monitor-turzx/internal/hubwire"
 	"token-monitor-turzx/internal/turzx"
 )
 
@@ -169,7 +170,7 @@ type Service struct {
 }
 
 func New(path, appID string, list func() ([]turzx.Device, error), logger *slog.Logger) *Service {
-	return &Service{path: path, nodeID: newRoleID(), hubID: newRoleID(), entropy: []byte(appID), list: list, logger: logger}
+	return &Service{path: path, nodeID: hubwire.NewRoleID(), hubID: hubwire.NewRoleID(), entropy: []byte(appID), list: list, logger: logger}
 }
 
 func (s *Service) Get() (view View, err error) {
@@ -255,44 +256,6 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 		return View{}, err
 	}
 	fields := map[string]string{}
-	if req.Source != "Local" && req.Source != "Hub" {
-		fields["source"] = "Choose Local or Hub."
-	}
-	if req.Roles != nil {
-		roles := *req.Roles
-		req.Roles = &roles
-		// Existing read-only sessions can edit the connection without starting uploads.
-		keepReadOnly := saved.Source == "Hub" && req.Source == "Hub" &&
-			(saved.Roles == nil || !saved.Roles.UpstreamEnabled) &&
-			!roles.CollectorEnabled && !roles.HubEnabled && !roles.UpstreamEnabled && roles.DisplayEnabled
-		if !roles.CollectorEnabled && !roles.HubEnabled {
-			roles.UpstreamEnabled = false
-			roles.DisplayEnabled = keepReadOnly
-		}
-		switch {
-		case !roles.DisplayEnabled || !roles.UpstreamEnabled && !keepReadOnly:
-			req.Source = "Local"
-		case !roles.HubEnabled:
-			req.Source = "Hub"
-		}
-	}
-	var origin, token string
-	if req.Source == "Hub" {
-		var ok bool
-		origin, ok = parseOrigin(req.URL)
-		if !ok {
-			fields["url"] = "Enter an http:// or https:// URL with a host and an optional port."
-		}
-		token = strings.TrimSpace(req.Token)
-		if token == "" && origin == conn.URL {
-			token = conn.Token
-		}
-		if token == "" {
-			fields["token"] = "Enter the access token."
-		} else if strings.ContainsFunc(token, unicode.IsControl) {
-			fields["token"] = "The access token must not contain control characters."
-		}
-	}
 	if req.LimitStyle != "" && req.LimitStyle != "Gauges" && req.LimitStyle != "Bars" && s.themes[req.LimitStyle].ID == "" {
 		fields["limitStyle"] = "Choose Gauges or Bars."
 	}
@@ -317,40 +280,9 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	if err != nil {
 		return View{}, fault.New("SETTINGS_UNREADABLE", "The saved role settings cannot be read.")
 	}
-	nextRolesSec := prevRolesSec
-	if req.Roles != nil {
-		// Local forwarding can retain sharing only when its explicit destination
-		// matches the saved display Hub. Ignore the inactive display URL in req.
-		displayURL := origin
-		if req.Source == "Local" && req.Roles.UseDisplayHub {
-			if target, ok := parseOrigin(req.Roles.UpstreamURL); ok && target == conn.URL {
-				displayURL = target
-			}
-		}
-		validatedRoles, updatedSec := validateRolesSave(req.Roles, s.rolesViewOf(saved, prevRolesSec), displayURL, prevRolesSec, fields)
-		next.Roles = &validatedRoles
-		nextRolesSec = updatedSec
-		if validatedRoles.UpstreamEnabled {
-			if req.Source == "Hub" && origin != updatedSec.UpstreamURL {
-				fields["roles.upstreamUrl"] = "Upload and display must use the same Hub."
-			}
-			if req.Source == "Local" && updatedSec.UpstreamURL != conn.URL {
-				// A read credential belongs only to the destination it was saved for.
-				conn, next.Connection = connection{}, ""
-			}
-			if req.Source == "Local" && strings.TrimSpace(req.Token) != "" {
-				origin, token = updatedSec.UpstreamURL, strings.TrimSpace(req.Token)
-				if strings.ContainsFunc(token, unicode.IsControl) {
-					fields["token"] = "The access token must not contain control characters."
-				}
-			}
-		}
-	}
-	for field, t := range map[string]string{"roles.hubUpdateToken": nextRolesSec.HubUpdateToken, "roles.upstreamUpdateToken": nextRolesSec.UpstreamUpdateToken} {
-		if t != "" && (strings.ContainsFunc(t, unicode.IsControl) || t == token || t == conn.Token ||
-			t == nextRolesSec.HubIngestToken || t == nextRolesSec.HubReadToken || t == nextRolesSec.UpstreamToken) {
-			fields[field] = "Use a separate update token without control characters."
-		}
+	conn, nextRolesSec, err := s.prepareConnection(req, saved, &next, conn, prevRolesSec, fields)
+	if err != nil {
+		return View{}, err
 	}
 	if req.Widget != nil {
 		w := *req.Widget
@@ -434,25 +366,6 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	}
 	if req.Presentation != nil {
 		next.Presentation = mergePresentation(saved.Presentation, req.Presentation)
-	}
-	if token != "" {
-		conn = connection{URL: origin, Token: token}
-		plain, err := json.Marshal(conn)
-		if err != nil {
-			return View{}, err
-		}
-		sealed, err := protect(plain, s.entropy)
-		if err != nil {
-			return View{}, err
-		}
-		next.Connection = base64.StdEncoding.EncodeToString(sealed)
-	}
-	if req.Roles != nil {
-		sealedRoles, err := s.sealRolesSecrets(nextRolesSec)
-		if err != nil {
-			return View{}, err
-		}
-		next.RolesSecrets = sealedRoles
 	}
 	if err := s.write(next); err != nil {
 		return View{}, err
@@ -685,7 +598,7 @@ func (s *Service) CopyConnectionString(local bool, address string, display bool)
 		return err
 	}
 	var send, read string
-	if local && roles.HubEnabled && slices.ContainsFunc(inviteAddresses(roles.HubListen), func(a HubAddress) bool { return a.Address == address }) {
+	if local && roles.HubEnabled && slices.ContainsFunc(hubinvite.Addresses(roles.HubListen), func(a HubAddress) bool { return a.Address == address }) {
 		send, read = sec.HubIngestToken, sec.HubReadToken
 	} else if !local && roles.UpstreamEnabled && address == sec.UpstreamURL {
 		send = sec.UpstreamToken
@@ -693,27 +606,14 @@ func (s *Service) CopyConnectionString(local bool, address string, display bool)
 			read = conn.Token
 		}
 	}
-	if _, ok := parseOrigin(address); !ok || send == "" || (display && read == "") {
-		return fault.New("HUB_UNAVAILABLE", "Save the required Hub credentials before copying.")
+	value, err := hubinvite.ConnectionString(address, send, read, display)
+	if err != nil {
+		return err
 	}
-	fields := url.Values{"hub": {address}, "send": {send}}
-	if display {
-		fields.Set("read", read)
-	}
-	if s.WriteClipboard == nil || !s.WriteClipboard("td:"+fields.Encode()) {
+	if s.WriteClipboard == nil || !s.WriteClipboard(value) {
 		return fault.New("CLIPBOARD_UNAVAILABLE", "Could not copy the connection string.")
 	}
 	return nil
-}
-
-// parseOrigin accepts only http(s)://host[:port] with an optional trailing slash.
-func parseOrigin(value string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return "", false
-	}
-	return u.Scheme + "://" + u.Host, true
 }
 
 // LimitStyle returns the saved style, Gauges when none is saved or the file cannot be read. It is a
@@ -825,4 +725,108 @@ func Source(s *Service) (string, error) {
 	defer s.mu.Unlock()
 	saved, _, err := s.read()
 	return saved.Source, err
+}
+
+// prepareConnection is shared by the local form and remote edits. The caller
+// holds s.mu and commits the whole settings file only after validation.
+func (s *Service) prepareConnection(req SaveRequest, saved file, next *file, conn connection, prevRolesSec rolesSecrets, fields map[string]string) (connection, rolesSecrets, error) {
+	if req.Source != "Local" && req.Source != "Hub" {
+		fields["source"] = "Choose Local or Hub."
+	}
+	if req.Roles != nil {
+		roles := *req.Roles
+		req.Roles = &roles
+		// Existing read-only sessions can edit the connection without starting uploads.
+		keepReadOnly := saved.Source == "Hub" && req.Source == "Hub" &&
+			(saved.Roles == nil || !saved.Roles.UpstreamEnabled && !saved.Roles.HubEnabled &&
+				saved.Roles.CollectorEnabled != nil && !*saved.Roles.CollectorEnabled) &&
+			!roles.CollectorEnabled && !roles.HubEnabled && !roles.UpstreamEnabled && roles.DisplayEnabled
+		if !roles.CollectorEnabled && !roles.HubEnabled {
+			roles.UpstreamEnabled = false
+			roles.DisplayEnabled = keepReadOnly
+		}
+		switch {
+		case !roles.DisplayEnabled || !roles.UpstreamEnabled && !keepReadOnly:
+			req.Source = "Local"
+		case !roles.HubEnabled && roles.UpstreamEnabled:
+			req.Source = "Hub"
+		}
+	}
+	var origin, token string
+	if req.Source == "Hub" {
+		var ok bool
+		origin, ok = hubinvite.ParseOrigin(req.URL)
+		if !ok {
+			fields["url"] = "Enter an http:// or https:// URL with a host and an optional port."
+		}
+		token = strings.TrimSpace(req.Token)
+		if token == "" && origin == conn.URL {
+			token = conn.Token
+		}
+		if token == "" {
+			fields["token"] = "Enter the access token."
+		} else if strings.ContainsFunc(token, unicode.IsControl) {
+			fields["token"] = "The access token must not contain control characters."
+		}
+	}
+
+	next.Source = req.Source
+	nextRolesSec := prevRolesSec
+	if req.Roles != nil {
+		// Local forwarding can retain sharing only when its explicit destination
+		// matches the saved display Hub. Ignore the inactive display URL in req.
+		displayURL := origin
+		if req.Source == "Local" && req.Roles.UseDisplayHub {
+			if target, ok := hubinvite.ParseOrigin(req.Roles.UpstreamURL); ok && target == conn.URL {
+				displayURL = target
+			}
+		}
+		validatedRoles, updatedSec := validateRolesSave(req.Roles, s.rolesViewOf(saved, prevRolesSec), displayURL, prevRolesSec, fields)
+		next.Roles = &validatedRoles
+		nextRolesSec = updatedSec
+		if req.Source == "Hub" && !validatedRoles.UpstreamEnabled && origin != "" && origin != updatedSec.UpstreamURL {
+			nextRolesSec.UpstreamURL = origin
+			nextRolesSec.UpstreamToken = ""
+		}
+		if validatedRoles.UpstreamEnabled {
+			if req.Source == "Hub" && origin != updatedSec.UpstreamURL {
+				fields["roles.upstreamUrl"] = "Upload and display must use the same Hub."
+			}
+			if req.Source == "Local" && updatedSec.UpstreamURL != conn.URL {
+				// A read credential belongs only to the destination it was saved for.
+				conn, next.Connection = connection{}, ""
+			}
+			if req.Source == "Local" && strings.TrimSpace(req.Token) != "" {
+				origin, token = updatedSec.UpstreamURL, strings.TrimSpace(req.Token)
+				if strings.ContainsFunc(token, unicode.IsControl) {
+					fields["token"] = "The access token must not contain control characters."
+				}
+			}
+		}
+	}
+
+	if len(fields) > 0 {
+		return conn, prevRolesSec, nil
+	}
+	if token != "" {
+		conn = connection{URL: origin, Token: token}
+		plain, err := json.Marshal(conn)
+		if err != nil {
+			return conn, prevRolesSec, err
+		}
+		sealed, err := protect(plain, s.entropy)
+		if err != nil {
+			return conn, prevRolesSec, err
+		}
+		next.Connection = base64.StdEncoding.EncodeToString(sealed)
+	}
+	if req.Roles != nil {
+		sealedRoles, err := s.sealRolesSecrets(nextRolesSec)
+		if err != nil {
+			return conn, prevRolesSec, err
+		}
+		next.RolesSecrets = sealedRoles
+	}
+
+	return conn, nextRolesSec, nil
 }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { startServer } from '../../support/server';
-import { version, admin, ingest, read, hash, hashIfPresent, freePort, signedBuilds, startAgent, stopAgent, type Agent } from '../../support/networkUpdate';
+import { version, ingest, read, hash, hashIfPresent, freePort, signedBuilds, startAgent, stopAgent, type Agent } from '../../support/networkUpdate';
 
 test('接続中の端末を確認して全体を更新する', async ({ page }) => {
   test.setTimeout(180_000);
@@ -18,8 +18,8 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
   let jobPath = '';
   const review = page.getByRole('button', { name: 'Review all devices', exact: true });
   const dialog = page.getByRole('dialog');
-  const guest = { id: 'node:guest', name: 'Guest', version: '1.9.9', role: 'Agent', instance: 'guest-1', supported: true, enabled: true, depth: 0 };
-  const disabled = { ...guest, id: 'node:disabled', name: 'Locked', instance: 'other', enabled: false };
+  const guest = { id: 'node:guest', name: 'Guest', version: '1.9.9', role: 'Agent', instance: 'guest-1', supported: true, depth: 0 };
+  const unsupported = { ...guest, id: 'node:unsupported', name: 'Legacy', instance: 'other', supported: false };
   const report = (list: typeof guest[]) => state.peer!.send(JSON.stringify({ type: 'device.list', payload: list }));
   const requests: string[] = [];
   let rejected = false;
@@ -40,7 +40,7 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
       peer.on('message', data => {
         const m = JSON.parse(data.toString());
         if (m.type === 'session.ready') {
-          report([guest, disabled]);
+          report([guest, unsupported]);
           peer.send(JSON.stringify({ type: 'update.request', id: 'invalid', payload: { origin: guest.id, version } }));
         }
         if (m.type === 'update.rejected' && m.id === 'invalid') rejected = true;
@@ -62,12 +62,10 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
       await expect(page.getByRole('main').getByRole('button', { name: /^Update to v/ })).toHaveCount(0);
       await expect(review).toHaveCount(0);
       await page.getByRole('switch', { name: 'Usage upload' }).click();
-      await expect(localUpdate).toBeDisabled();
       await page.getByLabel('Hub URL', { exact: true }).fill(hub.url);
+      await expect(localUpdate).toBeDisabled();
       await page.getByLabel('Read token', { exact: true }).fill(read);
       await page.getByLabel('Send token', { exact: true }).fill(ingest);
-      await page.getByText('Remote updates', { exact: true }).click();
-      await page.getByLabel('Upstream update token', { exact: true }).fill(admin);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(review).toBeVisible({ timeout: 15_000 });
       await expect(localUpdate).toBeEnabled();
@@ -82,7 +80,7 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
       await review.click();
       await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
       await expect(dialog.getByText('Will restart', { exact: true })).toHaveCount(3);
-      await expect(dialog.getByText('Not allowed')).toBeVisible();
+      await expect(dialog.getByText('Unsupported')).toBeVisible();
       await expect(dialog.getByText('Up to date')).toBeVisible();
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       expect(existsSync(jobPath)).toBe(false);
@@ -111,8 +109,8 @@ test('接続中の端末を確認して全体を更新する', async ({ page }) 
     await test.step('受け入れ条件', async () => {
       const stored = readFileSync(jobPath, 'utf8');
       expect(JSON.parse(stored)).toMatchObject({ running: false, version });
-      expect(stored).not.toContain(admin);
-      expect(readFileSync(join(data, 'settings.json'), 'utf8')).not.toContain(admin);
+      expect(stored).not.toContain(ingest);
+      expect(readFileSync(join(data, 'settings.json'), 'utf8')).not.toContain(ingest);
       expect(requests).toEqual([guest.id]);
       for (const agent of agents) expect(hash(agent.path + '.td-previous')).toBe(hash(builds.current));
     });

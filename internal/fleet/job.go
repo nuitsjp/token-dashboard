@@ -138,7 +138,7 @@ func (m *Manager) run(id string) {
 			return
 		case now := <-ticker.C:
 			m.mu.Lock()
-			if m.job.ID != id || !m.job.Running || m.ctx.Err() != nil {
+			if m.job == nil || m.job.ID != id || !m.job.Running || m.ctx.Err() != nil {
 				m.mu.Unlock()
 				return
 			}
@@ -241,15 +241,14 @@ func (m *Manager) route(id string, cmd command) bool {
 		return true
 	}
 	cmp, err := updates.CompareVersion(cmd.Version, m.self.Version)
-	if err != nil || cmp <= 0 || m.installing || !m.self.Supported || cmd.Instance != m.self.Instance ||
-		(!m.cfg.Allow && (m.consent != id || m.approvedVersion != cmd.Version)) {
+	if err != nil || cmp <= 0 || m.installing || !m.self.Supported || cmd.Instance != m.self.Instance {
 		return false
 	}
 	m.lastID = id
 	m.installing = true
 	// The apply command may arrive before the coalesced job state.
 	m.answer(id, true)
-	m.consent = ""
+	m.requestID = ""
 	go func() {
 		ctx, cancel := context.WithDeadline(m.ctx, deadline)
 		defer cancel()

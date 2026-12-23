@@ -111,7 +111,6 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(12));
       await page.getByRole('link', { name: 'USB Display' }).click();

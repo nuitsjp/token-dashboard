@@ -79,7 +79,7 @@ func New(cfg Config, sink func(hubstore.NodeSnapshot) error, logger *slog.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	exe, err := resolveTokscale(cfg.TokscalePath)
+	exe, err := ResolveTokscale(cfg.TokscalePath)
 	if err != nil {
 		return nil, err
 	}
@@ -361,9 +361,12 @@ func (c *Collector) runTokscale(ctx context.Context, args ...string) ([]byte, er
 	return out, nil
 }
 
-func resolveTokscale(explicit string) (string, error) {
+func ResolveTokscale(explicit string) (string, error) {
 	if strings.TrimSpace(explicit) != "" {
-		if _, err := os.Stat(explicit); err != nil {
+		if info, err := os.Stat(explicit); err != nil || info.IsDir() {
+			if err == nil {
+				err = os.ErrInvalid
+			}
 			return "", fmt.Errorf("tokscale executable not found at configured path: %w", err)
 		}
 		return explicit, nil

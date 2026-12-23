@@ -57,7 +57,7 @@ for (const scenario of cases) {
         await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
         await page.getByLabel(/Read token/).fill('fallback-e2e-token');
         await page.getByRole('button', { name: 'Save', exact: true }).click();
-        await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+        await expect.poll(hub.streams).toBe(1);
         await server.stop();
         await expect.poll(hub.streams).toBe(0);
 

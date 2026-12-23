@@ -18,31 +18,26 @@ func message(t *testing.T, kind, id string, value any) hubwire.Message {
 	return hubwire.Message{Type: kind, ID: id, Payload: data}
 }
 
-func TestRequireManagementAndExactReviewedConnection(t *testing.T) {
+func TestRequireExactReviewedConnection(t *testing.T) {
 	root := New(t.Context(), Config{HubID: "top", Dir: t.TempDir(), Version: "2.0.0"})
 	device := Device{ID: "node:pc", Version: "1.0.0", Instance: "first", Supported: true}
-	for _, admin := range []bool{false, true} {
-		link := root.Connect(false, admin)
-		link.Handle(message(t, devicesType, "", []Device{device}))
-		req := request{Origin: device.ID, Version: "2.0.0", Plan: preview(root.state(), device.ID, "2.0.0").Plan}
-		if admin {
-			next := device
-			next.Instance = "second"
-			link.Handle(message(t, devicesType, "", []Device{next}))
-		}
-		if !link.Handle(message(t, requestType, "try", req)) {
-			t.Fatal("missing rejection")
-		}
-		select {
-		case reply := <-link.out:
-			if reply.kind != rejectType || reply.id != "try" {
-				t.Fatalf("unexpected response %v", reply)
-			}
-		default:
-			t.Fatalf("accepted unauthorized or stale plan (admin=%t)", admin)
-		}
-		link.Close()
+	link := root.Connect(false, true)
+	link.Handle(message(t, devicesType, "", []Device{device}))
+	req := request{Origin: device.ID, Version: "2.0.0", Plan: preview(root.state(), device.ID, "2.0.0").Plan}
+	device.Instance = "second"
+	link.Handle(message(t, devicesType, "", []Device{device}))
+	if !link.Handle(message(t, requestType, "try", req)) {
+		t.Fatal("missing rejection")
 	}
+	select {
+	case reply := <-link.out:
+		if reply.kind != rejectType || reply.id != "try" {
+			t.Fatalf("unexpected response %v", reply)
+		}
+	default:
+		t.Fatal("accepted stale plan")
+	}
+	link.Close()
 	if root.job != nil {
 		t.Fatal("rejected request started an update")
 	}
@@ -54,14 +49,14 @@ func TestWorkerRequiresAnAttachedDesktopOnlyForInstallation(t *testing.T) {
 		return nil
 	})
 	cfg := Config{
-		NodeID: "pc", Allow: true, AllowConfig: true,
+		NodeID:    "pc",
 		GetConfig: func() (RemoteConfigView, error) { return RemoteConfigView{}, nil },
 		SetConfig: func(RemoteConfigSave) (RemoteConfigView, func(), error) { return RemoteConfigView{}, nil, nil },
 	}
 	m := Attach(s, t.Context(), cfg)
 	check := func(available bool) {
 		t.Helper()
-		if m.self.Supported != available || !m.self.ConfigSupported || !m.self.ConfigEnabled {
+		if m.self.Supported != available || !m.self.ConfigSupported {
 			t.Fatalf("installer available = %t, device = %+v", available, m.self)
 		}
 	}
@@ -81,7 +76,7 @@ func TestWorkerRequiresAnAttachedDesktopOnlyForInstallation(t *testing.T) {
 	}
 }
 
-func TestApplyRequiresParentConsentVersionAndLiveSession(t *testing.T) {
+func TestApplyRequiresParentNewerVersionAndLiveSession(t *testing.T) {
 	called := make(chan string, 2)
 	m := New(t.Context(), Config{Parent: true, NodeID: "pc", Version: "1.0.0", Install: func(_ context.Context, version string) error {
 		called <- version
@@ -93,15 +88,8 @@ func TestApplyRequiresParentConsentVersionAndLiveSession(t *testing.T) {
 	if child.Handle(message(t, applyType, "req", valid)) {
 		t.Fatal("child sent apply to parent")
 	}
-	if m.route("req", valid) {
-		t.Fatal("accepted without consent")
-	}
-	m.consent, m.approvedVersion = "req", "2.0.0"
-	if m.route("other", valid) {
-		t.Fatal("consent used on another request")
-	}
 	for _, change := range []func(*command){
-		func(c *command) { c.Version = "2.1.0" },
+		func(c *command) { c.Version = "1.0.0" },
 		func(c *command) { c.Deadline = time.Now().Add(-time.Second).Unix() },
 		func(c *command) { c.Instance = "replacement" },
 	} {
@@ -129,7 +117,7 @@ func TestApplyRequiresParentConsentVersionAndLiveSession(t *testing.T) {
 	}
 }
 
-func TestUnacceptedRequestRevokesOneTimeConsent(t *testing.T) {
+func TestUnacceptedRequestClearsPendingResponse(t *testing.T) {
 	for _, reason := range []string{"rejected", "cancelled"} {
 		t.Run(reason, func(t *testing.T) {
 			m := New(t.Context(), Config{Parent: true, NodeID: "pc", Version: "1.0.0", Install: func(context.Context, string) error { return nil }})
@@ -155,9 +143,8 @@ func TestUnacceptedRequestRevokesOneTimeConsent(t *testing.T) {
 			if err := <-done; err == nil {
 				t.Fatal("unconfirmed request accepted")
 			}
-			cmd := command{Target: m.self.ID, Instance: m.self.Instance, Version: "2.0.0", Deadline: time.Now().Add(time.Minute).Unix()}
-			if m.route(id, cmd) {
-				t.Fatal("accepted a late command after the request was declined")
+			if m.requestID != "" || m.response != nil {
+				t.Fatal("pending response after rejection")
 			}
 		})
 	}
@@ -167,7 +154,7 @@ func TestTimeoutAndLateConnectionDoNotReplayACommand(t *testing.T) {
 	cfg := Config{HubID: "top", Dir: t.TempDir(), Version: "2.0.0"}
 	root := New(t.Context(), cfg)
 	link := root.Connect(false, false)
-	leaf := Device{ID: "node:leaf", Instance: "old", Version: "1.0.0", Supported: true, Enabled: true}
+	leaf := Device{ID: "node:leaf", Instance: "old", Version: "1.0.0", Supported: true}
 	link.Handle(message(t, devicesType, "", []Device{leaf}))
 	view := root.overview("2.0.0")
 	leaf = view.Devices[0]
@@ -222,7 +209,7 @@ func TestInterruptedHubDoesNotResumeQueuedUpdates(t *testing.T) {
 func TestSingleUpdateRejectsChangedScopeOrSession(t *testing.T) {
 	root := New(t.Context(), Config{HubID: "top", Dir: t.TempDir(), Version: "2.0.0"})
 	link := root.Connect(false, true)
-	device := Device{ID: "node:one", Version: "1.0.0", Instance: "first", Enabled: true, Supported: true}
+	device := Device{ID: "node:one", Version: "1.0.0", Instance: "first", Supported: true}
 	other := device
 	other.ID, other.Instance = "node:other", "second"
 	link.Handle(message(t, devicesType, "", []Device{device, other}))

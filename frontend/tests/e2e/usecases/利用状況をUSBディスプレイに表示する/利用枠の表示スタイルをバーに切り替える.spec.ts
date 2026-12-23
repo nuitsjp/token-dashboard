@@ -186,7 +186,6 @@ test('実描画のJPEGがPNGと時計回り90度で対応する', async ({ page 
     await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
     await page.getByLabel(/Read token/).fill(token);
     await page.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText('Saved.')).toBeVisible();
     await expect.poll(() => hub.streams()).toBe(1);
     hub.send('snapshot', stats(12));
     await page.getByRole('link', { name: 'USB Display' }).click();
@@ -224,7 +223,6 @@ test('Display style を Bars に切り替えると、保存して Tokens の列�
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(12));
       await page.getByRole('link', { name: 'USB Display' }).click();

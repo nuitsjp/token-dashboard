@@ -24,6 +24,8 @@ const (
 	failedType       = "update.failed"
 	configGetType    = "config.get"
 	configSetType    = "config.set"
+	configInviteType = "config.invite"
+	configTestType   = "config.test"
 	configResultType = "config.result"
 )
 
@@ -34,18 +36,19 @@ type packet struct {
 }
 
 // A Link is scoped to one authenticated WebSocket. Only the parent may
-// send apply commands. Only an admin child may request a network update.
+// send apply commands.
 type Link struct {
-	m             *Manager
-	parent, admin bool
-	changed       chan struct{}
-	out           chan packet
+	m       *Manager
+	parent  bool
+	closed  bool
+	changed chan struct{}
+	out     chan packet
 }
 
-func (m *Manager) Connect(parent, admin bool) *Link {
+func (m *Manager) Connect(parent, _ bool) *Link {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l := &Link{m: m, parent: parent, admin: admin, changed: make(chan struct{}, 1), out: make(chan packet, 32)}
+	l := &Link{m: m, parent: parent, changed: make(chan struct{}, 1), out: make(chan packet, 32)}
 	if parent {
 		m.parent = l
 		m.self.Instance = rand.Text()
@@ -53,6 +56,7 @@ func (m *Manager) Connect(parent, admin bool) *Link {
 		m.children[l] = nil
 	}
 	l.signal()
+	m.notify()
 	return l
 }
 
@@ -60,13 +64,25 @@ func (l *Link) Close() {
 	m := l.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	l.closed = true
+	// A commit may already be queued when the peer goes away. The writer
+	// owns any packet it has taken, Close owns the ones still in the queue.
+	for len(l.out) > 0 {
+		select {
+		case p := <-l.out:
+			if p.done != nil {
+				go p.done()
+			}
+		default:
+		}
+	}
 	if l.parent {
 		if m.parent != l {
 			return
 		}
 		m.parent = nil
 		m.upstream = inventory{}
-		m.answer(m.consent, false)
+		m.answer(m.requestID, false)
 	} else {
 		delete(m.children, l)
 		if m.parent != nil {
@@ -91,15 +107,20 @@ func (l *Link) enqueueDone(kind, id string, payload any, done func()) bool {
 }
 
 func (l *Link) signal() {
-	if l.parent || l.admin {
-		select {
-		case l.changed <- struct{}{}:
-		default:
-		}
+	select {
+	case l.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) notify() {
+	if m.cfg.OnChange != nil {
+		m.cfg.OnChange()
 	}
 }
 
 func (m *Manager) publish() {
+	m.notify()
 	for child := range m.children {
 		child.signal()
 	}
@@ -167,9 +188,7 @@ func validDevices(devices []Device, self string) bool {
 func (m *Manager) reject(id string) {
 	m.answer(id, false)
 	for child := range m.children {
-		if child.admin {
-			child.enqueue(rejectType, id, nil)
-		}
+		child.enqueue(rejectType, id, nil)
 	}
 }
 
@@ -190,7 +209,7 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 		switch msg.Type {
 		case stateType:
 			var inv inventory
-			if !l.admin || json.Unmarshal(msg.Payload, &inv) != nil {
+			if json.Unmarshal(msg.Payload, &inv) != nil {
 				return false
 			}
 			if reflect.DeepEqual(m.upstream, inv) {
@@ -199,15 +218,12 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			m.upstream = inv
 			if inv.Job != nil {
 				m.answer(inv.Job.ID, true)
-				if !inv.Job.Running && m.consent == inv.Job.ID {
-					m.consent = ""
+				if !inv.Job.Running && m.requestID == inv.Job.ID {
+					m.requestID = ""
 				}
 			}
 			m.publish()
 		case rejectType:
-			if !l.admin {
-				return false
-			}
 			m.reject(msg.ID)
 		case applyType:
 			var cmd command
@@ -217,7 +233,7 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			if !m.route(msg.ID, cmd) {
 				m.fail(msg.ID, cmd.Target)
 			}
-		case configGetType, configSetType:
+		case configGetType, configSetType, configInviteType, configTestType:
 			var req configRequest
 			if json.Unmarshal(msg.Payload, &req) != nil || req.Target == "" {
 				return false
@@ -225,7 +241,7 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			m.routeConfigDown(msg.ID, msg.Type, req, l)
 		case configResultType:
 			var reply configReply
-			if !l.admin || json.Unmarshal(msg.Payload, &reply) != nil {
+			if json.Unmarshal(msg.Payload, &reply) != nil {
 				return false
 			}
 			m.handleConfigReply(l, msg.ID, reply)
@@ -269,12 +285,12 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 		m.publish()
 	case requestType:
 		var req request
-		if !l.admin || json.Unmarshal(msg.Payload, &req) != nil || !contains(req.Origin) {
+		if json.Unmarshal(msg.Payload, &req) != nil || !contains(req.Origin) {
 			l.enqueue(rejectType, msg.ID, nil)
 			return true
 		}
 		if m.cfg.Parent {
-			if m.parent == nil || !m.parent.admin || !m.parent.enqueue(requestType, msg.ID, req) {
+			if m.parent == nil || !m.parent.enqueue(requestType, msg.ID, req) {
 				l.enqueue(rejectType, msg.ID, nil)
 			}
 		} else if !m.begin(msg.ID, req) {
@@ -286,10 +302,10 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			return false
 		}
 		m.fail(msg.ID, target)
-	case configGetType, configSetType:
+	case configGetType, configSetType, configInviteType, configTestType:
 		var req configRequest
-		if !l.admin || json.Unmarshal(msg.Payload, &req) != nil || req.Target == "" || !contains(req.Origin) {
-			l.enqueue(configResultType, msg.ID, configErrorReply(fault.New("UNAUTHORIZED", "Management access is required to configure remote devices.")))
+		if json.Unmarshal(msg.Payload, &req) != nil || req.Target == "" || !contains(req.Origin) {
+			l.enqueue(configResultType, msg.ID, configErrorReply(fault.New("UNAUTHORIZED", "Invalid configuration request origin.")))
 			return true
 		}
 		m.routeConfigUp(msg.ID, msg.Type, req, l)

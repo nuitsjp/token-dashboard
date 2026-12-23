@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
+	"token-monitor-turzx/internal/hubinvite"
 	"token-monitor-turzx/internal/hubwire"
 )
 
 func TestInviteTargetsAndSecrets(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	s := newTestSettingsService(t)
 	if view, err := s.Get(); err != nil || view.Roles.FirewallProfiles != 2 {
 		t.Fatal("private must be the default", err)
@@ -36,7 +38,7 @@ func TestInviteTargetsAndSecrets(t *testing.T) {
 		if err != nil || !net.ParseIP(u.Hostname()).IsGlobalUnicast() || v.Adapter == "" {
 			t.Fatal("invalid network address")
 		}
-		fixed := inviteAddresses(u.Host)
+		fixed := hubinvite.Addresses(u.Host)
 		if len(fixed) == 0 {
 			t.Fatal("missing fixed address")
 		}
@@ -47,7 +49,7 @@ func TestInviteTargetsAndSecrets(t *testing.T) {
 		}
 	}
 	for _, listen := range []string{"localhost:17321", "127.0.0.1:1234", "[::1]:17321", "169.254.1.1:17321", "[fe80::1]:1234", "0.0.0.0:0"} {
-		if len(inviteAddresses(listen)) != 0 {
+		if len(hubinvite.Addresses(listen)) != 0 {
 			t.Errorf("unexpected invitation for %s", listen)
 		}
 	}

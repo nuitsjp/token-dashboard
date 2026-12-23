@@ -75,13 +75,6 @@
 .panelHeader { border-bottom: 1px solid var(--line); }
 .panelHeader small { font-size: 12px; color: #aec7ee; }
 .panelHeader h3 { font-size: 19px; margin: 1px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.save {
-  padding: 12px 20px;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-  color: #c5cfe2;
-}
-.save > [role=alert] { margin-bottom: 8px; }
 .destination, .review, .toggle { overflow-wrap: anywhere; }
 .destination b { color: #e4deff; }
 .review { display: grid; gap: 4px; background: #161e28; padding: 12px; border-radius: 10px; }
@@ -90,6 +83,7 @@
 .advanced summary { cursor: pointer; font-weight: 600; }
 .advanced > * + * { margin-top: 12px; }
 .inspector fieldset { display: contents; }
+.fields > [role=alert], .actions { grid-column: 1 / -1; }
 .fields {
   min-height: 0;
   min-width: 0;
@@ -142,7 +136,6 @@
   .panelHeader { padding: 8px 14px; }
   .panelHeader { display: flex; gap: 10px; align-items: center; }
   .panelHeader h3 { font-size: 16px; }
-  .save { padding: 8px 14px; }
   .fields { padding: 12px 14px; gap: 10px; }
   .fields > .toggle, .connection { padding-top: 10px; }
   .connection { gap: 10px; }

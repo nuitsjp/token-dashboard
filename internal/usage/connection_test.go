@@ -54,6 +54,25 @@ func TestUpstreamIdentityFollowsSessionWithLocalDisplay(t *testing.T) {
 	}
 }
 
+func TestResetSourcePreservesOnlyLiveLinks(t *testing.T) {
+	state := NewState()
+	state.SetSource("Local")
+	state.SetUpstream(&hubwire.HubIdentity{HubID: "home"})
+	state.SendResult(true)
+	state.ListenResult(true)
+	state.ReadResult(true)
+	state.ResetSource("Local", true, true)
+	view := state.Connection()
+	if view.Upstream == nil || view.SendOK == nil || view.ListenOK == nil || view.ReadOK != nil {
+		t.Fatalf("lost live links or retained old display result: %+v", view)
+	}
+	state.ResetSource("Hub", false, true)
+	view = state.Connection()
+	if view.Upstream != nil || view.SendOK != nil || view.ListenOK == nil {
+		t.Fatalf("old session still visible: %+v", view)
+	}
+}
+
 func TestConnectionResultsNotifyOnlyTransitions(t *testing.T) {
 	state := NewState()
 	state.SetSource("Hub")
