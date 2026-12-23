@@ -10,11 +10,12 @@ const upstream = resolve(target, 'upstream');
 const cargoTarget = resolve(target, 'cargo');
 const patch = resolve(import.meta.dirname, 'antigravity.patch');
 const startupPatch = resolve(import.meta.dirname, 'startup.patch');
+const perfPatch = resolve(import.meta.dirname, 'perf.patch');
 const moduleFile = resolve(import.meta.dirname, 'windows_hub.rs');
 
 function prepareSource() {
   const key = createHash('sha256').update(revision).update(readFileSync(patch))
-    .update(readFileSync(startupPatch)).update(readFileSync(moduleFile)).digest('hex');
+    .update(readFileSync(startupPatch)).update(readFileSync(perfPatch)).update(readFileSync(moduleFile)).digest('hex');
   const source = resolve(upstream, key.slice(0, 16));
   if (!existsSync(source)) {
     // Populate a new directory so that a failed checkout or patch is never reused.
@@ -24,7 +25,9 @@ function prepareSource() {
     git('init', '--quiet');
     git('fetch', '--quiet', '--depth=1', '--no-tags', 'https://github.com/junhoyeo/tokscale.git', revision);
     git('checkout', '--quiet', '--detach', revision);
-    git('apply', '--whitespace=error', patch, startupPatch);
+    for (const file of [patch, startupPatch, perfPatch]) {
+      git('apply', '--whitespace=error', file);
+    }
     copyFileSync(moduleFile, resolve(temp, 'crates/tokscale-cli/src/windows_hub.rs'));
     renameSync(temp, source);
   }

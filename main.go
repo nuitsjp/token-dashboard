@@ -36,6 +36,7 @@ import (
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubupstream"
 	"token-monitor-turzx/internal/localusage"
+	"token-monitor-turzx/internal/nativewidget"
 	"token-monitor-turzx/internal/notifications"
 	"token-monitor-turzx/internal/presence"
 	"token-monitor-turzx/internal/settings"
@@ -134,14 +135,13 @@ func run() error {
 	var app *application.App
 	var windowMu sync.Mutex
 	var window *application.WebviewWindow
-	var widgetWin *application.WebviewWindow
 	var popoverWin *application.WebviewWindow
 	var windowOpen atomic.Bool
-	var widgetOpen atomic.Bool
 	var popoverOpen atomic.Bool
+	var nativeWidget *nativewidget.Manager
 
 	anyUIOpen := func() bool {
-		return serverMode || windowOpen.Load() || widgetOpen.Load() || popoverOpen.Load()
+		return serverMode || windowOpen.Load() || popoverOpen.Load()
 	}
 	emit := func(name string, data any) {
 		if app != nil && anyUIOpen() {
@@ -341,106 +341,72 @@ func run() error {
 	}
 
 	var refreshMiniMenu func(bool)
-	syncWidgetWindow := func() {
-		if serverMode || app == nil {
+	var syncWidgetMu sync.Mutex
+	var syncWidgetWindow func()
+	syncWidgetWindow = func() {
+		if serverMode || app == nil || nativeWidget == nil {
 			return
 		}
+		syncWidgetMu.Lock()
+		defer syncWidgetMu.Unlock()
 		wCfg := settings.WidgetSetting(settingsService)
-		refreshMiniMenu(wCfg.Enabled)
-		windowMu.Lock()
-		existing := widgetWin
-		windowMu.Unlock()
-		if !wCfg.Enabled {
-			if existing != nil {
-				existing.Close()
-			}
-			return
+		if refreshMiniMenu != nil {
+			refreshMiniMenu(wCfg.Enabled)
 		}
-		if existing != nil {
-			existing.SetAlwaysOnTop(!wCfg.Unpinned)
-			return
+		displayOffHint := ""
+		if roles, err := settings.Roles(settingsService); err == nil && !roles.DisplayEnabled {
+			displayOffHint = "Display is turned off in Connection settings."
 		}
-		width, height := 296, 432
-		if wCfg.Width >= 264 && wCfg.Height >= 192 {
-			width, height = wCfg.Width, wCfg.Height
-		}
-		opts := application.WebviewWindowOptions{
-			Title: "Token Dashboard Widget", Width: width, Height: height, URL: "/#/widget",
-			MinWidth: 264, MinHeight: 192,
-			AlwaysOnTop: !wCfg.Unpinned,
-			Frameless:   true,
-			// The main window owns the single taskbar button; Mini mode stays reachable from the tray.
-			Windows: application.WindowsWindow{Theme: application.Dark, WindowDidMoveDebounceMS: 350, HiddenOnTaskbar: true},
-		}
-		if screen := app.Screen.GetPrimary(); screen != nil {
-			area := screen.WorkArea
-			opts.InitialPosition = application.WindowXY
-			opts.X, opts.Y = area.X+area.Width-opts.Width-16, area.Y+16
-		}
-		if wCfg.X != nil && wCfg.Y != nil {
-			// Only restore if the drag handle is still on a connected screen.
-			for _, screen := range app.Screen.GetAll() {
-				area := screen.WorkArea
-				x, y := *wCfg.X+opts.Width/2, *wCfg.Y+12
-				if x >= area.X && x < area.X+area.Width && y >= area.Y && y < area.Y+area.Height {
-					opts.InitialPosition = application.WindowXY
-					opts.X = max(area.X, min(*wCfg.X, area.X+area.Width-width))
-					opts.Y = max(area.Y, min(*wCfg.Y, area.Y+area.Height-height))
-					break
-				}
-			}
-		}
-		w := app.Window.NewWithOptions(opts)
-		var pendingBounds *time.Timer
-		saveBounds := func(*application.WindowEvent) {
-			x, y := w.Position()
-			width, height := w.Size()
-			if width < 264 || height < 192 {
-				return
-			}
-			windowMu.Lock()
-			defer windowMu.Unlock()
-			if pendingBounds != nil {
-				pendingBounds.Stop()
-			}
-			pendingBounds = time.AfterFunc(250*time.Millisecond, func() {
-				windowMu.Lock()
-				active := widgetWin == w
-				windowMu.Unlock()
-				if !active {
+		nativeWidget.Sync(nativewidget.Config{
+			Enabled:        wCfg.Enabled,
+			View:           wCfg.View,
+			X:              wCfg.X,
+			Y:              wCfg.Y,
+			Width:          wCfg.Width,
+			Height:         wCfg.Height,
+			Unpinned:       wCfg.Unpinned,
+			DisplayOffHint: displayOffHint,
+		})
+	}
+	if !serverMode {
+		nativeWidget = nativewidget.New(renderer, nativewidget.Callbacks{
+			FetchData: analyticsService.GetWidget,
+			OpenDashboard: func() {
+				application.InvokeAsync(func() { showMain("/dashboard") })
+			},
+			OpenSettings: func() {
+				application.InvokeAsync(func() { showMain("/desktop-widget") })
+			},
+			SetView: func(view string) {
+				if err := settings.SetWidgetView(settingsService, view); err != nil {
+					logger.Warn("widget_view_save_failed")
 					return
 				}
+				emit("settings:changed", nil)
+				syncWidgetWindow()
+			},
+			SetUnpinned: func(unpinned bool) {
+				if err := settings.SetWidgetUnpinned(settingsService, unpinned); err != nil {
+					logger.Warn("widget_pin_save_failed")
+					return
+				}
+				emit("settings:changed", nil)
+				syncWidgetWindow()
+			},
+			SaveBounds: func(x, y, width, height int) {
 				if err := settings.SaveWidgetBounds(settingsService, x, y, width, height); err != nil {
 					logger.Warn("widget_bounds_save_failed")
 				}
-			})
-		}
-		w.OnWindowEvent(events.Common.WindowDidMove, saveBounds)
-		w.OnWindowEvent(events.Common.WindowDidResize, saveBounds)
-		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			if !controls.Approved.Load() {
+			},
+			CloseByUser: func() {
 				if err := settings.SetWidgetEnabled(settingsService, false); err != nil {
 					logger.Warn("widget_close_failed")
-					e.Cancel()
 					return
 				}
-			}
-			windowMu.Lock()
-			if widgetWin == w {
-				widgetWin = nil
-				widgetOpen.Store(false)
-			}
-			windowMu.Unlock()
-			if !controls.Approved.Load() {
 				emit("settings:changed", nil)
-				application.InvokeAsync(func() { refreshMiniMenu(false) })
-			}
+				syncWidgetWindow()
+			},
 		})
-		windowMu.Lock()
-		widgetWin = w
-		windowMu.Unlock()
-		widgetOpen.Store(true)
-		w.Show()
 	}
 
 	options := application.Options{
@@ -458,6 +424,9 @@ func run() error {
 		MarshalError: fault.Marshal,
 		ShouldQuit:   controls.ShouldQuit,
 		OnShutdown: func() {
+			if nativeWidget != nil {
+				nativeWidget.Close()
+			}
 			stop()
 			if !serverMode {
 				output.Wait()
@@ -522,15 +491,21 @@ func run() error {
 		notifyConfigChanged()
 		emit("settings:changed", nil)
 		notifySourceChanged()
+		if !serverMode {
+			go syncWidgetWindow()
+		}
 	}
 	settingsService.OnRolesSaved = func() {
 		emit("settings:changed", nil)
 		notifySourceChanged()
+		if !serverMode {
+			go syncWidgetWindow()
+		}
 	}
 	settingsService.OnWidgetSaved = func() {
 		emit("settings:changed", nil)
 		if !serverMode {
-			application.InvokeAsync(syncWidgetWindow)
+			go syncWidgetWindow()
 		}
 	}
 	alertsConfigChanged := make(chan struct{}, 1)
@@ -578,23 +553,6 @@ func run() error {
 		app.Event.On("widget:open-dashboard", func(*application.CustomEvent) {
 			application.InvokeSync(openDashboard)
 		})
-		widgetMenu := app.ContextMenu.New()
-		widgetMenu.Add("Open dashboard").OnClick(func(*application.Context) { application.InvokeSync(openDashboard) })
-		widgetMenu.Add("Settings").OnClick(func(*application.Context) {
-			application.InvokeSync(func() { showMain("/desktop-widget") })
-		})
-		widgetMenu.AddSeparator()
-		widgetMenu.Add("Close widget").OnClick(func(*application.Context) {
-			application.InvokeSync(func() {
-				windowMu.Lock()
-				w := widgetWin
-				windowMu.Unlock()
-				if w != nil {
-					w.Close()
-				}
-			})
-		})
-		app.ContextMenu.Add("widget", widgetMenu)
 
 		sysTray := app.SystemTray.New()
 		initial := tray.Summarize(usageState.Latest())
@@ -604,8 +562,10 @@ func run() error {
 		sysTray.OnClick(func() { application.InvokeSync(openWindow) })
 
 		refreshMiniMenu = func(enabled bool) {
-			mini.SetChecked(enabled)
-			sysTray.SetMenu(menu)
+			application.InvokeAsync(func() {
+				mini.SetChecked(enabled)
+				sysTray.SetMenu(menu)
+			})
 		}
 		mini.OnClick(func(*application.Context) {
 			if err := settings.SetWidgetEnabled(settingsService, mini.Checked()); err != nil {
@@ -693,13 +653,18 @@ func run() error {
 	}
 	defer shutdown()
 	go display.RunPresentation(ctx, displayService, renderer, redrawInterval(), sink, emit)
-	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit)
+	refreshWidget := func() {
+		if nativeWidget != nil {
+			nativeWidget.Refresh()
+		}
+	}
+	go runAlertsAndEvents(ctx, usageState, settingsService, alertEngine, alertsConfigChanged, emit, refreshWidget)
 	err = app.Run()
 	stop()
 	return err
 }
 
-func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *settings.Service, engine *notifications.Engine, cfgChanged <-chan struct{}, emit func(string, any)) {
+func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *settings.Service, engine *notifications.Engine, cfgChanged <-chan struct{}, emit func(string, any), onWidgetRefresh func()) {
 	ch, unsub := state.Subscribe()
 	defer unsub()
 	ticker := time.NewTicker(time.Minute)
@@ -719,13 +684,16 @@ func runAlertsAndEvents(ctx context.Context, state *usage.State, settingsSvc *se
 			return
 		case <-ch:
 			emit("usage:changed", nil)
+			onWidgetRefresh()
 			evaluate()
 		case <-state.ConnectionChanged():
 			emit("connection:changed", nil)
+			onWidgetRefresh()
 		case <-cfgChanged:
 			evaluate()
 		case now := <-ticker.C:
 			state.RefreshActivity(now)
+			onWidgetRefresh()
 			evaluate()
 		}
 	}
@@ -785,6 +753,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 		}
 		var cancel context.CancelFunc
 		var wg sync.WaitGroup
+		var store *hubstore.Store
 		if err != nil {
 			stopLink()
 			closeHub()
@@ -800,7 +769,6 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 			// PC only displays its own usage and has no upstream connection.
 			serviceCollector := w.historyHome != "" && roles.CollectorEnabled
 			needStore := rolesErr == nil && (roles.HubEnabled || roles.UpstreamEnabled || roles.CollectorEnabled && !roles.DisplayEnabled || serviceCollector)
-			var store *hubstore.Store
 			if needStore {
 				storeHubID := ""
 				if roles.HubEnabled {
@@ -1008,9 +976,12 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 						select {
 						case <-child.Done():
 							return
-						case _, ok := <-updatesCh:
+						case upd, ok := <-updatesCh:
 							if !ok {
 								return
+							}
+							if showStore && roles.HubEnabled && state.TouchHubNodes(upd, time.Now()) {
+								continue
 							}
 							publishStore(store.Snapshot())
 						}
@@ -1048,6 +1019,9 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 		if cancel != nil {
 			cancel()
 			wg.Wait()
+		}
+		if store != nil {
+			_ = store.Flush()
 		}
 		if ctx.Err() != nil {
 			return

@@ -116,11 +116,172 @@ func (r *Reader) readGraph(ctx context.Context, args ...string) (usage.Periods, 
 	if err != nil {
 		return usage.Periods{}, nil, nil, err
 	}
+	return parseGraphBytes(output)
+}
+
+func parseGraphBytes(output []byte) (usage.Periods, map[string]hubstore.DailyUsage, []string, error) {
 	var g graph
 	if err := json.Unmarshal(output, &g); err != nil {
 		return usage.Periods{}, nil, nil, fmt.Errorf("parse graph: %w", err)
 	}
 	return convertGraph(g, time.Now()), convertGraphDays(g), g.Summary.Clients, nil
+}
+
+func parseGraphByClientBytes(output []byte) (map[string]hubstore.DailyUsage, map[string]map[string]hubstore.DailyUsage, []string, error) {
+	var g graph
+	if err := json.Unmarshal(output, &g); err != nil {
+		return nil, nil, nil, fmt.Errorf("parse graph: %w", err)
+	}
+	days := convertGraphDays(g)
+	byClient := make(map[string]map[string]hubstore.DailyUsage)
+	for i := range g.Contributions {
+		c := &g.Contributions[i]
+		if c.Date == "" {
+			continue
+		}
+		if len(c.Clients) == 0 {
+			cDays := byClient[""]
+			if cDays == nil {
+				cDays = make(map[string]hubstore.DailyUsage)
+				byClient[""] = cDays
+			}
+			cDays[c.Date] = days[c.Date]
+			continue
+		}
+		for _, item := range c.Clients {
+			if item.Client == "" {
+				continue
+			}
+			var tc hubstore.TokenCounts
+			if item.Tokens != nil {
+				tc = hubstore.TokenCounts{
+					Input:      item.Tokens.Input,
+					Output:     item.Tokens.Output,
+					CacheRead:  item.Tokens.CacheRead,
+					CacheWrite: item.Tokens.CacheWrite,
+					Reasoning:  item.Tokens.Reasoning,
+				}
+			}
+			var cost float64
+			if item.Cost != nil {
+				cost = *item.Cost
+			}
+			cDays := byClient[item.Client]
+			if cDays == nil {
+				cDays = make(map[string]hubstore.DailyUsage)
+				byClient[item.Client] = cDays
+			}
+			cd := cDays[c.Date]
+			cd.Tokens.Input += tc.Input
+			cd.Tokens.Output += tc.Output
+			cd.Tokens.CacheRead += tc.CacheRead
+			cd.Tokens.CacheWrite += tc.CacheWrite
+			cd.Tokens.Reasoning += tc.Reasoning
+			cd.CostUSD += cost
+			if cd.Clients == nil {
+				cd.Clients = make(map[string]hubstore.Breakdown, 1)
+			}
+			cb := cd.Clients[item.Client]
+			cb.Tokens.Input += tc.Input
+			cb.Tokens.Output += tc.Output
+			cb.Tokens.CacheRead += tc.CacheRead
+			cb.Tokens.CacheWrite += tc.CacheWrite
+			cb.Tokens.Reasoning += tc.Reasoning
+			cb.CostUSD += cost
+			cd.Clients[item.Client] = cb
+			if item.ModelID != "" {
+				if cd.Models == nil {
+					cd.Models = make(map[string]hubstore.Breakdown)
+				}
+				mb := cd.Models[item.ModelID]
+				mb.Tokens.Input += tc.Input
+				mb.Tokens.Output += tc.Output
+				mb.Tokens.CacheRead += tc.CacheRead
+				mb.Tokens.CacheWrite += tc.CacheWrite
+				mb.Tokens.Reasoning += tc.Reasoning
+				mb.CostUSD += cost
+				cd.Models[item.ModelID] = mb
+			}
+			cDays[c.Date] = cd
+		}
+	}
+	return days, byClient, g.Summary.Clients, nil
+}
+
+func mergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
+	days := make(map[string]hubstore.DailyUsage)
+	for _, clientDays := range byClient {
+		for date, cd := range clientDays {
+			day := days[date]
+			day.Tokens.Input += cd.Tokens.Input
+			day.Tokens.Output += cd.Tokens.Output
+			day.Tokens.CacheRead += cd.Tokens.CacheRead
+			day.Tokens.CacheWrite += cd.Tokens.CacheWrite
+			day.Tokens.Reasoning += cd.Tokens.Reasoning
+			day.CostUSD += cd.CostUSD
+			if len(cd.Clients) > 0 {
+				if day.Clients == nil {
+					day.Clients = make(map[string]hubstore.Breakdown)
+				}
+				for k, v := range cd.Clients {
+					cur := day.Clients[k]
+					cur.Tokens.Input += v.Tokens.Input
+					cur.Tokens.Output += v.Tokens.Output
+					cur.Tokens.CacheRead += v.Tokens.CacheRead
+					cur.Tokens.CacheWrite += v.Tokens.CacheWrite
+					cur.Tokens.Reasoning += v.Tokens.Reasoning
+					cur.CostUSD += v.CostUSD
+					day.Clients[k] = cur
+				}
+			}
+			if len(cd.Models) > 0 {
+				if day.Models == nil {
+					day.Models = make(map[string]hubstore.Breakdown)
+				}
+				for k, v := range cd.Models {
+					cur := day.Models[k]
+					cur.Tokens.Input += v.Tokens.Input
+					cur.Tokens.Output += v.Tokens.Output
+					cur.Tokens.CacheRead += v.Tokens.CacheRead
+					cur.Tokens.CacheWrite += v.Tokens.CacheWrite
+					cur.Tokens.Reasoning += v.Tokens.Reasoning
+					cur.CostUSD += v.CostUSD
+					day.Models[k] = cur
+				}
+			}
+			days[date] = day
+		}
+	}
+	return days
+}
+
+func periodsFromDays(days map[string]hubstore.DailyUsage, now time.Time) usage.Periods {
+	today := now.Format(time.DateOnly)
+	month := today[:len("2006-01-")]
+	var periods usage.Periods
+	add := func(total *usage.Period, d hubstore.DailyUsage) {
+		total.TotalTokens += d.Tokens.Input + d.Tokens.Output + d.Tokens.CacheRead + d.Tokens.CacheWrite
+		total.CostUSD += d.CostUSD
+		if len(d.Clients) > 0 {
+			if total.ClientBreakdown == nil {
+				total.ClientBreakdown = &usage.ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
+			}
+			for cl, b := range d.Clients {
+				total.Clients[cl] += b.Tokens.Input + b.Tokens.Output + b.Tokens.CacheRead + b.Tokens.CacheWrite
+				total.ClientCosts[cl] += b.CostUSD
+			}
+		}
+	}
+	for date, d := range days {
+		add(&periods.AllTime, d)
+		if strings.HasPrefix(date, month) {
+			add(&periods.Month, d)
+		}
+		if date == today {
+			add(&periods.Today, d)
+		}
+	}
+	return periods
 }
 
 func convertGraphDays(g graph) map[string]hubstore.DailyUsage {
@@ -277,17 +438,18 @@ func (r *Reader) syncCursor(ctx context.Context) (cursorOutcome, error) {
 
 // Sync jobs signal their own cache changes. Keep watching the directly read
 // antigravity-cli and antigravity-extension databases.
-func (r *Reader) watchPaths(ctx context.Context) ([]string, error) {
+func (r *Reader) watchPaths(ctx context.Context) ([]string, map[string][]string, error) {
 	output, err := r.run(ctx, "clients", "--json")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var c clients
 	if err := json.Unmarshal(output, &c); err != nil {
-		return nil, fmt.Errorf("parse clients: %w", err)
+		return nil, nil, fmt.Errorf("parse clients: %w", err)
 	}
 	var paths []string
 	seen := map[string]bool{}
+	byClient := map[string][]string{}
 	for _, client := range c.Clients {
 		if client.Client == "cursor" || client.Client == "antigravity" {
 			continue
@@ -298,17 +460,24 @@ func (r *Reader) watchPaths(ctx context.Context) ([]string, error) {
 				candidates = append(candidates, p.Path)
 			}
 		}
+		clientSeen := map[string]bool{}
 		for _, path := range candidates {
-			if path == "" || seen[path] {
+			if path == "" {
 				continue
 			}
 			if info, err := os.Stat(path); err == nil && info.IsDir() {
-				seen[path] = true
-				paths = append(paths, path)
+				if !seen[path] {
+					seen[path] = true
+					paths = append(paths, path)
+				}
+				if client.Client != "" && !clientSeen[path] {
+					clientSeen[path] = true
+					byClient[client.Client] = append(byClient[client.Client], path)
+				}
 			}
 		}
 	}
-	return paths, nil
+	return paths, byClient, nil
 }
 
 func convertProviders(providers []provider) (usage.Limits, error) {

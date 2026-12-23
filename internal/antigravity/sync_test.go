@@ -50,6 +50,10 @@ func TestRefresh(t *testing.T) {
 }
 
 func TestRunDiscoversNewIDEAndRetriesPartialSync(t *testing.T) {
+	prevProbe := hasActiveCandidate
+	hasActiveCandidate = func(string) bool { return true }
+	t.Cleanup(func() { hasActiveCandidate = prevProbe })
+
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -88,7 +92,38 @@ func TestRunDiscoversNewIDEAndRetriesPartialSync(t *testing.T) {
 	})
 }
 
+func TestRunSkipsTokscaleWhenNoCandidateProcess(t *testing.T) {
+	prevProbe := hasActiveCandidate
+	hasActiveCandidate = func(string) bool { return false }
+	t.Cleanup(func() { hasActiveCandidate = prevProbe })
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-ide"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		go Run(ctx, time.Minute, func(_ context.Context, _ ...string) ([]byte, error) {
+			calls++
+			return []byte(`{"detectedConnections":0}`), nil
+		}, slog.Default(), nil)
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if calls != 0 {
+			t.Fatalf("expected 0 tokscale invocations without active candidate, got %d", calls)
+		}
+	})
+}
+
 func TestRunStopsDuringSync(t *testing.T) {
+	prevProbe := hasActiveCandidate
+	hasActiveCandidate = func(string) bool { return true }
+	t.Cleanup(func() { hasActiveCandidate = prevProbe })
+
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

@@ -1,10 +1,24 @@
+diff --git a/crates/tokscale-cli/Cargo.toml b/crates/tokscale-cli/Cargo.toml
+index e12b671..d4075da 100644
+--- a/crates/tokscale-cli/Cargo.toml
++++ b/crates/tokscale-cli/Cargo.toml
+@@ -127,7 +127,7 @@ reqwest = { workspace = true, features = ["native-tls-vendored"] }
+ # versions. (colored and rpassword pull 0.59, not 0.61.) Unlike the windows
+ # crate it needs no `Win32_Foundation` feature — the foundation types live in
+ # `windows_sys::core`.
+-windows-sys = { version = "0.61", features = ["Win32_Security_Credentials"] }
++windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_System_Diagnostics_ToolHelp"] }
+ 
+ [target.'cfg(unix)'.dependencies]
+ libc = { workspace = true }
 diff --git a/crates/tokscale-cli/src/antigravity.rs b/crates/tokscale-cli/src/antigravity.rs
-index bc460fe..518465a 100644
+index bc460fe..81932b9 100644
 --- a/crates/tokscale-cli/src/antigravity.rs
 +++ b/crates/tokscale-cli/src/antigravity.rs
-@@ -1261,7 +1261,13 @@ fn bool_label(value: bool) -> &'static str {
+@@ -1260,9 +1260,15 @@ fn bool_label(value: bool) -> &'static str {
+     }
  }
-
+ 
 +#[cfg(target_os = "windows")]
 +#[path = "windows_hub.rs"]
 +mod windows_hub;
@@ -16,11 +30,13 @@ index bc460fe..518465a 100644
 +    let (candidates, mut connections) = detect_windows_process_candidates()?;
 +    #[cfg(not(target_os = "windows"))]
 +    let (candidates, mut connections) = (detect_unix_process_candidates()?, Vec::new());
-
+ 
      for candidate in candidates {
-@@ -1303,16 +1309,4 @@ fn candidate_probe_ports(candidate: &ProcessCandidate, mut ports: Vec<u16>) -> V
+         let ports = candidate_probe_ports(&candidate, find_listening_ports(candidate.pid)?);
+@@ -1302,18 +1308,6 @@ fn candidate_probe_ports(candidate: &ProcessCandidate, mut ports: Vec<u16>) -> V
+     ports
  }
-
+ 
 -fn detect_process_candidates() -> Result<Vec<ProcessCandidate>> {
 -    #[cfg(target_os = "windows")]
 -    {
@@ -35,34 +51,34 @@ index bc460fe..518465a 100644
 -
  #[cfg(not(target_os = "windows"))]
  fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
-@@ -1395,6 +1389,12 @@ fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
-
+     let output = run_command("ps", &["-ww", "-eo", "pid,ppid,args"])?;
+@@ -1394,29 +1388,33 @@ fn detect_unix_process_candidates() -> Result<Vec<ProcessCandidate>> {
+ }
+ 
  #[cfg(target_os = "windows")]
 -fn detect_windows_process_candidates() -> Result<Vec<ProcessCandidate>> {
 -    let script = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
+-    let output = run_windows_powershell(script)?;
+-    if output.trim().is_empty() {
+-        anyhow::bail!(
+-            "Windows process discovery returned no data; cannot discover Antigravity language servers"
+-        );
 +fn detect_windows_process_candidates() -> Result<(Vec<ProcessCandidate>, Vec<AntigravityConnection>)>
 +{
-+    if !windows_hub::has_candidate_process()? {
++    let items = windows_hub::enumerate_candidate_processes()?;
++    if items.is_empty() {
 +        return Ok((Vec::new(), Vec::new()));
-+    }
-+    let script = r#"$ErrorActionPreference = 'Stop'
-+$items = @(Get-CimInstance Win32_Process -Filter "Name = 'agy.exe' OR Name LIKE 'language_server%.exe' OR Name LIKE 'Antigravity%.exe'" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine)
-+ConvertTo-Json -InputObject $items -Compress"#;
-     let output = run_windows_powershell(script)?;
-     if output.trim().is_empty() {
-@@ -1403,19 +1400,25 @@ fn detect_windows_process_candidates() -> Result<Vec<ProcessCandidate>> {
-         );
      }
 -    parse_windows_process_candidates(&output)
-+    let items = windows_processes(&output)?;
 +    Ok((
 +        parse_windows_process_candidates(&items),
 +        windows_hub::discover(&items)?,
 +    ))
  }
-
+ 
  #[cfg(any(test, target_os = "windows"))]
 -fn parse_windows_process_candidates(output: &str) -> Result<Vec<ProcessCandidate>> {
++#[allow(dead_code)]
 +fn windows_processes(output: &str) -> Result<Vec<Value>> {
      let value: Value = serde_json::from_str(output.trim())
          .context("Failed to parse Windows process discovery JSON")?;
@@ -85,64 +101,72 @@ index bc460fe..518465a 100644
 +#[cfg(any(test, target_os = "windows"))]
 +fn parse_windows_process_candidates(items: &[Value]) -> Vec<ProcessCandidate> {
      let mut candidates = Vec::new();
-
-@@ -1468,5 +1471,5 @@ fn parse_windows_process_candidates(output: &str) -> Result<Vec<ProcessCandidate
+ 
+     for item in items {
+@@ -1467,7 +1465,7 @@ fn parse_windows_process_candidates(output: &str) -> Result<Vec<ProcessCandidate
+     });
      candidates.dedup_by(|left, right| left.pid == right.pid);
-
+ 
 -    Ok(candidates)
 +    candidates
  }
-
-@@ -1563,5 +1566,5 @@ fn process_env_csrf_token(pid: u32) -> Option<String> {
+ 
+ #[cfg(any(test, target_os = "windows"))]
+@@ -1562,7 +1560,7 @@ fn process_env_csrf_token(pid: u32) -> Option<String> {
+     None
  }
-
+ 
 -#[cfg(not(target_os = "linux"))]
 +#[cfg(not(any(target_os = "linux", target_os = "windows")))]
  fn process_env_csrf_token(_pid: u32) -> Option<String> {
      None
-@@ -2058,4 +2061,7 @@ fn run_command_required(program: &str, args: &[&str]) -> Result<String> {
+ }
+@@ -2056,14 +2054,18 @@ fn run_command_required(program: &str, args: &[&str]) -> Result<String> {
+ }
+ 
  #[cfg(target_os = "windows")]
++#[allow(dead_code)]
  fn run_windows_powershell(script: &str) -> Result<String> {
 +    // A CP932 trail byte (e.g. 0x5c in 表) is not a JSON escape.
 +    let script =
 +        format!("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); {script}");
      let args = [
          "-NoProfile",
-@@ -2064,5 +2070,5 @@ fn run_windows_powershell(script: &str) -> Result<String> {
+         "-NonInteractive",
+         "-ExecutionPolicy",
          "Bypass",
          "-Command",
 -        script,
 +        &script,
      ];
      match run_command_required("powershell", &args) {
-@@ -3799,5 +3805,5 @@ mod tests {
+         Ok(output) => Ok(output),
+@@ -3798,7 +3800,7 @@ mod tests {
+             }
          ]"#;
-
+ 
 -        let candidates = parse_windows_process_candidates(output).unwrap();
 +        let candidates = parse_windows_process_candidates(&windows_processes(output).unwrap());
          assert_eq!(candidates.len(), 1);
          assert_eq!(candidates[0].pid, 4242);
-@@ -3816,5 +3822,5 @@ mod tests {
+         assert_eq!(candidates[0].ppid, 100);
+@@ -3815,7 +3817,7 @@ mod tests {
+             "CommandLine": "\"C:\\Antigravity\\language_server.exe\" --extension_server_port 49323 --csrf_token abcdef0123456789abcdef0123456789"
          }"#;
-
+ 
 -        let candidates = parse_windows_process_candidates(output).unwrap();
 +        let candidates = parse_windows_process_candidates(&windows_processes(output).unwrap());
          assert_eq!(candidates.len(), 1);
          assert_eq!(candidates[0].pid, 4243);
---- a/crates/tokscale-cli/Cargo.toml
-+++ b/crates/tokscale-cli/Cargo.toml
-@@ -128,5 +128,5 @@
- # crate it needs no `Win32_Foundation` feature — the foundation types live in
- # `windows_sys::core`.
--windows-sys = { version = "0.61", features = ["Win32_Security_Credentials"] }
-+windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_System_Diagnostics_ToolHelp"] }
-
- [target.'cfg(unix)'.dependencies]
+         assert_eq!(candidates[0].declared_port, Some(49323));
+diff --git a/crates/tokscale-cli/src/commands/usage/antigravity.rs b/crates/tokscale-cli/src/commands/usage/antigravity.rs
+index 7391f0b..2007167 100644
 --- a/crates/tokscale-cli/src/commands/usage/antigravity.rs
 +++ b/crates/tokscale-cli/src/commands/usage/antigravity.rs
-@@ -303,15 +303,17 @@
+@@ -302,17 +302,19 @@ async fn fetch_cli_quota_with_backoff(agy: &Path) -> Result<QuotaSummary> {
+     result
  }
-
+ 
 -async fn fetch_cli_quota(agy: &Path, timeout: Duration) -> Result<QuotaSummary> {
 -    let log_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
 +fn supports_agy_usage(version: &str) -> bool {
@@ -168,9 +192,11 @@ index bc460fe..518465a 100644
 +    cmd.args(args).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
      cmd.stdin(Stdio::null())
          .stdout(Stdio::piped())
-@@ -327,19 +329,29 @@
+         .stderr(Stdio::null())
+@@ -326,21 +328,31 @@ async fn fetch_cli_quota(agy: &Path, timeout: Duration) -> Result<QuotaSummary>
+         .spawn()
          .context("could not start agy for Antigravity quota")?;
-
+ 
 +    let stdout = child.stdout.take().context("agy stdout is unavailable")?;
 +    let mut output = Vec::new();
 +    stdout
@@ -210,9 +236,11 @@ index bc460fe..518465a 100644
 +        run_agy(agy, &["usage", "--json"]).await
      })
      .await
-@@ -1839,7 +1851,19 @@
+     .context("agy quota command timed out")??;
+@@ -1838,9 +1850,21 @@ mod tests {
+         );
      }
-
+ 
 +    #[test]
 +    fn agy_usage_requires_a_supported_version() {
 +        assert!(!supports_agy_usage("1.5.21"));
@@ -230,11 +258,14 @@ index bc460fe..518465a 100644
 +        );
 +        stub_executable(directory, "agy", &script)
      }
-
-@@ -1878,5 +1902,5 @@
+ 
+     #[cfg(unix)]
+@@ -1877,7 +1901,7 @@ mod tests {
+         let agy = stub_agy(
              &directory,
              r#"
 -test "$*" = "-p /usage --output-format json --log-file /dev/null" || exit 2
 +test "$*" = "usage --json" || exit 2
  cat <<'JSON'
  {
+   "status": "SUCCESS",

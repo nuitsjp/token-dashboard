@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"token-monitor-turzx/internal/antigravity"
 	"token-monitor-turzx/internal/hubstore"
 )
 
@@ -131,6 +132,7 @@ func TestParseLimitsAndBurnRate(t *testing.T) {
 }
 
 func TestCollectorCollectLimitsToggleAndErrorResilience(t *testing.T) {
+	t.Cleanup(antigravity.OverrideCandidateCheck(func(string) bool { return true }))
 	// Build a tiny fake tokscale helper binary from this test's helper process.
 	fakeExe := buildFakeTokscale(t)
 	logFile := filepath.Join(t.TempDir(), "invocations.log")
@@ -457,4 +459,194 @@ func TestCollectorThrottlesIdlePublishesAndOmitsUnchangedLimits(t *testing.T) {
 	if okResults < 3 {
 		t.Fatalf("expected skipped idle polls to still report ok result, got okResults=%d", okResults)
 	}
+}
+
+func TestParseGraphByClientAndMergeMatchesParseGraph(t *testing.T) {
+	raw := []byte(`{
+  "summary": { "clients": ["claude", "codex"] },
+  "contributions": [
+    {
+      "date": "2026-12-10",
+      "totals": { "cost": 0.45 },
+      "tokenBreakdown": { "input": 1000, "output": 200, "cacheRead": 500, "cacheWrite": 50, "reasoning": 30 },
+      "clients": [
+        { "client": "claude", "modelId": "claude-sonnet-4-5", "tokens": { "input": 600, "output": 100, "cacheRead": 500, "cacheWrite": 50, "reasoning": 0 }, "cost": 0.25 },
+        { "client": "codex", "modelId": "gpt-5", "tokens": { "input": 400, "output": 100, "cacheRead": 0, "cacheWrite": 0, "reasoning": 30 }, "cost": 0.20 }
+      ]
+    }
+  ]
+}`)
+	want, _, err := ParseGraph(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, byClient, _, err := ParseGraphByClient(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := MergeClientDays(byClient)
+	if len(got) != len(want) || got["2026-12-10"].Tokens != want["2026-12-10"].Tokens ||
+		got["2026-12-10"].CostUSD != want["2026-12-10"].CostUSD ||
+		!maps.Equal(got["2026-12-10"].Clients, want["2026-12-10"].Clients) ||
+		!maps.Equal(got["2026-12-10"].Models, want["2026-12-10"].Models) {
+		t.Fatalf("MergeClientDays mismatch:\ngot:  %+v\nwant: %+v", got, want)
+	}
+}
+
+func TestCollectorEventDrivenWatchesAndScansOnlyChangedClient(t *testing.T) {
+	t.Cleanup(antigravity.OverrideCandidateCheck(func(string) bool { return false }))
+	claudeDir := t.TempDir()
+	codexDir := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "invocations.log")
+	today := time.Now().Format(time.DateOnly)
+
+	// Build a fake tokscale binary that reports client paths and returns per-client contributions.
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	fakeExe := filepath.Join(dir, "fake-event-tokscale"+ext)
+	claudeJSON, _ := json.Marshal(claudeDir)
+	codexJSON, _ := json.Marshal(codexDir)
+	code := `package main
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+func main() {
+	if os.Getenv("TOKEN_DASHBOARD_SERVE_STDIO") != "" {
+		os.Exit(2)
+	}
+	if logPath := os.Getenv("FAKE_LOG"); logPath != "" {
+		f, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if f != nil {
+			fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+			f.Close()
+		}
+	}
+	for _, a := range os.Args[1:] {
+		if a == "clients" {
+			fmt.Printf("{\"clients\":[{\"client\":\"claude\",\"sessionsPath\":%s},{\"client\":\"codex\",\"sessionsPath\":%s}]}\n", ` + "`" + string(claudeJSON) + "`" + `, ` + "`" + string(codexJSON) + "`" + `)
+			return
+		}
+		if a == "cursor" {
+			fmt.Println("{\"synced\":false,\"error\":\"Not authenticated\"}")
+			return
+		}
+	}
+	filter := ""
+	for i, a := range os.Args[1:] {
+		if a == "-c" && i+1 < len(os.Args[1:]) {
+			filter = os.Args[i+2]
+		}
+	}
+	today := os.Getenv("FAKE_TODAY")
+	switch filter {
+	case "claude":
+		fmt.Printf("{\"summary\":{\"clients\":[\"claude\"]},\"contributions\":[{\"date\":%q,\"totals\":{\"cost\":0.5},\"tokenBreakdown\":{\"input\":500,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"clients\":[{\"client\":\"claude\",\"modelId\":\"sonnet\",\"tokens\":{\"input\":500,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.5}]}]}\n", today)
+	default:
+		fmt.Printf("{\"summary\":{\"clients\":[\"claude\",\"codex\"]},\"contributions\":[{\"date\":%q,\"totals\":{\"cost\":0.3},\"tokenBreakdown\":{\"input\":300,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"clients\":[{\"client\":\"claude\",\"modelId\":\"sonnet\",\"tokens\":{\"input\":100,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.1},{\"client\":\"codex\",\"modelId\":\"gpt-5\",\"tokens\":{\"input\":200,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"reasoning\":0},\"cost\":0.2}]}]}\n", today)
+	}
+}
+`
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", fakeExe, src).CombinedOutput(); err != nil {
+		t.Fatalf("build fake: %v\n%s", err, out)
+	}
+
+	var mu sync.Mutex
+	var latest hubstore.NodeSnapshot
+	var publishCount int
+	col, err := New(Config{
+		NodeID:            "ev-node",
+		NodeName:          "Event Node",
+		DataDir:           t.TempDir(),
+		TokscalePath:      fakeExe,
+		CollectLimits:     false,
+		PollInterval:      200 * time.Millisecond,
+		HeartbeatInterval: 10 * time.Second,
+		ReconcileInterval: 10 * time.Minute,
+		Env:               append(os.Environ(), "FAKE_LOG="+logFile, "FAKE_TODAY="+today),
+	}, func(snap hubstore.NodeSnapshot) error {
+		mu.Lock()
+		latest = snap
+		publishCount++
+		mu.Unlock()
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		col.Run(ctx)
+	}()
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return publishCount >= 1
+	}, "initial full publish")
+
+	// Idle wait: with active watchers, graph must NOT be re-invoked without file changes.
+	time.Sleep(700 * time.Millisecond)
+	logBefore, _ := os.ReadFile(logFile)
+	graphRunsBefore := 0
+	for _, line := range splitLines(string(logBefore)) {
+		if containsSubstr(line, "graph ") {
+			graphRunsBefore++
+		}
+	}
+	if graphRunsBefore != 1 {
+		t.Fatalf("expected exactly 1 graph run while idle with watchers, got %d:\n%s", graphRunsBefore, logBefore)
+	}
+
+	// Modify a file only in claudeDir -> collector must rescan ONLY claude and preserve codex's 200 tokens.
+	if err := os.WriteFile(filepath.Join(claudeDir, "s.jsonl"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return publishCount >= 2 && latest.Days[today].Tokens.Input == 700
+	}, "incremental claude update merged with untouched codex")
+
+	cancel()
+	<-done
+
+	logAfter, _ := os.ReadFile(logFile)
+	if !containsSubstr(string(logAfter), "-c claude") {
+		t.Fatalf("expected incremental scan scoped to -c claude, got:\n%s", logAfter)
+	}
+}
+
+func containsSubstr(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexSubstr(s, sub) >= 0)
+}
+
+func indexSubstr(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
 }

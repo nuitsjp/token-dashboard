@@ -45,3 +45,46 @@ func TestHubUnclassifiedHistory(t *testing.T) {
 		t.Fatalf("unexpected history: %+v", d)
 	}
 }
+
+func TestTouchHubNodesHeartbeatFastPath(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	state := NewState()
+	state.Set(BuildStatsFromHub("office", []hubstore.NodeSnapshot{
+		{NodeID: "pc", NodeName: "PC", UpdatedAt: t0, LastSeenAt: t0, BurnRate: &hubstore.BurnRate{TokensPerMin: 50, WindowMinutes: 15}},
+	}, hubstore.Limits{}, t0))
+	changes, unsub := state.Subscribe()
+	defer unsub()
+
+	t1 := t0.Add(3 * time.Minute)
+	ok := state.TouchHubNodes(hubstore.StreamUpdate{
+		HubID: "office",
+		Nodes: []hubstore.NodeSnapshot{{
+			NodeID: "pc", NodeName: "PC", UpdatedAt: t1, LastSeenAt: t1,
+			BurnRate: &hubstore.BurnRate{TokensPerMin: 50, WindowMinutes: 15},
+		}},
+	}, t1)
+	if !ok {
+		t.Fatal("expected pure online heartbeat to hit fast path")
+	}
+	if len(changes) != 0 {
+		t.Fatal("pure online heartbeat must not wake subscribers")
+	}
+	if got := state.Latest().Details.Nodes[0].LastSeenAt; !got.Equal(t1) {
+		t.Fatalf("LastSeenAt = %v, want %v", got, t1)
+	}
+	// RefreshActivity 4 minutes after t1 must still see pc as online.
+	state.RefreshActivity(t1.Add(4 * time.Minute))
+	if state.Latest().Details.Nodes[0].Status != "online" {
+		t.Fatal("touched node unexpectedly aged to stale")
+	}
+	// A day change must fall back to full rebuild.
+	if state.TouchHubNodes(hubstore.StreamUpdate{
+		HubID: "office",
+		Nodes: []hubstore.NodeSnapshot{{
+			NodeID: "pc", NodeName: "PC", UpdatedAt: t1, LastSeenAt: t1,
+			Days: map[string]hubstore.DailyUsage{"2026-12-12": {Tokens: hubstore.TokenCounts{Input: 10}}},
+		}},
+	}, t1) {
+		t.Fatal("day change must not take heartbeat fast path")
+	}
+}

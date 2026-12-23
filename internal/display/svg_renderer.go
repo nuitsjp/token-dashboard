@@ -330,6 +330,11 @@ func (r *SVGRenderer) RenderRGBA(themeID string, data ThemeData) (*image.RGBA, e
 	return r.ctx.Render(svgBytes, ct.Meta.Width, ct.Meta.Height)
 }
 
+// RenderSVGInto rasterizes an arbitrary SVG document using the shared resvg font context.
+func (r *SVGRenderer) RenderSVGInto(svg []byte, width, height int, dst *image.RGBA) error {
+	return r.ctx.RenderInto(svg, width, height, dst)
+}
+
 func (r *SVGRenderer) prepareContext(ct *CompiledTheme, data ThemeData) RenderContext {
 	// Adjust token font sizes using real font metrics from resvg (mirrors previous Canvas measureText rule).
 	w, h := ct.Meta.Width, ct.Meta.Height

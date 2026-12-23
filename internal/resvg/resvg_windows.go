@@ -106,12 +106,10 @@ func New(loadSystemFonts bool) (*Context, error) {
 	fontNames := []string{
 		"YuGothM.ttc",
 		"YuGothB.ttc",
-		"YuGothR.ttc",
 		"consola.ttf",
 		"consolab.ttf",
 		"segoeui.ttf",
 		"segoeuib.ttf",
-		"seguisym.ttf",
 	}
 	var paths []string
 	for _, name := range fontNames {

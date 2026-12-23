@@ -14,12 +14,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
 	"token-monitor-turzx/internal/antigravity"
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/tokscale"
 	"token-monitor-turzx/internal/usage"
 )
 
@@ -68,14 +70,20 @@ const (
 )
 
 type result struct {
-	job     job
-	periods usage.Periods
-	days    map[string]hubstore.DailyUsage
-	clients []string
-	limits  usage.Limits
-	cursor  cursorOutcome
-	paths   []string
-	err     error
+	job         job
+	started     time.Time
+	periods     usage.Periods
+	days        map[string]hubstore.DailyUsage
+	byClient    map[string]map[string]hubstore.DailyUsage
+	incremental bool
+	sinceDate   string
+	targets     []string
+	clients     []string
+	limits      usage.Limits
+	cursor      cursorOutcome
+	paths       []string
+	clientPaths map[string][]string
+	err         error
 }
 
 // afterScan is what the next successful graph does with its clients after `clients --json`.
@@ -96,19 +104,26 @@ type loop struct {
 	ctx     context.Context
 	wg      sync.WaitGroup
 	results chan result
+	worker  *tokscale.Worker
 
-	periods   *usage.Periods
-	details   *usage.Details
-	limits    *usage.Limits
-	published *usage.Stats
-	preview   usage.Periods
-	pending   string
+	periods       *usage.Periods
+	details       *usage.Details
+	byClient      map[string]map[string]hubstore.DailyUsage
+	lastFullDate  string
+	limits        *usage.Limits
+	published     *usage.Stats
+	preview       usage.Periods
+	pending       string
 
-	changed   chan struct{}
-	stopWatch context.CancelFunc
-	paths     []string
-	known     map[string]bool
-	afterScan afterScan
+	changed      chan struct{}
+	dirtyMu      sync.Mutex
+	dirtyClients map[string]bool
+	dirtyFull    bool
+	stopWatch    context.CancelFunc
+	paths        []string
+	clientPaths  map[string][]string
+	known        map[string]bool
+	afterScan    afterScan
 
 	// The full graph waits for watch paths. Cursor refreshes independently.
 	busy        bool
@@ -131,7 +146,17 @@ func (r *Reader) Run(ctx context.Context) {
 	started := time.Now()
 	startup := [...]string{graphJob: "graph", usageJob: "usage", syncJob: "cursor", scanJob: "clients", todayJob: "today"}
 	ctx, cancel := context.WithCancel(ctx)
-	l := &loop{r: r, ctx: ctx, results: make(chan result), syncDelay: r.intervals.Poll, changed: make(chan struct{}, 1)}
+	idle := 45 * time.Second
+	if r.intervals.Graph <= time.Second {
+		idle = 2 * time.Second
+	}
+	worker := tokscale.NewWorker(r.executable, r.configDir, nil, idle)
+	l := &loop{
+		r: r, ctx: ctx, results: make(chan result), worker: worker,
+		syncDelay: r.intervals.Poll, changed: make(chan struct{}, 1),
+		dirtyClients: make(map[string]bool),
+	}
+	defer worker.Close()
 	defer l.wg.Wait()
 	defer cancel()
 	if err := os.MkdirAll(r.configDir, 0o700); err != nil {
@@ -143,7 +168,7 @@ func (r *Reader) Run(ctx context.Context) {
 	// The saved scan locations spare the costly `clients --json` at each start.
 	if saved, err := loadScan(r.scanFile); err == nil {
 		l.known = set(saved.Clients)
-		l.watch(saved.Paths)
+		l.watch(saved.Paths, saved.ClientPaths)
 	} else {
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.logger.Warn("local_usage_scan_unreadable", "cause", err)
@@ -151,8 +176,27 @@ func (r *Reader) Run(ctx context.Context) {
 		l.scanWanted = true
 	}
 
+	agChanged := make(chan struct{}, 1)
 	l.wg.Go(func() {
-		antigravity.Run(ctx, r.intervals.Poll, r.run, r.logger, l.changed)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-agChanged:
+				l.markDirty("antigravity")
+			}
+		}
+	})
+	l.wg.Go(func() {
+		runAG := func(callCtx context.Context, args ...string) ([]byte, error) {
+			if len(args) >= 2 && args[0] == "antigravity" && args[1] == "status" {
+				if out, err := worker.AntigravityStatus(callCtx); err == nil || !errors.Is(err, tokscale.ErrUnsupported) {
+					return out, err
+				}
+			}
+			return r.run(callCtx, args...)
+		}
+		antigravity.Run(ctx, r.intervals.Poll, runAG, r.logger, agChanged)
 	})
 
 	if l.scanWanted {
@@ -197,6 +241,7 @@ func (r *Reader) Run(ctx context.Context) {
 				l.publish()
 			}
 			midnight = time.After(untilMidnight(time.Now()))
+			l.recordDirty()
 			l.graphWanted = true
 		case <-l.usageTick:
 			l.requestUsage()
@@ -217,23 +262,57 @@ func (r *Reader) Run(ctx context.Context) {
 				}
 			case graphJob:
 				l.busy = false
+				if !res.started.IsZero() {
+					l.lastGraph = res.started
+				}
 				if res.err != nil {
 					r.state.ReadResult(false)
 					r.logger.Warn("local_usage_graph_failed", "cause", res.err)
+					l.recordDirty()
 					graphRetry = time.After(r.intervals.Poll)
 				} else {
-					if l.periods == nil || !reflect.DeepEqual(*l.periods, res.periods) {
-						if err := saveSummary(cachePath, res.periods, time.Now()); err != nil {
+					var periods usage.Periods
+					var days map[string]hubstore.DailyUsage
+					if res.incremental && l.byClient != nil {
+						for _, cl := range res.targets {
+							existing := l.byClient[cl]
+							if existing == nil {
+								existing = make(map[string]hubstore.DailyUsage)
+								l.byClient[cl] = existing
+							}
+							for date := range existing {
+								if date >= res.sinceDate {
+									delete(existing, date)
+								}
+							}
+							for date, day := range res.byClient[cl] {
+								if date >= res.sinceDate {
+									existing[date] = day
+								}
+							}
+						}
+						days = mergeClientDays(l.byClient)
+						periods = periodsFromDays(days, time.Now())
+					} else {
+						periods = res.periods
+						days = res.days
+						l.byClient = res.byClient
+						l.lastFullDate = time.Now().Format(time.DateOnly)
+					}
+					if l.periods == nil || !reflect.DeepEqual(*l.periods, periods) {
+						if err := saveSummary(cachePath, periods, time.Now()); err != nil {
 							r.logger.Warn("dashboard_summary_save_failed", "cause", err)
 						}
 					}
-					l.periods = &res.periods
-					l.details = localDetails(res.days)
+					l.periods = &periods
+					l.details = localDetails(days)
 					if l.limits != nil {
 						r.state.ReadResult(true)
 					}
 					l.publish()
-					l.checkClients(res.clients)
+					if !res.incremental {
+						l.checkClients(res.clients)
+					}
 				}
 			case usageJob:
 				l.usageRunning = false
@@ -266,9 +345,10 @@ func (r *Reader) Run(ctx context.Context) {
 					r.logger.Warn("local_usage_scan_failed", "cause", res.err)
 					l.afterScan = scanAdopt
 				} else {
-					l.watch(res.paths)
+					l.watch(res.paths, res.clientPaths)
 					l.afterScan = scanSave
 				}
+				l.recordDirty()
 				l.graphWanted = true
 			}
 		}
@@ -326,8 +406,8 @@ func (l *loop) dispatch() {
 	if l.scanWanted {
 		l.scanWanted, l.busy = false, true
 		l.start(func(ctx context.Context) result {
-			paths, err := l.r.watchPaths(ctx)
-			return result{job: scanJob, paths: paths, err: err}
+			paths, clientPaths, err := l.r.watchPaths(ctx)
+			return result{job: scanJob, paths: paths, clientPaths: clientPaths, err: err}
 		})
 		return
 	}
@@ -342,10 +422,80 @@ func (l *loop) dispatch() {
 	}
 	l.graphWanted, l.busy = false, true
 	l.lastGraph = time.Now()
+	targets, full := l.takeDirty()
+	nowLocal := time.Now()
+	todayStr := nowLocal.Format(time.DateOnly)
+	canIncremental := !full && len(targets) > 0 && l.byClient != nil && l.lastFullDate == todayStr
 	l.start(func(ctx context.Context) result {
+		started := time.Now()
+		if canIncremental {
+			yesterday := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day()-1, 0, 0, 0, 0, nowLocal.Location())
+			sinceDate := yesterday.Format(time.DateOnly)
+			raw, err := l.worker.Graph(ctx, tokscale.GraphRequest{
+				Clients:          targets,
+				Since:            sinceDate,
+				IncrementalSince: yesterday.Unix(),
+			})
+			if err == nil {
+				_, partialByClient, clients, parseErr := parseGraphByClientBytes(raw)
+				return result{
+					job: graphJob, started: started, byClient: partialByClient, incremental: true,
+					sinceDate: sinceDate, targets: targets, clients: clients, err: parseErr,
+				}
+			}
+			if !errors.Is(err, tokscale.ErrUnsupported) {
+				return result{job: graphJob, started: started, err: err}
+			}
+		}
+		if raw, err := l.worker.Graph(ctx, tokscale.GraphRequest{}); err == nil {
+			days, byClient, clients, parseErr := parseGraphByClientBytes(raw)
+			if parseErr != nil {
+				return result{job: graphJob, started: started, err: parseErr}
+			}
+			return result{job: graphJob, started: started, periods: periodsFromDays(days, time.Now()), days: days, byClient: byClient, clients: clients}
+		} else if !errors.Is(err, tokscale.ErrUnsupported) {
+			return result{job: graphJob, started: started, err: err}
+		}
+		started = time.Now()
 		periods, days, clients, err := l.r.readPeriods(ctx)
-		return result{job: graphJob, periods: periods, days: days, clients: clients, err: err}
+		return result{job: graphJob, started: started, periods: periods, days: days, clients: clients, err: err}
 	})
+}
+
+func (l *loop) recordDirty(clients ...string) {
+	l.dirtyMu.Lock()
+	if len(clients) == 0 {
+		l.dirtyFull = true
+	} else {
+		for _, cl := range clients {
+			l.dirtyClients[cl] = true
+		}
+	}
+	l.dirtyMu.Unlock()
+}
+
+func (l *loop) markDirty(clients ...string) {
+	l.recordDirty(clients...)
+	select {
+	case l.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (l *loop) takeDirty() (clients []string, full bool) {
+	l.dirtyMu.Lock()
+	defer l.dirtyMu.Unlock()
+	full = l.dirtyFull
+	l.dirtyFull = false
+	if len(l.dirtyClients) > 0 {
+		clients = make([]string, 0, len(l.dirtyClients))
+		for cl := range l.dirtyClients {
+			clients = append(clients, cl)
+		}
+		slices.Sort(clients)
+		clear(l.dirtyClients)
+	}
+	return clients, full
 }
 
 // checkClients saves or adopts the clients of the graph that follows a scan. Otherwise a
@@ -353,7 +503,7 @@ func (l *loop) dispatch() {
 func (l *loop) checkClients(clients []string) {
 	switch l.afterScan {
 	case scanSave:
-		if err := saveScan(l.r.scanFile, scan{Paths: l.paths, Clients: clients}); err != nil {
+		if err := saveScan(l.r.scanFile, scan{Paths: l.paths, ClientPaths: l.clientPaths, Clients: clients}); err != nil {
 			l.r.logger.Warn("local_usage_scan_save_failed", "cause", err)
 		}
 		fallthrough
@@ -371,22 +521,28 @@ func (l *loop) checkClients(clients []string) {
 }
 
 // watch replaces the watched scan locations with paths.
-func (l *loop) watch(paths []string) {
+func (l *loop) watch(paths []string, clientPaths map[string][]string) {
 	if l.stopWatch != nil {
 		l.stopWatch()
 	}
 	ctx, stop := context.WithCancel(l.ctx)
-	l.stopWatch, l.paths = stop, paths
-	notify := func() {
-		select {
-		case l.changed <- struct{}{}:
-		default:
+	l.stopWatch, l.paths, l.clientPaths = stop, paths, clientPaths
+	pathClients := map[string][]string{}
+	for cl, dirs := range clientPaths {
+		for _, d := range dirs {
+			if !slices.Contains(pathClients[d], cl) {
+				pathClients[d] = append(pathClients[d], cl)
+			}
 		}
 	}
 	for _, path := range paths {
+		watchPath := path
+		watchClients := append([]string(nil), pathClients[path]...)
 		l.wg.Go(func() {
-			if err := watch(ctx, path, notify); err != nil && ctx.Err() == nil {
-				l.r.logger.Warn("local_usage_watch_stopped", "path", path, "cause", err)
+			if err := watch(ctx, watchPath, func() {
+				l.markDirty(watchClients...)
+			}); err != nil && ctx.Err() == nil {
+				l.r.logger.Warn("local_usage_watch_stopped", "path", watchPath, "cause", err)
 			}
 		})
 	}
@@ -409,6 +565,7 @@ func (l *loop) handleSync(res result) {
 		}
 		l.syncDelay = l.r.intervals.Poll
 		l.syncTick = time.After(l.r.intervals.Poll)
+		l.recordDirty("cursor")
 		l.graphWanted = true
 	case cursorUnused:
 		// Cursor is not signed in. A restart checks again.
@@ -536,6 +693,9 @@ func (r *Reader) run(ctx context.Context, args ...string) ([]byte, error) {
 	command.Env = append(os.Environ(), "TOKSCALE_CONFIG_DIR="+r.configDir)
 	if args[0] == "graph" {
 		command.Env = append(command.Env, "TOKEN_DASHBOARD_EXTERNAL_CURSOR_SYNC=1")
+		if os.Getenv("RAYON_NUM_THREADS") == "" && runtime.GOMAXPROCS(0) > 2 {
+			command.Env = append(command.Env, "RAYON_NUM_THREADS=2")
+		}
 	}
 	if args[0] == "--offline" {
 		now := time.Now()

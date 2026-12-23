@@ -210,6 +210,7 @@ func runRoles(ctx context.Context, path string, cfg agentconfig.Config, logger *
 	if err != nil {
 		return err
 	}
+	defer func() { _ = store.Flush() }()
 	col := &collectorRunner{store: store, logger: logger}
 	defer col.stop()
 	var mu sync.Mutex

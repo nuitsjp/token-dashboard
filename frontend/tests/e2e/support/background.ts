@@ -36,9 +36,9 @@ if ($s) {
   return result ? JSON.parse(result) as { state: string; auto: string; account: string; pid: number } : undefined;
 }
 
-export function native(pid: number, action: 'Click' | 'Close main' | 'Open' | 'Mini mode' | 'Exit desktop app' | 'Exit') {
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'background.ps1'), String(pid), action],
-    { windowsHide: true, timeout: 15_000 });
+export function native(pid: number, action: 'Click' | 'Close main' | 'Has widget' | 'Close widget' | 'Open' | 'Mini mode' | 'Exit desktop app' | 'Exit') {
+  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'background.ps1'), String(pid), action],
+    { encoding: 'utf8', windowsHide: true, timeout: 15_000 }).trim();
 }
 
 export async function launchBackground(exe: string, show = true) {
@@ -64,12 +64,8 @@ export async function launchBackground(exe: string, show = true) {
     await expect(page.getByRole('link', { name: 'General' })).toBeVisible({ timeout: 20_000 });
     return page;
   }
-  async function widget(page: Page) {
-    const current = () => page.context().pages().find(p => p.url().endsWith('/#/widget'));
-    await expect.poll(() => !!current(), { timeout: 15_000 }).toBe(true);
-    const view = current()!;
-    await expect(view.getByRole('button', { name: 'Open dashboard' })).toBeVisible();
-    return view;
+  async function widget(visible = true) {
+    await expect.poll(() => native(pid, 'Has widget'), { timeout: 15_000 }).toBe(String(visible));
   }
   async function closed() {
     await expect.poll(() => powershell(`@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name='msedgewebview2.exe'").Count`),
