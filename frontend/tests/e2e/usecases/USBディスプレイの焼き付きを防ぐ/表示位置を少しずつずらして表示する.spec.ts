@@ -58,7 +58,6 @@ test('TURZXへ送る画像だけを一定時間ごとに少しずつずらす', 
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(40));
       await expect.poll(() => lastProvider, { timeout: 15_000 }).toBe('alpha');

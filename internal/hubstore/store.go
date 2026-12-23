@@ -100,7 +100,17 @@ func DeviceCounts(dataDir string, now time.Time) (online, total int, err error) 
 }
 
 // HubID returns the Hub's identifier.
-func (s *Store) HubID() string { return s.hubID }
+func (s *Store) HubID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hubID
+}
+
+func (s *Store) SetHubID(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hubID = id
+}
 
 func (s *Store) SetHost(host Host) {
 	s.mu.Lock()
@@ -143,12 +153,11 @@ func (s *Store) Subscribe() (StreamSnapshot, <-chan StreamUpdate, func()) {
 
 // Ingest validates, cumulatively merges, atomically persists each node JSON file, and notifies subscribers.
 func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := ValidateIngest(s.hubID, req); err != nil {
 		return StreamUpdate{}, err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	now := s.now().UTC()
 	type stagedNode struct {

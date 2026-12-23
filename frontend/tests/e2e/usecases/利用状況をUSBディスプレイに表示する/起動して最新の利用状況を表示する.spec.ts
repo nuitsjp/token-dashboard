@@ -120,7 +120,7 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill(token);
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
+      await expect.poll(hub.streams).toBe(1);
       await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
       server = await startServer(dataDir, 34117, shortIntervals);

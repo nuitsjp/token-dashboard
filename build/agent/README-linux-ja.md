@@ -40,10 +40,9 @@ export TOKEN_DASHBOARD_READ_TOKEN
 
 ## リモート更新
 
-- 他の端末からの更新を許可するときは `agent.json` の最上位に `"allowRemoteUpdate": true` を追加します。既定は無効です。実行ユーザーには実行ファイルのフォルダーへの書き込み権限が必要です。
-- Hub で全体更新の要求を受け付けるときは、利用量のトークンとは別の `TOKEN_DASHBOARD_UPDATE_TOKEN`（または `hub.updateToken`）を設定します。その値を操作する PC の **Connection → This PC → Remote updates → Upstream update token** に設定します。一般端末に管理用トークンを配る必要はありません。
-- 中継 Hub の配下から全体更新を開始する場合、中継 Hub にも上流の管理用トークンを `TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN`（または `upstream.updateToken`）として設定します。親子間では HTTPS の Hub URL を使い、同じマシン上ではループバックも使えます。設定後に Agent を再起動します。
-- 確認された版の署名とアーカイブのサイズ・ハッシュを検証し、実行ファイルだけを置き換えて同じ引数で再起動します。実行ファイルの隣に直前の版を `.td-previous` 付きで残します。設定ファイルやデータ、別途導入した tokscale は更新しません。
+Hub に接続すると、**Connection** の接続図からこの Agent を選び、設定を変更できます。環境変数のトークンは **Set (env)** と表示され、`agent.json` には書き出されません。ファイルにトークンを保存する場合の権限は `0600` です。
+
+対象と版を確認して更新すると、Agent が更新情報の Ed25519 署名と ZIP のサイズ・ハッシュを検証します。実行ユーザーには実行ファイルを置いたディレクトリへの書き込み権限が必要です。実行ファイルだけを置き換えて同じ引数で再起動し、直前の版は `.td-previous` 付きで残します。設定、データ、`tokscale` は維持されます。
 
 ## Hub の接続先を確認する
 

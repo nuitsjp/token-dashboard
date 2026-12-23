@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -15,7 +12,6 @@ import (
 
 const (
 	Path                 = "/api/v1/ws"
-	UpdateHeader         = "X-Update-Authorization"
 	IngestHeader         = "X-Ingest-Authorization"
 	ReadHeader           = "Authorization"
 	Ready                = "session.ready"
@@ -28,16 +24,6 @@ const (
 	TransferTimeout      = 2 * time.Minute
 	CompressionThreshold = 128
 )
-
-// Remote management requires authenticated TLS. Plain HTTP is allowed only
-// for a loopback connection (including the local end of an HTTPS proxy).
-func SecureURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil {
-		return false
-	}
-	return u.Scheme == "https" || (u.Scheme == "http" && (strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback()))
-}
 
 // ID correlates a request with its reply, independently of interleaved events.
 type Message struct {

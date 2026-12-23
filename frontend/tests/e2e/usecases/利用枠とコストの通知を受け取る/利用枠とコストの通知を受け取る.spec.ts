@@ -53,7 +53,6 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel('Read token').fill('notify-read-token');
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
     });
 

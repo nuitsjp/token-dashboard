@@ -4,16 +4,16 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
-| Hub への招待 | 保存済みの待ち受け先から候補を列挙し、コピー時に再確認して認証情報をクリップボードにだけ渡す。接続テストは WebSocket の `session.ready` で終了する。Windows では受信規則の差分がある場合に既存の管理者プロセスで適用し、常駐方式の変更時も対象の実行ファイルを切り替える。 | `internal/settings/invite.go`、`internal/winservice/firewall_windows.go`、`internal/winservice/firewall.ps1`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
+| Hub への招待 | 対象 Hub でホスト名、利用可能な IP と Tailscale Serve の転送先に対応する HTTPS URL を列挙する。コピー時に候補を再確認し、選んだ権限の接続文字列を操作元のクリップボードに渡す。接続テストは対象端末から行い、WebSocket の `session.ready` で終了する。ローカル Windows の `This PC` では受信規則の差分がある場合に既存の管理者プロセスで適用し、常駐方式の変更時も対象の実行ファイルを切り替える。 | `internal/settings/invite.go`、`internal/winservice/firewall_windows.go`、`internal/winservice/firewall.ps1`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
 | この PC の常駐方式 | General で現在の方式と稼働状態を表示し、Windows 版のローカル操作でのみ[実行主体を切り替える](#background-operation)。トレイと Mini mode の開閉・終了項目を同期する。Desktop Widget で表示の有無を設定し、ウィジェットで選んだ表示内容と最前面の固定状態、位置、サイズを保存する | `frontend/src/usecases/configure-hub/BackgroundOperation.tsx`、`frontend/src/features/application/queries.ts`、`frontend/src/usecases/desktop-widget/DesktopWidget.tsx`、`internal/desktop/service.go`、`main.go`、`background_windows.go`、`internal/winservice/` |
 | サービスへの保存依頼 | デスクトップで検証・暗号化した内容を渡し、サービスが既存のリモート編集と直列化して設定ファイルを置き換える | `background_pipe_windows.go`、`internal/settings/commit.go`、`internal/settings/service.go` |
-| 設定区画 | USB Display の上部に無操作消灯のスイッチと分数、接続状態と表示先を置き、全幅の Preview の下に機種別の Style と Content を並べる。表示先とスタイルを手動選択でき、不適合なスタイルは既定へ補正する。サービス表示の操作は[対象シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)に従う。USB Display の配置と保存動作は[表示と離席の設定を編集する](../usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)に従う。DisplayEditor は SettingsDraft の保存処理、実機画像と利用枠の購読、スタイルカタログを使用する。取得元と接続先の入力は`Connection`画面で保存まで保持し、`Save`で保存する。上流へ送信するときに接続先を入力する。保存済みトークンは設定の有無だけを示す。招待時は保存済みの送信先または自端末の Hub を選び、送信のみか表示も許可するかを指定する | `frontend/src/usecases/configure-hub/ConfigureHub.tsx`、`frontend/src/usecases/configure-hub/SettingsDraft.tsx`、`frontend/src/usecases/show-usage/UsagePreview.tsx`、`frontend/src/usecases/configure-hub/DisplayEditor.tsx`、`frontend/src/usecases/browse-styles/StyleList.tsx`、`frontend/src/routes/index.tsx`、`frontend/src/routes/desktop-widget.tsx`、`frontend/src/routes/notifications.tsx`、`frontend/src/routes/general.tsx`、`frontend/src/app/Shell.tsx` |
-| 接続図 | `GetConnection` が利用量と通信結果から接続図用の端末一覧を作る。各端末と Hub の当日・当月・全期間のトークン合計を渡し、画面で選択した期間の値を各役割と中継経路の集計に使う。上流の購読とは別に手元の Hub と収集結果も取得し、同じ端末が両方にある場合は手元の値を使う。端末と Hub の対応は配信された識別子で照合し、`via` の順に中継経路を復元する。編集結果は保存まで図にだけ反映する | `internal/analytics/service.go`、`internal/usage/connection.go`、`frontend/src/usecases/configure-hub/connectionGraph.ts`、`frontend/src/usecases/configure-hub/NetworkMap.tsx`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
+| 設定区画 | USB Display の上部に無操作消灯のスイッチと分数、接続状態と表示先を置き、全幅の Preview の下に機種別の Style と Content を並べる。表示先とスタイルを手動選択でき、不適合なスタイルは既定へ補正する。サービス表示の操作は[対象シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md)に従う。USB Display の配置と保存動作は[表示と離席の設定を編集する](../usecases/設定を編集する/scenarios/表示と離席の設定を編集する.md)に従う。DisplayEditor は SettingsDraft の保存処理、実機画像と利用枠の購読、スタイルカタログを使用する。[Connection](#connection) は全ノードで同じ設定パネルを使い、通常操作の即時反映、切断確認、複数項目の欄内保存を区別する | `frontend/src/usecases/configure-hub/ConfigureHub.tsx`、`frontend/src/usecases/configure-hub/SettingsDraft.tsx`、`frontend/src/usecases/show-usage/UsagePreview.tsx`、`frontend/src/usecases/configure-hub/DisplayEditor.tsx`、`frontend/src/usecases/browse-styles/StyleList.tsx`、`frontend/src/routes/index.tsx`、`frontend/src/routes/desktop-widget.tsx`、`frontend/src/routes/notifications.tsx`、`frontend/src/routes/general.tsx`、`frontend/src/app/Shell.tsx` |
+| 接続図 | `GetConnection` が利用量と通信結果から接続図用の端末一覧を作る。各端末と Hub の当日・当月・全期間のトークン合計を渡し、画面で選択した期間の値を各役割と中継経路の集計に使う。上流の購読とは別に手元の Hub と収集結果も取得し、同じ端末が両方にある場合は手元の値を使う。端末と Hub の対応は配信された識別子で照合し、`via` の順に中継経路を復元する。図には確定済みの構成と通信状態だけを描く。ノード選択時は図の位置・倍率・表示領域を保ち、右パネルを選択端末自身の設定に切り替える | `internal/analytics/service.go`、`internal/usage/connection.go`、`frontend/src/usecases/configure-hub/connectionGraph.ts`、`frontend/src/usecases/configure-hub/NetworkMap.tsx`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
 | 機能アクセス | 本体の設定サービスを呼び出し、取得結果と保存結果を画面へ反映する。外部スタイルの追加・削除の確定通知で候補を再取得し、Style を開かなくても追加スタイルを復元する | `frontend/src/features/settings/queries.ts` |
-| 設定サービス | 取得元、表示先、スタイル、表示設定、端末の役割と送信・表示設定、デスクトップウィジェット設定、通知ルール設定を検証し、1操作を1回のファイル置き換えで確定する。秘密トークンは DPAPI で暗号化し、画面へは設定有無だけを返す。取得元・接続設定・ロール設定の変更をそれぞれのランナーへ通知し、表示設定の変更では取得を止めない | `internal/settings/service.go`、`internal/settings/roles.go`、`internal/settings/dpapi_windows.go` |
-| 取得元切替 | 保存済みの取得元を読み、従前の取得処理を停止して選択した取得処理を起動する。自端末の収集結果、内蔵 Hub の集計、上流 Hub の受信結果のうち指定された値を表示する。表示がオフのときも有効な収集・受信・転送は継続する | `main.go`、`internal/localusage/reader.go`、`internal/hub/receiver.go` |
+| 設定サービス | 取得元、表示先、スタイル、表示設定、端末の役割と送信・表示設定、デスクトップウィジェット設定、通知ルール設定を検証し、対象端末で1操作分の変更を1回のファイル置換で確定する。Desktop は URL とトークンを DPAPI で暗号化する。画面にはトークンの設定状態だけを返す。取得元・接続設定・ロール設定の変更をそれぞれのランナーへ通知し、表示設定の変更では取得を止めない | `internal/settings/service.go`、`internal/settings/roles.go`、`internal/settings/dpapi_windows.go` |
+| 取得元切替 | 保存済みの取得元を読み、変更のあった処理を切り替える。上流接続の条件が同じなら WebSocket を維持する。自端末の収集結果、内蔵 Hub の集計、上流 Hub の受信結果のうち指定された値を表示する。表示がオフのときも有効な収集・受信・転送は継続する | `main.go`、`internal/localusage/reader.go`、`internal/hub/receiver.go` |
 | TURZX 列挙 | 対応する接続機器を列挙し、機器の識別子と識別できる表示名を返す。機種の判別は通信方式、対応寸法、既定スタイルの選択に使う。未接続の明示選択は保持する | `internal/turzx/devices.go`、`internal/turzx/devices_windows.go` |
-| リモート設定中継 | 上位 Hub との WebSocket 管理経路上で、各端末の接続 ID・種別・`allowRemoteConfig` の有無を伝え、管理権限のある操作元からの設定取得（`config.get`）と保存（`config.set`）を最上位 Hub・中継 Hub 経由で対象端末の接続セッション（`instance`）へ中継し、応答（`config.result`）を返す。各端末は許可とセッション一致を検証して自身の設定ファイルだけを更新し、実行中の処理へ反映する | `internal/fleet/config.go`、`internal/fleet/link.go`、`internal/fleet/manager.go`、`internal/fleet/service.go`、`internal/settings/remote.go`、`internal/agentconfig/save.go`、`main.go`、`cmd/token-dashboard-agent/main.go`、`frontend/src/features/remote-config/queries.ts` |
+| リモート設定中継 | [認証済みの WebSocket](UCP-4.md) で端末 ID、種別、対応状況、接続識別子（`instance`）を共有する。最上位 Hub と中継 Hub が要求を対象セッションへ転送し、`config.result` を要求元へ返す。対象端末は自身の ID とセッションを照合する | `internal/fleet/config.go`、`internal/fleet/link.go`、`internal/fleet/manager.go`、`internal/fleet/service.go`、`internal/settings/remote.go`、`internal/agentconfig/save.go`、`main.go`、`cmd/token-dashboard-agent/main.go`、`frontend/src/features/remote-config/queries.ts` |
 
 ```mermaid
 sequenceDiagram
@@ -30,20 +30,19 @@ sequenceDiagram
   S->>T: 接続中の機器を列挙
   T-->>S: 識別子と表示名
   S-->>UI: 取得元、接続先 URL、トークンの設定有無、表示先の選択と選択肢
-  User->>UI: Connection 画面で Collector と Display だけを有効にして Save
-  UI->>Q: 保存
-  Q->>S: Save
-  S->>S: 検証、設定ファイルの置き換え
-  S-->>A: 取得元の再評価を通知
-  S-->>UI: 保存後の設定
-  A->>S: 保存済みの取得元を読む
-  S-->>A: Local
-  A->>A: 従前の取得を止め、ローカル取得を開始
+  User->>UI: This PC の Collect limits を切り替える
+  UI->>Q: 変更した値だけを直ちに送る
+  Q->>S: 保存要求
+  S->>S: 入力を検証して設定ファイルを置換
+  S->>A: 収集設定の再評価を通知
+  A->>A: 利用枠の取得を切り替える
+  S-->>Q: 確定した設定
+  Q-->>UI: 完了通知を出さず設定と図を更新
 ```
 
-- 整合性: 状態更新の主体は設定サービス / 結果確定点は設定ファイルの置き換えの成功 / 障害時は既存の設定ファイルと画面上の入力を保持し、保存しなかったことを示す。表示設定の保存に失敗した場合は画像、ページ、巡回期限も変更しない / 境界は、同時に届いた保存要求を1件ずつ処理すること。
+設定サービスは保存要求を直列に処理し、一時ファイルの置換成功で確定する。保存に失敗したら元のファイルを保持し、エラーを表示する。表示設定の失敗時は画像、ページ、巡回期限も変えない。
 
-設定に依存する処理への反映: 取得元または接続設定の保存後に取得処理を切り替える。表示設定は保存の成功を通知して描画と送信へ反映し、設定の世代が異なる画像を変更後の表示先へ送らない。不適合なスタイルの自動補正は[表示シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md#表示先と向き)に従う。補正できない場合は保存済み設定とプレビューを保持し、USB送信を止める。保存形式は[データ設計](data.md)で管理する。
+取得元または接続設定の保存後は、変更の影響を受ける処理だけを切り替える。表示設定の保存後は描画と送信の処理へ変更を通知し、設定の世代が異なる画像を変更後の表示先へ送らない。不適合なスタイルの自動補正は[表示シナリオ](../usecases/利用状況をUSBディスプレイに表示する/scenarios/3.5インチでサービスごとの利用枠を順番に表示する.md#表示先と向き)に従う。補正できない場合は保存済み設定とプレビューを保持し、USB送信を止める。保存形式は[データ設計](data.md)で管理する。
 
 表示候補の導出と補正: `internal/turzx/profiles.go`で機器識別子を対応描画寸法と通信方式に解決する。設定サービスは保存した表示先、またはAutomaticの最初の機器を同じ規則で解決し、`Profile.Supports`による寸法の完全一致から`View.compatibleThemeIDs`を導出する。`View.themes`には全メタデータを返す。`internal/settings/compatibility.go`で既定スタイルへの補正を共用し、設定取得・描画設定取得でも必要な補正を保存してから返す。保存要求ではOutputと補正をまとめて確定する。補正不要なら保存や巡回状態を変更しない。公開APIと保存項目は増やさない。
 
@@ -53,7 +52,73 @@ sequenceDiagram
 
 3.5インチの更新方式は、既存の表示設定保存で`presentation.blankOnUpdate`を保存し、同じ設定世代の送信処理へ渡す。切り替えによってページや巡回期限をリセットしない。
 
-リモート設定変更の境界と障害時動作: 状態更新の主体は対象端末自身の設定サービス（デスクトップは `settings.Service`、Agent は設定ファイル更新＋ランナー再評価）、結果確定点は対象端末における設定ファイルの一時ファイル置換成功とする。Hub には設定の複製を保存しない。取得・保存の要求は15秒でタイムアウトとし、通信断・タイムアウト・セッション不一致・権限不足・検証失敗時は対象端末の設定ファイルと稼働状態を変えず、操作元の入力を保持してエラーを返す。秘密トークンは取得応答に含めず、空欄送信時は対象端末側の保存値を保持する。
+<a id="connection"></a>
+## Connection の設定と中継
+
+`This PC`、配下端末、中継・直結・最上位 Hub のいずれも、選択直後から[共通の順序](../usecases/利用状況の取得元と表示先を設定する/scenarios/全Deviceの接続構成を確認する.md)で設定を表示する。上流 Hub 専用のタブやリモート更新の設定区画は設けない。ほかの端末では `Back to this PC` を表示し、オフライン・非対応版・ID 重複なら編集欄の代わりに理由を示す。`Display` と `Display source` は Desktop に、`Windows Firewall` はローカル Windows の `This PC` に限る。
+
+| 操作 | 保存要求の送信時点と範囲 |
+| --- | --- |
+| スイッチ・選択 | 切断確認が必要な場合を除き、ロール、`Collect limits`、表示元、ファイアウォールのプロファイルを操作時に送る。`Hub` の初回起動時は既定の待ち受けアドレスと生成したトークンも保存する |
+| `Node name`・`Hub name` | `Enter` またはフォーカス移動（`onBlur`）で値が変わっていれば送る |
+| `Usage upload` の開始 | 保存済み URL と送信用トークンがあれば即時再開する。未設定なら入力を待つ。`+ Connect to a Hub` の `Connect` で接続文字列の設定を直ちに保存し、通信を開始する |
+| 切断・停止 | [切断条件](../usecases/利用状況の取得元と表示先を設定する/README.md#共通の受け入れ条件)に従い、送信停止・親接続断は `Disconnect`、稼働中の Hub 停止は `Stop Hub` の確定時に送る。リモート再接続ができなくなる場合はモーダルで警告する。取り消し時は送らない |
+| `Connection details` | `Hub URL`・`Send token`・Desktop の `Read token` を欄内の `Save` で一括検証・保存し、上流へ再接続する |
+| Hub の待ち受け・認証 | `Listen address`・`Hub ingest token`・`Hub read token` を欄内の `Save` でまとめて検証・保存し、Hub を再起動する |
+
+`Save`・`Cancel` は編集中のフォーム内だけに置く。`Cancel` でその欄を編集前に戻す。別の欄や端末の入力を保存要求に含めない。保存中は重複操作を防ぎ、成功通知は出さない。失敗時はスイッチ・選択を元に戻し、検証エラーになったテキストやフォームは入力とエラーを保持する。
+
+```mermaid
+sequenceDiagram
+  participant UI as 設定パネル
+  participant App as 操作元の本体
+  participant Hub as Hub 中継
+  participant Node as 対象端末
+  UI->>App: 他端末を選択
+  App->>Hub: config.get
+  Hub->>Node: 設定取得
+  Node-->>Hub: 現在設定・トークン設定状態・招待候補
+  Hub-->>App: config.result
+  App-->>UI: 秘密値を除いた設定と候補
+  alt 設定変更を確定
+    alt 通常の切り替え・名前の確定・Connect
+      UI->>App: 変更を直ちに送信
+    else 接続または待ち受けの停止
+      UI->>App: Disconnect または Stop Hub で確定した変更
+    else 接続詳細または待ち受け・認証の手入力
+      UI->>App: 欄内の Save で確定した項目一式
+    end
+    App->>Hub: config.set
+    Hub->>Node: 変更を転送
+    Node->>Node: 検証・ファイル置換
+    Node-->>Hub: 保存結果
+    Hub-->>App: config.result
+    Node->>Node: 変更したロールを再構成
+    App-->>UI: 確定した設定を反映
+  else Copy connection string
+    UI->>App: 接続先と権限
+    App->>Hub: config.invite
+    Hub->>Node: 招待の発行
+    Node-->>Hub: 接続文字列
+    Hub-->>App: config.result
+    App->>App: クリップボードへ直接書き込む
+    App-->>UI: コピーの成否だけを返す
+  else Test connection
+    UI->>App: テスト対象の接続設定
+    App->>Hub: config.test
+    Hub->>Node: 接続テスト
+    Node->>Node: 自身のネットワークから到達性と権限を検証
+    Node-->>Hub: テスト結果
+    Hub-->>App: config.result
+    App-->>UI: 接続結果を表示
+  end
+```
+
+`config.invite` の接続文字列は WebView やログに渡さない。`config.test` では設定を保存せず、利用量も送信しない。いずれも[招待・接続テストの条件](../usecases/利用状況の取得元と表示先を設定する/scenarios/別の端末をこのPCのHubに接続する.md)を使う。
+
+リモート要求の期限は15秒とする。確定前の通信断、期限切れ、セッション不一致、検証・保存失敗の場合、対象端末のファイルと稼働状態を変えず、操作元で入力を保持してエラーを示す。Hub に設定を複製しない。保存後に通信経路を切り替える場合は[応答を先に送る](UCP-4.md)。
+
+Desktop は `settings.Service` で保存する。Agent は `Collector` の有効化前に `tokscale` の配置を検査し、不在なら書き込まない。[agent.json の保存規則](data.md#デーモン設定ファイル)に従って不足する ID・Hub トークンを生成し、環境変数のトークンは `Set (env)` として保持する。保存後はプロセスを再起動せず `Collector`・`Hub`・`Upstream Link` を再構成する。
 
 <a id="background-operation"></a>
 ## Windows の常駐方式の切り替え

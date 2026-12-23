@@ -3,7 +3,6 @@ package agentconfig
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -39,7 +38,7 @@ func TestLoadResolvesEnvOverridesAndValidates(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsMissingTokensWithoutLeaking(t *testing.T) {
+func TestLoadGeneratesMissingTokens(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "agent.json")
 	const partialSecret = "only-ingest-secret-xyz"
@@ -58,12 +57,13 @@ func TestLoadRejectsMissingTokensWithoutLeaking(t *testing.T) {
 	t.Setenv(EnvIngestToken, "")
 	t.Setenv(EnvReadToken, "")
 
-	_, err := Load(cfgPath)
-	if err == nil {
-		t.Fatalf("expected error when readToken is missing")
+	cfg, err := Load(cfgPath)
+	if err != nil || cfg.Hub.ReadToken == "" || cfg.Hub.IngestToken != partialSecret {
+		t.Fatal("missing or replaced token", err)
 	}
-	if strings.Contains(err.Error(), partialSecret) {
-		t.Fatalf("error leaked secret token: %v", err)
+	again, err := Load(cfgPath)
+	if err != nil || again.Hub != cfg.Hub {
+		t.Fatal("token was not persisted", err)
 	}
 }
 
@@ -81,7 +81,7 @@ func TestLoadUpstreamURLNormalizationAndEnvOverride(t *testing.T) {
   },
   "upstream": {
     "enabled": true,
-    "url": "https://hub.example.ts.net:17321///",
+    "url": "https://hub.example.ts.net:17321/",
     "ingestToken": "file-upstream-secret"
   }
 }`

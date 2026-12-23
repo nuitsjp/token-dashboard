@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"token-monitor-turzx/internal/agentconfig"
+	"token-monitor-turzx/internal/hubinvite"
 	"token-monitor-turzx/internal/hubstore"
 )
 
@@ -48,7 +49,7 @@ func showStatus(path string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Status       Running\nHub ID       %s\n", target.ID)
 
-	urls, serveErr := serveURLs(addr)
+	urls, serveErr := hubinvite.ServeURLs(addr)
 	if len(urls) == 0 {
 		urls = directURLs(addr)
 	}

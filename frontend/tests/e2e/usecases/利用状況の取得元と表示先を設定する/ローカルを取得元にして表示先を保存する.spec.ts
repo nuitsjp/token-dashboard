@@ -45,7 +45,10 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await open('Connection');
       await expect(page.getByRole('heading', { name: 'Connection settings' })).toBeVisible();
       await expect(source).toHaveAttribute('aria-checked', 'true');
-      await expect(page.getByRole('switch', { name: 'Collector', exact: true })).toBeVisible();
+      await expect(page.getByRole('switch', { name: 'Collect limits' })).toBeChecked();
+      await expect(page.getByRole('switch', { name: 'Display', exact: true })).toBeChecked();
+      await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+      await expect(page.getByText('Saved.')).toHaveCount(0);
       await expect(page.getByRole('switch', { name: 'Usage upload', exact: true })).toBeVisible();
       await open('Display');
       await device.click();
@@ -59,10 +62,13 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await open('Display');
       await page.getByRole('button', { name: 'Bars', exact: true }).click();
       await open('Connection');
-      await source.check();
-      await expect(source).toHaveAttribute('aria-checked', 'true');
-      await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
+      const roles = () => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).roles;
+      await page.getByLabel('Node name').fill('Local-PC');
+      await page.getByLabel('Node name').press('Enter');
+      await expect.poll(() => roles()?.nodeName).toBe('Local-PC');
+      await page.getByRole('switch', { name: 'Collect limits' }).click();
+      await expect.poll(() => roles().collectLimits).toBe(false);
+      await expect(page.getByText('Saved.')).toHaveCount(0);
       const saved = JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8'));
       expect(saved.source).toBe('Local');
       expect(saved.connection).toBeUndefined();
@@ -87,6 +93,8 @@ test('Local と表示先を保存し、再起動後もローカルの利用状�
       await page.goto(server.url);
       await open('Connection');
       await expect(source).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByLabel('Node name')).toHaveValue('Local-PC');
+      await expect(page.getByRole('switch', { name: 'Collect limits' })).not.toBeChecked();
       await open('Display');
       await expect(device).toHaveValue(selectedDevice.replace(/ \(Disconnected\)$/, ''));
     });

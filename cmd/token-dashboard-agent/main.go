@@ -11,13 +11,16 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"token-monitor-turzx/internal/agentconfig"
 	"token-monitor-turzx/internal/collector"
+	"token-monitor-turzx/internal/fault"
 	"token-monitor-turzx/internal/fleet"
+	"token-monitor-turzx/internal/hubinvite"
 	"token-monitor-turzx/internal/hubserver"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubupstream"
@@ -84,7 +87,11 @@ func (r *collectorRunner) stopLocked() {
 }
 
 func agentRemoteConfigView(cfg agentconfig.Config) fleet.RemoteConfigView {
-	return fleet.RemoteConfigView{
+	v := fleet.RemoteConfigView{
+		HubIngestTokenSet: cfg.Hub.IngestToken != "", HubReadTokenSet: cfg.Hub.ReadToken != "",
+		HubIngestTokenEnv: os.Getenv(agentconfig.EnvIngestToken) != "", HubReadTokenEnv: os.Getenv(agentconfig.EnvReadToken) != "",
+		UpstreamEnabled: cfg.Upstream.Enabled, UpstreamURL: cfg.Upstream.URL, UpstreamTokenSet: cfg.Upstream.IngestToken != "",
+		UpstreamTokenEnv: os.Getenv(agentconfig.EnvUpstreamIngestToken) != "",
 		Kind:             "agent",
 		NodeID:           cfg.NodeID,
 		HubID:            cfg.HubID,
@@ -92,9 +99,14 @@ func agentRemoteConfigView(cfg agentconfig.Config) fleet.RemoteConfigView {
 		CollectorEnabled: cfg.Collector.Enabled,
 		CollectLimits:    cfg.Collector.ShouldCollectLimits(),
 		HubEnabled:       cfg.Hub.Enabled,
-		HubName:          cfg.NodeName,
+		HubName:          cfg.HubName(),
 		HubListen:        cfg.Hub.Listen,
 	}
+	if cfg.Hub.Enabled {
+		v.CanInviteRead = v.HubReadTokenSet
+		v.InviteAddresses = hubinvite.Addresses(cfg.Hub.Listen)
+	}
+	return v
 }
 
 func main() {
@@ -145,161 +157,203 @@ func run(args []string) error {
 		"nodeId", cfg.NodeID,
 	)
 
-	storeHubID := ""
-	if cfg.Hub.Enabled {
-		storeHubID = cfg.HubID
-	}
-	store, err := hubstore.Open(cfg.DataDir, storeHubID)
-	if err != nil {
-		return err
-	}
-
-	if cfg.NodeName == "" {
-		cfg.NodeName, err = os.Hostname()
-		if err != nil {
-			return fmt.Errorf("device name: %w", err)
-		}
-	}
-	store.SetHost(hubstore.Host{Version: buildVersion,
-		NodeID: cfg.NodeID, NodeName: cfg.NodeName, HubName: cfg.NodeName,
-		CollectorEnabled: cfg.Collector.Enabled,
-	})
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	colRunner := &collectorRunner{store: store, logger: logger}
-	if err := colRunner.start(ctx, cfg); err != nil {
-		return err
-	}
-
-	var cfgMu sync.Mutex
-	currentCfg := cfg
-	var manager *fleet.Manager
-
 	restart := make(chan string, 1)
-	manager = fleet.New(ctx, fleet.Config{
-		NodeID: cfg.NodeID, HubID: storeHubID, Name: cfg.NodeName, Version: buildVersion,
-		Dir: cfg.DataDir, Agent: true, Parent: cfg.Upstream.Enabled,
-		Allow: cfg.AllowRemoteUpdate, AllowConfig: cfg.AllowRemoteConfig,
-		GetConfig: func() (fleet.RemoteConfigView, error) {
-			cfgMu.Lock()
-			snap := currentCfg
-			cfgMu.Unlock()
-			return agentRemoteConfigView(snap), nil
-		},
-		SetConfig: func(req fleet.RemoteConfigSave) (fleet.RemoteConfigView, func(), error) {
-			cfgMu.Lock()
-			defer cfgMu.Unlock()
-			updated, updateErr := agentconfig.UpdateRemote(*configPath, req.NodeName, req.CollectorEnabled, req.CollectLimits)
-			if updateErr != nil {
-				return fleet.RemoteConfigView{}, nil, updateErr
-			}
-			if startErr := colRunner.start(ctx, updated); startErr != nil {
-				return fleet.RemoteConfigView{}, nil, startErr
-			}
-			currentCfg = updated
-			store.SetHost(hubstore.Host{Version: buildVersion,
-				NodeID: updated.NodeID, NodeName: updated.NodeName, HubName: updated.NodeName,
-				CollectorEnabled: updated.Collector.Enabled,
-			})
-			name := updated.NodeName
-			return agentRemoteConfigView(updated), func() {
-				if manager != nil {
-					manager.UpdateSelfName(name)
-				}
-			}, nil
-		},
-		Store: store, Logger: logger, Install: agentUpdater(cfg.DataDir, logger, stop, restart),
-	})
-	var forwarder *hubupstream.Forwarder
-	if cfg.Upstream.Enabled {
-		forwarder, err = hubupstream.New(hubupstream.Config{
-			BaseURL:           cfg.Upstream.URL,
-			Fleet:             manager,
-			UpdateToken:       cfg.Upstream.UpdateToken,
-			AllowRemoteUpdate: cfg.AllowRemoteUpdate,
-			AllowRemoteConfig: cfg.AllowRemoteConfig,
-			IngestToken:       cfg.Upstream.IngestToken,
-			HubID:             storeHubID,
-		}, store, logger)
-		if err != nil {
-			colRunner.stop()
-			return err
-		}
-	}
-
-	var hubSrv *hubserver.Server
-	var ln net.Listener
-	if cfg.Hub.Enabled {
-		hubSrv, err = hubserver.New(hubserver.Config{
-			IngestToken: cfg.Hub.IngestToken,
-			ReadToken:   cfg.Hub.ReadToken,
-			Fleet:       manager, UpdateToken: cfg.Hub.UpdateToken,
-		}, store, logger)
-		if err != nil {
-			colRunner.stop()
-			return err
-		}
-		ln, err = net.Listen("tcp", cfg.Hub.Listen)
-		if err != nil {
-			colRunner.stop()
-			return fmt.Errorf("listen %s: %w", cfg.Hub.Listen, err)
-		}
-	}
-
-	var forwarderDone chan struct{}
-	if forwarder != nil {
-		forwarderDone = make(chan struct{})
-		go func() {
-			defer close(forwarderDone)
-			forwarder.Run(ctx)
-		}()
-	}
-
-	var runErr error
-	if hubSrv != nil {
-		httpSrv := &http.Server{
-			Handler:           hubSrv.Handler(),
-			ReadHeaderTimeout: 10 * time.Second,
-			BaseContext:       func(net.Listener) context.Context { return ctx },
-		}
-		errCh := make(chan error, 1)
-		go func() {
-			logger.Info("hub_listening", "addr", ln.Addr().String(), "hubId", cfg.HubID)
-			if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-				errCh <- serveErr
-				return
-			}
-			errCh <- nil
-		}()
-		select {
-		case serveErr := <-errCh:
-			stop()
-			runErr = serveErr
-		case <-ctx.Done():
-			logger.Info("agent_stopping")
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := httpSrv.Shutdown(shutdownCtx); err != nil {
-				runErr = fmt.Errorf("shutdown http server: %w", err)
-			} else {
-				runErr = <-errCh
-			}
-		}
-	} else {
-		<-ctx.Done()
-		logger.Info("agent_stopping")
-	}
-
-	colRunner.stop()
-	if forwarderDone != nil {
-		<-forwarderDone
-	}
+	err = runRoles(ctx, *configPath, cfg, logger, agentUpdater(cfg.DataDir, logger, stop, restart))
 	select {
 	case exe := <-restart:
 		return restartAgent(exe)
 	default:
-		return runErr
+		return err
+	}
+}
+
+// Check a new port before replacing the file or stopping the live Hub.
+// A change of binding on the same port can overlap our own listener.
+func checkListener(current agentconfig.HubConfig, req fleet.RemoteConfigSave) error {
+	if !req.HubEnabled {
+		return nil
+	}
+	addr := strings.TrimSpace(req.HubListen)
+	if addr == "" {
+		addr = current.Listen
+	}
+	if addr == "" {
+		addr = agentconfig.DefaultListen
+	}
+	if current.Enabled && current.Listen == addr {
+		return nil
+	}
+	_, oldPort, _ := net.SplitHostPort(current.Listen)
+	_, newPort, err := net.SplitHostPort(addr)
+	if err != nil || current.Enabled && oldPort == newPort {
+		return nil // Syntax is validated by UpdateRemote.
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fault.Validation(map[string]string{"hubListen": "The Hub cannot listen on this address."})
+	}
+	return ln.Close()
+}
+
+func runRoles(ctx context.Context, path string, cfg agentconfig.Config, logger *slog.Logger, install func(context.Context, string) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	activeHub := func(c agentconfig.Config) string {
+		if c.Hub.Enabled {
+			return c.HubID
+		}
+		return ""
+	}
+	store, err := hubstore.Open(cfg.DataDir, activeHub(cfg))
+	if err != nil {
+		return err
+	}
+	col := &collectorRunner{store: store, logger: logger}
+	defer col.stop()
+	var mu sync.Mutex
+	current := cfg
+	snapshot := func() agentconfig.Config {
+		mu.Lock()
+		defer mu.Unlock()
+		return current
+	}
+	changes := make(chan agentconfig.Config, 1)
+	manager := fleet.New(ctx, fleet.Config{
+		NodeID: cfg.NodeID, HubID: activeHub(cfg), Name: cfg.NodeName, Version: buildVersion, Dir: cfg.DataDir, Agent: true, Parent: cfg.Upstream.Enabled,
+		Store: store, Logger: logger, Install: install,
+		GetConfig: func() (fleet.RemoteConfigView, error) { return agentRemoteConfigView(snapshot()), nil },
+		Invite: func(address string, display bool) (string, error) {
+			c := snapshot()
+			if !c.Hub.Enabled {
+				return "", fault.New("HUB_UNAVAILABLE", "Hub is disabled.")
+			}
+			return hubinvite.Invite(c.Hub.Listen, address, c.Hub.IngestToken, c.Hub.ReadToken, display)
+		},
+		SetConfig: func(req fleet.RemoteConfigSave) (fleet.RemoteConfigView, func(), error) {
+			// Serialize commits through acknowledgement so an earlier reply can never roll back a later one.
+			mu.Lock()
+			if ctx.Err() != nil {
+				mu.Unlock()
+				return fleet.RemoteConfigView{}, nil, ctx.Err()
+			}
+			if err := checkListener(current.Hub, req); err != nil {
+				mu.Unlock()
+				return fleet.RemoteConfigView{}, nil, err
+			}
+			next, err := agentconfig.UpdateRemote(path, req)
+			if err != nil {
+				mu.Unlock()
+				return fleet.RemoteConfigView{}, nil, err
+			}
+			current = next
+			return agentRemoteConfigView(next), func() {
+				defer mu.Unlock()
+				select {
+				case changes <- next:
+				case <-ctx.Done():
+				}
+			}, nil
+		},
+	})
+	var stopForward, stopServer context.CancelFunc
+	var forward sync.WaitGroup
+	var server *http.Server
+	var served chan error
+	closeServer := func() {
+		if server != nil {
+			stopServer()
+			_ = server.Close()
+			<-served
+			server = nil
+			served = nil
+		}
+	}
+	closeForward := func() {
+		if stopForward != nil {
+			stopForward()
+			forward.Wait()
+			stopForward = nil
+		}
+	}
+	defer closeServer()
+	defer closeForward()
+	startServer := func(cfg agentconfig.Config) error {
+		srv, err := hubserver.New(hubserver.Config{Fleet: manager, IngestToken: cfg.Hub.IngestToken, ReadToken: cfg.Hub.ReadToken}, store, logger)
+		if err != nil {
+			return err
+		}
+		ln, err := net.Listen("tcp", cfg.Hub.Listen)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", cfg.Hub.Listen, err)
+		}
+		serverCtx, stop := context.WithCancel(ctx)
+		stopServer = stop
+		server = &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return serverCtx }}
+		served = make(chan error, 1)
+		logger.Info("hub_listening", "addr", ln.Addr().String(), "hubId", cfg.HubID)
+		go func(s *http.Server, result chan<- error) { result <- s.Serve(ln) }(server, served)
+		return nil
+	}
+	initial := true
+	var prev agentconfig.Config
+	for {
+		hubID := activeHub(cfg)
+		if cfg.Upstream != prev.Upstream || hubID != activeHub(prev) {
+			closeForward()
+		}
+		if cfg.Hub.Enabled != prev.Hub.Enabled || cfg.Hub.Listen != prev.Hub.Listen || cfg.Hub.IngestToken != prev.Hub.IngestToken || cfg.Hub.ReadToken != prev.Hub.ReadToken {
+			closeServer()
+		}
+		store.SetHubID(hubID)
+		store.SetHost(hubstore.Host{Version: buildVersion, NodeID: cfg.NodeID, NodeName: cfg.NodeName, HubName: cfg.HubName(), CollectorEnabled: cfg.Collector.Enabled})
+		manager.UpdateSelf(cfg.NodeID, hubID, cfg.NodeName, cfg.Upstream.Enabled)
+		if cfg.Collector.Enabled && col.cancel == nil || cfg.Collector.Enabled != prev.Collector.Enabled || cfg.Collector.ShouldCollectLimits() != prev.Collector.ShouldCollectLimits() || cfg.NodeName != prev.NodeName {
+			if err := col.start(ctx, cfg); err != nil {
+				if initial {
+					return err
+				}
+				logger.Error("collector_start_failed", "cause", err)
+			}
+		}
+		if cfg.Hub.Enabled && server == nil {
+			if err := startServer(cfg); err != nil {
+				if initial {
+					return err
+				}
+				logger.Error("hub_start_failed", "cause", err)
+			}
+		}
+		if cfg.Upstream.Enabled && stopForward == nil {
+			fwd, err := hubupstream.New(hubupstream.Config{BaseURL: cfg.Upstream.URL, Fleet: manager, IngestToken: cfg.Upstream.IngestToken, HubID: hubID}, store, logger)
+			if err != nil {
+				if initial {
+					return err
+				}
+				logger.Error("upstream_start_failed", "cause", err)
+			} else {
+				parentCtx, stop := context.WithCancel(ctx)
+				stopForward = stop
+				forward.Go(func() { fwd.Run(parentCtx) })
+			}
+		}
+		prev = cfg
+		initial = false
+		select {
+		case <-ctx.Done():
+			logger.Info("agent_stopping")
+			return nil
+		case err := <-served:
+			stopServer()
+			server, served = nil, nil
+			logger.Error("hub_serve_failed", "cause", err)
+			select {
+			case <-ctx.Done():
+				return nil
+			case cfg = <-changes:
+			}
+		case cfg = <-changes:
+		}
 	}
 }

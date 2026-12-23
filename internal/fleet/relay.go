@@ -42,11 +42,14 @@ func (s *Service) refreshInstaller() {
 }
 
 type Request struct {
+	Address, Send, Read                     string
+	Display                                 bool
 	Method, Target, Instance, Version, Plan string
 	Save                                    *RemoteConfigSave
 }
 
 type Reply struct {
+	Value    string
 	Overview Overview
 	Devices  RemoteConfigStatus
 	View     RemoteConfigView
@@ -77,6 +80,8 @@ func Dispatch(ctx context.Context, s *Service, req Request) (reply Reply, err er
 		reply.Devices = s.RemoteConfigStatus()
 	case "get":
 		reply.View, err = s.GetRemoteConfig(ctx, req.Target, req.Instance)
+	case configInviteType, configTestType:
+		reply.Value, err = s.remoteAction(ctx, req)
 	case "save":
 		if req.Save != nil {
 			reply.View, err = s.SaveRemoteConfig(ctx, *req.Save)

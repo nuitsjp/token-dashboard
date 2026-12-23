@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { startServer } from '../../support/server';
-import { version, admin, ingest, read, hash, hashIfPresent, freePort, signedBuilds, startAgent, stopAgent, type Agent } from '../../support/networkUpdate';
+import { version, ingest, read, hash, hashIfPresent, freePort, signedBuilds, startAgent, stopAgent, type Agent } from '../../support/networkUpdate';
 
 test('Connectionで指定したノードだけを更新する', async ({ page }) => {
   test.setTimeout(180_000);
@@ -38,7 +38,7 @@ test('Connectionで指定したノードだけを更新する', async ({ page })
           const iso = new Date().toISOString();
           const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
           peer.send(JSON.stringify({ type: 'device.list', payload: [{ id: 'node:leaf', name: 'Leaf',
-            role: 'Agent', version: '1.9.8', instance: 'leaf-1', supported: true, enabled: true, depth: 0 }] }));
+            role: 'Agent', version: '1.9.8', instance: 'leaf-1', supported: true, depth: 0 }] }));
           peer.send(JSON.stringify({ type: 'usage.push', id: 'seed', payload: { nodes: [{
             schemaVersion: 1, nodeId: 'leaf', nodeName: 'Leaf', version: '1.9.8', updatedAt: iso,
             lastSeenAt: iso, days: { [today]: { tokens: { input: 100 } } },
@@ -55,13 +55,10 @@ test('Connectionで指定したノードだけを更新する', async ({ page })
       await page.getByLabel('Hub URL', { exact: true }).fill(root.url);
       await page.getByLabel('Read token', { exact: true }).fill(read);
       await page.getByLabel('Send token', { exact: true }).fill(ingest);
-      await page.getByText('Remote updates', { exact: true }).click();
-      await page.getByLabel('Upstream update token', { exact: true }).fill(admin);
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByText('Receiving from Hub')).toBeVisible({ timeout: 15_000 });
     });
     await test.step('手順1', async () => {
-      await page.reload();
       await expect(card('relay')).toContainText('v1.9.9', { timeout: 15_000 });
       await expect(card('Leaf')).toContainText('v1.9.8');
       await expect(map.locator('[data-kind="pc"]')).toContainText('v' + version);

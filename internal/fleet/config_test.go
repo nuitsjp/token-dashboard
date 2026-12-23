@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/hubinvite"
 	"token-monitor-turzx/internal/hubwire"
 )
 
@@ -14,34 +15,6 @@ func connectPair(parent, child *Manager, admin bool) (*Link, *Link) {
 	parentLink := parent.Connect(false, admin)
 	childLink := child.Connect(true, admin)
 	return parentLink, childLink
-}
-
-func pumpPacket(t *testing.T, from *Link, to *Link) {
-	t.Helper()
-	select {
-	case <-from.changed:
-		p := from.snapshot()
-		raw, err := json.Marshal(p.payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !to.Handle(hubwire.Message{Type: p.kind, ID: p.id, Payload: raw}) {
-			t.Fatalf("receiver rejected snapshot %s", p.kind)
-		}
-	case p := <-from.out:
-		raw, err := json.Marshal(p.payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !to.Handle(hubwire.Message{Type: p.kind, ID: p.id, Payload: raw}) {
-			t.Fatalf("receiver rejected packet %s", p.kind)
-		}
-		if p.done != nil {
-			p.done()
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for packet")
-	}
 }
 
 func drainAll(t *testing.T, pairs ...[2]*Link) {
@@ -75,11 +48,11 @@ func drainAll(t *testing.T, pairs ...[2]*Link) {
 	}
 }
 
-func TestRemoteConfigRejectsUnauthorizedChild(t *testing.T) {
+func TestRemoteConfigRejectsForgedOrigin(t *testing.T) {
 	root := New(t.Context(), Config{HubID: "top", Dir: t.TempDir(), Version: "1.0.0"})
 	child := root.Connect(false, false)
 	child.Handle(message(t, devicesType, "", []Device{{ID: "node:pc", Instance: "i1", Version: "1.0.0"}}))
-	if !child.Handle(message(t, configGetType, "req-1", configRequest{Target: "node:other", Instance: "o1", Origin: "node:pc"})) {
+	if !child.Handle(message(t, configGetType, "req-1", configRequest{Target: "node:other", Instance: "o1", Origin: "node:forged"})) {
 		t.Fatal("expected message to be handled")
 	}
 	select {
@@ -104,7 +77,10 @@ func TestRemoteConfigMultiHopRelayAndDoneCallback(t *testing.T) {
 	relay := New(ctx, Config{HubID: "relay", Parent: true, Version: "1.0.0", Agent: true})
 	origin := New(ctx, Config{NodeID: "origin", Parent: true, Version: "1.0.0"})
 	target := New(ctx, Config{
-		NodeID: "target", Parent: true, Version: "1.0.0", AllowConfig: true,
+		NodeID: "target", Parent: true, Version: "1.0.0",
+		Invite: func(addr string, display bool) (string, error) {
+			return hubinvite.Invite("target:17321", addr, "send", "read", display)
+		},
 		GetConfig: func() (RemoteConfigView, error) {
 			return RemoteConfigView{NodeName: savedName, CollectorEnabled: true}, nil
 		},
@@ -118,7 +94,7 @@ func TestRemoteConfigMultiHopRelayAndDoneCallback(t *testing.T) {
 
 	rootToRelay, relayToRoot := connectPair(root, relay, true)
 	relayToOrigin, originToRelay := connectPair(relay, origin, true)
-	rootToTarget, targetToRoot := connectPair(root, target, false)
+	rootToTarget, targetToRoot := connectPair(relay, target, false)
 	pairs := [][2]*Link{
 		{rootToRelay, relayToRoot}, {relayToRoot, rootToRelay},
 		{relayToOrigin, originToRelay}, {originToRelay, relayToOrigin},
@@ -139,7 +115,35 @@ func TestRemoteConfigMultiHopRelayAndDoneCallback(t *testing.T) {
 		t.Fatalf("unexpected status: %#v", status)
 	}
 
-	// GET across origin -> relay -> root -> target and back.
+	// Reconnect the target through the same relay as the origin.
+	rootToTarget.Close()
+	targetToRoot.Close()
+	rootToTarget, targetToRoot = connectPair(relay, target, false)
+	pairs[4], pairs[5] = [2]*Link{rootToTarget, targetToRoot}, [2]*Link{targetToRoot, rootToTarget}
+	drainAll(t, pairs...)
+	if targetDev.Instance == target.self.Instance {
+		t.Fatal("expected a new session")
+	}
+	var clipboard string
+	ui := &Service{WriteClipboard: func(s string) bool { clipboard = s; return true }}
+	ui.active.Store(origin)
+	copied := make(chan error, 1)
+	go func() {
+		copied <- ui.CopyRemoteConnectionString(ctx, targetDev.ID, targetDev.Instance, "http://target:17321", true)
+	}()
+	deadline := time.After(2 * time.Second)
+	for len(copied) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("invite timed out")
+		default:
+			drainAll(t, pairs...)
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if err := <-copied; err != nil || clipboard != "td:hub=http%3A%2F%2Ftarget%3A17321&send=send&read=read" {
+		t.Fatal("invite was not copied by the origin", err)
+	}
 	resCh := make(chan struct {
 		v   RemoteConfigView
 		err error
@@ -154,7 +158,7 @@ func TestRemoteConfigMultiHopRelayAndDoneCallback(t *testing.T) {
 	for range 20 {
 		select {
 		case res := <-resCh:
-			if res.err != nil || res.v.NodeName != "Target" {
+			if res.err != nil || res.v.NodeName != "Target" || res.v.Instance != target.self.Instance {
 				t.Fatalf("unexpected get result: %#v, %v", res.v, res.err)
 			}
 			goto doSet
@@ -198,7 +202,7 @@ func TestRemoteConfigCancelsPendingOnDisconnect(t *testing.T) {
 	ctx := t.Context()
 	root := New(ctx, Config{HubID: "top", Dir: t.TempDir(), Version: "1.0.0"})
 	target := root.Connect(false, false)
-	target.Handle(message(t, devicesType, "", []Device{{ID: "node:leaf", Instance: "s1", Version: "1.0.0", ConfigSupported: true, ConfigEnabled: true}}))
+	target.Handle(message(t, devicesType, "", []Device{{ID: "node:leaf", Instance: "s1", Version: "1.0.0", ConfigSupported: true}}))
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -224,10 +228,10 @@ func TestRemoteConfigCancelsPendingOnDisconnect(t *testing.T) {
 	}
 }
 
-func TestRemoteConfigRejectsStaleInstance(t *testing.T) {
+func TestRemoteConfigResolvesStaleInstance(t *testing.T) {
 	ctx := t.Context()
 	m := New(ctx, Config{
-		NodeID: "leaf", Parent: true, Version: "1.0.0", AllowConfig: true,
+		NodeID: "leaf", Parent: true, Version: "1.0.0",
 		GetConfig: func() (RemoteConfigView, error) { return RemoteConfigView{NodeName: "Leaf"}, nil },
 		SetConfig: func(RemoteConfigSave) (RemoteConfigView, func(), error) { return RemoteConfigView{}, nil, nil },
 	})
@@ -238,12 +242,23 @@ func TestRemoteConfigRejectsStaleInstance(t *testing.T) {
 	select {
 	case p := <-parent.out:
 		reply := p.payload.(configReply)
-		if reply.Code != "REMOTE_CONFIG_STALE" {
-			t.Fatalf("expected REMOTE_CONFIG_STALE, got %#v", reply)
+		if reply.View == nil || reply.View.Instance != m.self.Instance {
+			t.Fatalf("expected live session, got %#v", reply)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("missing stale reply")
 	}
 }
 
-var _ = pumpPacket
+func TestRemoteConflict(t *testing.T) {
+	root := New(t.Context(), Config{HubID: "top", Dir: t.TempDir()})
+	for _, instance := range []string{"one", "two"} {
+		l := root.Connect(false, true)
+		l.Handle(message(t, devicesType, "", []Device{{ID: "node:leaf", Instance: instance, ConfigSupported: true}}))
+	}
+	for _, action := range []string{configGetType, configSetType, configTestType, configInviteType} {
+		if _, err := root.exchange(t.Context(), action, configRequest{Target: "node:leaf", Instance: "one"}); err == nil {
+			t.Fatal(action)
+		}
+	}
+}

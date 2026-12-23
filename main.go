@@ -23,7 +23,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-
 	"token-monitor-turzx/internal/analytics"
 	"token-monitor-turzx/internal/appstate"
 	"token-monitor-turzx/internal/collector"
@@ -486,6 +485,8 @@ func run() error {
 		// E2E servers must never write test credentials to the user's clipboard.
 		settingsService.WriteClipboard = func(string) bool { return true }
 	}
+	networkUpdates.WriteClipboard = settingsService.WriteClipboard
+	networkUpdates.OnChange = func() { emit("fleet:changed", nil) }
 	sink := func(display.Frame) {}
 	if !serverMode {
 		go func() {
@@ -512,7 +513,6 @@ func run() error {
 
 	sourceChanged := make(chan struct{}, 1)
 	notifySourceChanged := func() {
-		usageState.InvalidateConnection()
 		select {
 		case sourceChanged <- struct{}{}:
 		default:
@@ -748,6 +748,32 @@ type usageWorker struct {
 // A handover waits for local resources, never for a remote Hub to be online.
 func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 	service, state, logger, changed, dataDir, networkUpdates := w.settings, w.state, w.logger, w.changed, w.dir, w.fleet
+	var manager *fleet.Manager
+	var sharedStore *hubstore.Store
+	var previous hubupstream.Config
+	var previousSource string
+	var previousDisplay bool
+	var stopUpstream context.CancelFunc
+	var upstream sync.WaitGroup
+	stopLink := func() {
+		if stopUpstream != nil {
+			stopUpstream()
+			upstream.Wait()
+			stopUpstream = nil
+		}
+	}
+	defer stopLink()
+	var stopServer context.CancelFunc
+	var listening sync.WaitGroup
+	var endpoint [3]string
+	closeHub := func() {
+		if stopServer != nil {
+			stopServer()
+			listening.Wait()
+			stopServer = nil
+		}
+	}
+	defer closeHub()
 	for {
 		source, err := settings.Source(service)
 		roles, rolesErr := settings.Roles(service)
@@ -760,9 +786,13 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 		var cancel context.CancelFunc
 		var wg sync.WaitGroup
 		if err != nil {
+			stopLink()
+			closeHub()
+			previous = hubupstream.Config{}
+			previousSource = ""
+			state.InvalidateConnection()
 			logger.Warn("usage_source_unavailable", "cause", err)
 		} else {
-			state.SetSource(source)
 			child, stop := context.WithCancel(ctx)
 			cancel = stop
 
@@ -776,7 +806,11 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 				if roles.HubEnabled {
 					storeHubID = roles.HubID
 				}
-				if s, openErr := hubstore.Open(dataDir, storeHubID); openErr != nil {
+				var openErr error
+				if sharedStore == nil {
+					sharedStore, openErr = hubstore.Open(dataDir, storeHubID)
+				}
+				if openErr != nil {
 					startErr = errors.Join(startErr, openErr)
 					logger.Warn("builtin_hub_store_failed", "cause", openErr)
 					if roles.HubEnabled {
@@ -789,7 +823,8 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 						state.CollectResult(false)
 					}
 				} else {
-					store = s
+					store = sharedStore
+					store.SetHubID(storeHubID)
 					displaySource := ""
 					if roles.DisplayEnabled {
 						displaySource = "local"
@@ -825,42 +860,40 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 					link.Receiver = hub.New(state)
 				}
 			}
-			if link.BaseURL != "" && link.BaseURL == roles.UpdateURL {
-				link.UpdateToken = roles.UpstreamUpdateToken
-				link.AllowRemoteUpdate = roles.AllowRemoteUpdate
-				link.AllowRemoteConfig = roles.AllowRemoteConfig
+
+			parent := link.BaseURL != ""
+			changedLink := link.BaseURL != previous.BaseURL || link.IngestToken != previous.IngestToken || link.ReadToken != previous.ReadToken || link.HubID != previous.HubID
+			if changedLink {
+				stopLink()
+				previous = link
 			}
-			manager := fleet.Attach(networkUpdates, child, fleet.Config{
-				NodeID:      roles.NodeID,
-				HubID:       link.HubID,
-				Name:        roles.NodeName,
-				Dir:         dataDir,
-				Parent:      roles.UpstreamEnabled || (roles.DisplayEnabled && source == "Hub"),
-				Allow:       link.AllowRemoteUpdate || (roles.HubEnabled && !roles.UpstreamEnabled && source != "Hub" && roles.AllowRemoteUpdate),
-				AllowConfig: link.AllowRemoteConfig || (roles.HubEnabled && !roles.UpstreamEnabled && source != "Hub" && roles.AllowRemoteConfig),
-				GetConfig: func() (fleet.RemoteConfigView, error) {
-					snap, err := settings.RemoteSnapshot(service)
-					if err != nil {
-						return fleet.RemoteConfigView{}, err
-					}
-					return desktopRemoteConfigView(snap), nil
-				},
-				SetConfig: func(req fleet.RemoteConfigSave) (fleet.RemoteConfigView, func(), error) {
-					snap, notify, err := settings.ApplyRemote(service, desktopRemoteRolesUpdate(req))
-					if err != nil {
-						return fleet.RemoteConfigView{}, nil, err
-					}
-					return desktopRemoteConfigView(snap), notify, nil
-				},
-				Store:  store,
-				Logger: logger,
-			})
+			nextEndpoint := [3]string{roles.HubListen, roles.HubIngestToken, roles.HubReadToken}
+			if store == nil || !roles.HubEnabled || endpoint != nextEndpoint {
+				closeHub()
+			}
+			if changedLink || previousSource != source || previousDisplay != roles.DisplayEnabled {
+				state.ResetSource(source, !changedLink && parent, stopServer != nil)
+				previousSource, previousDisplay = source, roles.DisplayEnabled
+			}
+			if manager == nil {
+				manager = fleet.Attach(networkUpdates, ctx, fleet.Config{
+					NodeID: roles.NodeID, HubID: link.HubID, Name: roles.NodeName, Dir: dataDir, Parent: parent,
+					GetConfig: func() (fleet.RemoteConfigView, error) { return settings.RemoteSnapshot(service) },
+					SetConfig: func(req fleet.RemoteConfigSave) (fleet.RemoteConfigView, func(), error) {
+						return settings.ApplyRemote(service, req)
+					},
+					Invite: func(address string, display bool) (string, error) { return settings.Invite(service, address, display) },
+					Store:  store, Logger: logger,
+				})
+			} else {
+				manager.UpdateSelf(roles.NodeID, link.HubID, roles.NodeName, parent)
+			}
 			link.Fleet = manager
 
 			// 1. Built-in Hub WebSocket server (independent of display source).
-			if store != nil && roles.HubEnabled {
+			if store != nil && roles.HubEnabled && stopServer == nil {
 				if srv, srvErr := hubserver.New(hubserver.Config{
-					Fleet: manager, UpdateToken: roles.HubUpdateToken,
+					Fleet:       manager,
 					IngestToken: roles.HubIngestToken,
 					ReadToken:   roles.HubReadToken,
 				}, store, logger); srvErr != nil {
@@ -873,18 +906,18 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 					logger.Warn("builtin_hub_listen_failed", "cause", listenErr)
 				} else {
 					state.ListenResult(true)
+					serverCtx, cancelServer := context.WithCancel(ctx)
+					stopServer, endpoint = cancelServer, nextEndpoint
 					httpSrv := &http.Server{
 						Handler:           srv.Handler(),
 						ReadHeaderTimeout: 10 * time.Second,
-						BaseContext:       func(net.Listener) context.Context { return child },
+						BaseContext:       func(net.Listener) context.Context { return serverCtx },
 					}
-					wg.Go(func() {
-						go func() {
-							<-child.Done()
-							sCtx, sCancel := context.WithTimeout(context.Background(), 3*time.Second)
-							defer sCancel()
-							_ = httpSrv.Shutdown(sCtx)
-						}()
+					listening.Go(func() {
+						<-serverCtx.Done()
+						_ = httpSrv.Close()
+					})
+					listening.Go(func() {
 						if serveErr := httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 							state.ListenResult(false)
 							logger.Warn("builtin_hub_serve_failed", "cause", serveErr)
@@ -894,7 +927,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 			}
 
 			// 2. Maintain the parent session independently of local Hub clients.
-			if link.BaseURL != "" {
+			if link.BaseURL != "" && stopUpstream == nil {
 				if fwd, fwdErr := hubupstream.New(link, store, logger); fwdErr != nil {
 					startErr = errors.Join(startErr, fwdErr)
 					if link.IngestToken != "" {
@@ -905,7 +938,9 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 					}
 					logger.Warn("upstream_link_init_failed", "cause", fwdErr)
 				} else {
-					wg.Go(func() { fwd.Run(child) })
+					upCtx, cancelUp := context.WithCancel(ctx)
+					stopUpstream = cancelUp
+					upstream.Go(func() { fwd.Run(upCtx) })
 				}
 			}
 
@@ -1072,43 +1107,4 @@ func serverPort() (int, error) {
 		return 0, fmt.Errorf("invalid WAILS_SERVER_PORT")
 	}
 	return 34115, nil
-}
-
-func desktopRemoteConfigView(r settings.RemoteRoles) fleet.RemoteConfigView {
-	return fleet.RemoteConfigView{
-		Kind:              "desktop",
-		NodeID:            r.NodeID,
-		HubID:             r.HubID,
-		NodeName:          r.NodeName,
-		CollectorEnabled:  r.CollectorEnabled,
-		CollectLimits:     r.CollectLimits,
-		HubEnabled:        r.HubEnabled,
-		HubName:           r.HubName,
-		HubListen:         r.HubListen,
-		HubIngestTokenSet: r.HubIngestTokenSet,
-		HubReadTokenSet:   r.HubReadTokenSet,
-		HubUpdateTokenSet: r.HubUpdateTokenSet,
-		UpstreamEnabled:   r.UpstreamEnabled,
-		UpstreamReadSet:   r.UpstreamReadSet,
-		DisplayEnabled:    r.DisplayEnabled,
-		DisplaySource:     r.DisplaySource,
-	}
-}
-
-func desktopRemoteRolesUpdate(req fleet.RemoteConfigSave) settings.RemoteRolesUpdate {
-	return settings.RemoteRolesUpdate{
-		NodeName:            req.NodeName,
-		CollectorEnabled:    req.CollectorEnabled,
-		CollectLimits:       req.CollectLimits,
-		HubEnabled:          req.HubEnabled,
-		HubName:             req.HubName,
-		HubListen:           req.HubListen,
-		HubIngestToken:      req.HubIngestToken,
-		HubReadToken:        req.HubReadToken,
-		HubUpdateToken:      req.HubUpdateToken,
-		ClearHubUpdateToken: req.ClearHubUpdateToken,
-		UpstreamEnabled:     req.UpstreamEnabled,
-		DisplayEnabled:      req.DisplayEnabled,
-		DisplaySource:       req.DisplaySource,
-	}
 }

@@ -5,6 +5,14 @@ import * as Updates from '@bindings/token-monitor-turzx/internal/updates/service
 import * as Fleet from '@bindings/token-monitor-turzx/internal/fleet/service';
 const key = ['updates', 'status'] as const;
 export function useNetworkUpdates(enabled = true) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!enabled) return;
+    const refresh = () => void client.invalidateQueries({ queryKey: ['updates', 'network'] }, { cancelRefetch: false });
+    const offFleet = Events.On('fleet:changed', refresh);
+    const offConnection = Events.On('connection:changed', refresh);
+    return () => { offFleet(); offConnection(); };
+  }, [client, enabled]);
   return useQuery({ enabled, queryKey: ['updates', 'network'], queryFn: () => Fleet.Overview(),
     refetchInterval: query => query.state.data?.job?.running ? 1000 : 4000 });
 }

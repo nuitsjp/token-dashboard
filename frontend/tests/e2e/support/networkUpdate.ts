@@ -12,7 +12,6 @@ const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
 const ext = windows ? '.exe' : '';
 const binary = 'token-dashboard-agent' + ext;
 const version = '2.0.0';
-const admin = 'update-e2e-management';
 const ingest = 'update-e2e-ingest';
 const read = 'update-e2e-read';
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -80,14 +79,14 @@ async function startAgent(work: string, exe: string, name: string, parent?: Agen
   const path = join(dir, binary);
   copyFileSync(exe, path);
   const config = {
-    nodeName: name, hubId: name, dataDir: join(dir, 'data'), allowRemoteUpdate: true,
-    hub: { enabled: true, listen, ingestToken: ingest, readToken: read, updateToken: admin },
+    nodeName: name, hubId: name, dataDir: join(dir, 'data'),
+    hub: { enabled: true, listen, ingestToken: ingest, readToken: read },
     upstream: parent && { enabled: true, url: parent.url, ingestToken: ingest },
   };
   writeFileSync(join(dir, 'agent.json'), JSON.stringify(config), { mode: 0o600 });
   const child = spawn(path, ['--config', 'agent.json'], { cwd: dir, windowsHide: true, stdio: 'ignore', env: { ...process.env,
-    TOKEN_DASHBOARD_INGEST_TOKEN: ingest, TOKEN_DASHBOARD_READ_TOKEN: read, TOKEN_DASHBOARD_UPDATE_TOKEN: admin,
-    TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN: ingest, TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN: '' } });
+    TOKEN_DASHBOARD_INGEST_TOKEN: ingest, TOKEN_DASHBOARD_READ_TOKEN: read,
+    TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN: ingest } });
   const url = 'http://' + listen;
   try {
     await expect.poll(() => fetch(url + '/healthz').then(r => r.ok, () => false), { timeout: 15_000 }).toBe(true);
@@ -107,4 +106,4 @@ function stopAgent(agent: Agent) {
   { env: { ...process.env, TEST_AGENT_EXE: agent.path }, windowsHide: true });
 }
 
-export { version, admin, ingest, read, hash, hashIfPresent, freePort, signedBuilds, startAgent, stopAgent, type Agent };
+export { version, ingest, read, hash, hashIfPresent, freePort, signedBuilds, startAgent, stopAgent, type Agent };

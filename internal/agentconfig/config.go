@@ -2,21 +2,21 @@
 package agentconfig
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
-	"token-monitor-turzx/internal/hubwire"
 	"unicode"
 
+	"token-monitor-turzx/internal/hubinvite"
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/hubwire"
 )
 
 const (
-	EnvUpdateToken         = "TOKEN_DASHBOARD_UPDATE_TOKEN"
-	EnvUpstreamUpdateToken = "TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN"
+	DefaultListen          = "0.0.0.0:17321"
 	EnvIngestToken         = "TOKEN_DASHBOARD_INGEST_TOKEN"
 	EnvReadToken           = "TOKEN_DASHBOARD_READ_TOKEN"
 	EnvUpstreamIngestToken = "TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN"
@@ -24,23 +24,21 @@ const (
 
 // Config represents the JSON configuration file of token-dashboard-agent.
 type Config struct {
-	AllowRemoteUpdate bool            `json:"allowRemoteUpdate"`
-	AllowRemoteConfig bool            `json:"allowRemoteConfig"`
-	HubID             string          `json:"hubId"`
-	NodeID            string          `json:"nodeId"`
-	NodeName          string          `json:"nodeName"`
-	DataDir           string          `json:"dataDir"`
-	Hub               HubConfig       `json:"hub"`
-	Upstream          UpstreamConfig  `json:"upstream"`
-	Collector         CollectorConfig `json:"collector"`
+	HubID     string          `json:"hubId"`
+	NodeID    string          `json:"nodeId"`
+	NodeName  string          `json:"nodeName"`
+	DataDir   string          `json:"dataDir"`
+	Hub       HubConfig       `json:"hub"`
+	Upstream  UpstreamConfig  `json:"upstream"`
+	Collector CollectorConfig `json:"collector"`
 }
 
 // HubConfig controls the Hub WebSocket server role.
 type HubConfig struct {
+	Name        string `json:"name,omitempty"`
 	Enabled     bool   `json:"enabled"`
 	Listen      string `json:"listen"`
 	IngestToken string `json:"ingestToken"`
-	UpdateToken string `json:"updateToken"`
 	ReadToken   string `json:"readToken"`
 }
 
@@ -49,7 +47,6 @@ type UpstreamConfig struct {
 	Enabled     bool   `json:"enabled"`
 	URL         string `json:"url"`
 	IngestToken string `json:"ingestToken"`
-	UpdateToken string `json:"updateToken"`
 }
 
 // CollectorConfig controls local usage collection via tokscale.
@@ -84,7 +81,7 @@ func readFile(path string) (Config, error) {
 	}
 
 	// Enforce 0600 on Unix/Linux when any token is stored directly in the config file.
-	if cfg.Hub.UpdateToken != "" || cfg.Upstream.UpdateToken != "" || cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" || cfg.Upstream.IngestToken != "" {
+	if cfg.Hub.IngestToken != "" || cfg.Hub.ReadToken != "" || cfg.Upstream.IngestToken != "" {
 		if err := checkSecretFilePermissions(info); err != nil {
 			return Config{}, err
 		}
@@ -94,11 +91,8 @@ func readFile(path string) (Config, error) {
 		return Config{}, errors.New("config: dataDir is required")
 	}
 	if cfg.Hub.Enabled {
-		if err := hubstore.ValidateID(cfg.HubID); err != nil {
+		if cfg.HubID != "" && hubstore.ValidateID(cfg.HubID) != nil {
 			return Config{}, errors.New("config: hubId must match ^[a-z0-9][a-z0-9._-]{0,63}$")
-		}
-		if strings.TrimSpace(cfg.Hub.Listen) == "" {
-			return Config{}, errors.New("config: hub.listen is required when hub.enabled is true")
 		}
 	}
 	return cfg, nil
@@ -109,8 +103,8 @@ type HubTarget struct {
 	ID, Listen, DataDir string
 }
 
-// LoadHubTarget also works outside the service's environment. Starting the
-// daemon still requires both tokens; inspecting it never authenticates as it.
+// LoadHubTarget inspects the listener without needing the daemon's environment
+// or generating missing credentials.
 func LoadHubTarget(path string) (HubTarget, error) {
 	cfg, err := readFile(path)
 	if err != nil {
@@ -122,18 +116,12 @@ func LoadHubTarget(path string) (HubTarget, error) {
 	return HubTarget{ID: cfg.HubID, Listen: cfg.Hub.Listen, DataDir: cfg.DataDir}, nil
 }
 
-// Load reads, validates, and resolves environment overrides for the agent config file.
+// effective reads, validates, and resolves environment overrides for the agent config file.
 // Error messages never contain token values.
-func Load(path string) (Config, error) {
+func effective(path string) (Config, error) {
 	cfg, err := readFile(path)
 	if err != nil {
 		return Config{}, err
-	}
-	if v := os.Getenv(EnvUpdateToken); v != "" {
-		cfg.Hub.UpdateToken = v
-	}
-	if v := os.Getenv(EnvUpstreamUpdateToken); v != "" {
-		cfg.Upstream.UpdateToken = v
 	}
 	if v := os.Getenv(EnvIngestToken); v != "" {
 		cfg.Hub.IngestToken = v
@@ -145,62 +133,88 @@ func Load(path string) (Config, error) {
 		cfg.Upstream.IngestToken = v
 	}
 
+	if cfg.NodeName == "" {
+		cfg.NodeName, err = os.Hostname()
+		if err != nil {
+			return Config{}, err
+		}
+	}
+	return cfg, nil
+}
+
+func (c Config) HubName() string {
+	if c.Hub.Name != "" {
+		return c.Hub.Name
+	}
+	return c.NodeName
+}
+
+func (c *Config) defaults() {
+	if c.Collector.Enabled && c.NodeID == "" {
+		c.NodeID = hubwire.NewRoleID()
+	}
+	if !c.Hub.Enabled {
+		return
+	}
+	if c.HubID == "" {
+		c.HubID = hubwire.NewRoleID()
+	}
+	if c.Hub.Listen == "" {
+		c.Hub.Listen = DefaultListen
+	}
+	if c.Hub.IngestToken == "" {
+		c.Hub.IngestToken = rand.Text()
+	}
+	if c.Hub.ReadToken == "" {
+		c.Hub.ReadToken = rand.Text()
+	}
+}
+
+func Load(path string) (Config, error) {
+	cfg, err := effective(path)
+	if err != nil {
+		return Config{}, err
+	}
+	before := cfg
+	cfg.defaults()
 	if err := validate(&cfg); err != nil {
 		return Config{}, err
+	}
+	if cfg.Hub != before.Hub || cfg.NodeID != before.NodeID || cfg.HubID != before.HubID {
+		return persist(path, cfg)
 	}
 	return cfg, nil
 }
 
 func validate(cfg *Config) error {
-	for _, token := range []string{cfg.Hub.UpdateToken, cfg.Upstream.UpdateToken} {
-		if token != "" && (strings.ContainsFunc(token, unicode.IsControl) || strings.TrimSpace(token) != token ||
-			token == cfg.Hub.IngestToken || token == cfg.Hub.ReadToken || token == cfg.Upstream.IngestToken) {
-			return errors.New("config: use a separate update token without control characters")
-		}
-	}
 	if !cfg.Hub.Enabled && !cfg.Collector.Enabled {
-		return errors.New("config: at least one role (hub or collector) must be enabled")
+		cfg.Upstream.Enabled = false
 	}
-	if cfg.Hub.Enabled {
-		if cfg.Hub.IngestToken == "" || cfg.Hub.ReadToken == "" {
-			return errors.New("config: hub.ingestToken and hub.readToken are required when hub.enabled is true")
+	for _, token := range []string{cfg.Hub.IngestToken, cfg.Hub.ReadToken, cfg.Upstream.IngestToken} {
+		if strings.ContainsFunc(token, unicode.IsControl) {
+			return errors.New("config: token contains control characters")
 		}
+	}
+	if cfg.Hub.Enabled && (!hubwire.ValidListenAddress(cfg.Hub.Listen) || hubstore.ValidateID(cfg.HubID) != nil) {
+		return errors.New("config: invalid hub identity or listen address")
 	}
 	if cfg.Collector.Enabled {
-		if err := hubstore.ValidateID(cfg.NodeID); err != nil {
-			return errors.New("config: nodeId must match ^[a-z0-9][a-z0-9._-]{0,63}$")
-		}
-		if !cfg.Hub.Enabled && !cfg.Upstream.Enabled {
-			return errors.New("config: collector requires hub.enabled or upstream.enabled")
+		if hubstore.ValidateID(cfg.NodeID) != nil {
+			return errors.New("config: invalid nodeId")
 		}
 		if cfg.Collector.PollSeconds < 0 || cfg.Collector.LimitsSeconds < 0 {
 			return errors.New("config: collector intervals must be non-negative")
 		}
 	}
 	if cfg.Upstream.Enabled {
-		normalized, err := normalizeUpstreamURL(cfg.Upstream.URL)
-		if err != nil {
-			return err
+		origin, ok := hubinvite.ParseOrigin(cfg.Upstream.URL)
+		if !ok {
+			return errors.New("config: invalid upstream.url")
 		}
-		if (cfg.AllowRemoteUpdate || cfg.AllowRemoteConfig || cfg.Upstream.UpdateToken != "") && !hubwire.SecureURL(normalized) {
-			return errors.New("config: remote updates require HTTPS or loopback")
-		}
-		cfg.Upstream.URL = normalized
+		cfg.Upstream.URL = origin
 		if cfg.Upstream.IngestToken == "" {
 			return errors.New("config: upstream.ingestToken is required when upstream.enabled is true")
 		}
 	}
 	return nil
-}
-
-func normalizeUpstreamURL(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", errors.New("config: upstream.url is required when upstream.enabled is true")
-	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", errors.New("config: upstream.url must be a valid http or https URL")
-	}
-	return strings.TrimRight(trimmed, "/"), nil
 }

@@ -16,11 +16,11 @@
 - **動作環境**: デスクトップアプリは Windows 11（x64）と WebView2 Runtime、TURZX 9.2インチ（USB `1CBE:0092`、WinUSB）または対応3.5インチ USB シリアル機種を対象とします。Headless / Hub デーモンは Linux（x64 / arm64）および Windows（x64 / arm64）を対象とし、GUI ランタイムや USB ドライバーを要求しません。
 - **独自収集（Collector）**: 対象 OS 用の `tokscale` 実行ファイルから日別のトークン内訳（`input`・`output`・`cacheRead`・`cacheWrite`・`reasoning`）、ツール別・モデル別のトークン数と推定コスト、および利用枠を取得します。利用枠ポーリングの有効・無効はノードごとに切り替えられます。
 - **Hub 集約・Nest Hub と保存**: Hub は配下の Collector および下位 Hub から `nodeId` 単位のスナップショットを Push（Bearer 認証）で受信し、日別レコードを保管期限なしで全日数分、ノード別 JSON ファイルとして保存します。端末側で過去ログが消えても保存済みの過去日レコードを維持します。循環経路（`via`）の拒否と、同一アカウント利用枠の最新マージを行います。下流への配信は WebSocket で行い、切断時は1秒から倍（上限60秒）で再接続します。
-- **秘密情報の保護**: 接続先の Hub URL と認証トークン（Ingest 用／Read 用）はログや画面に出力しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows 版のデスクトップとサービスは DPAPI で PC 単位に暗号化し、アクセスを制限した ProgramData 配下に保存します。デーモンでは環境変数または所有者権限の設定ファイルで扱います。
+- **秘密情報の保護**: 認証トークンは画面やログに出力しません。接続先の Hub URL は接続設定で確認でき、ログには記録しません。運用者が `token-dashboard-agent status` を実行したときは、この端末で提供する Hub の URL だけを接続用に表示し、転送先やトークンは出力しません。Windows 版のデスクトップとサービスは DPAPI で PC 単位に暗号化し、アクセスを制限した ProgramData 配下に保存します。デーモンでは環境変数または所有者権限の設定ファイルで扱います。
 - **SYSTEM の画面**: Connection、Notifications、General は外周の余白と角丸をなくし、サイドバー右側の全領域を使います。画面内部の操作に必要な余白は維持します。
 - **Windows 表示と通知**: TURZX 出力（Usage Limits の選択、巡回、スタイル契約、焼き付き防止）、タスクトレイ動的表示・ポップオーバー、必要時のみ WebView2 を保持する常駐ミニウィジェット、分析ダッシュボード画面、および利用枠の閾値低下・リセット回復・コスト超過・ノード途絶の Windows 通知を提供します。
 - **障害の独立**: 収集、上位 Hub への Push、Hub 配信、表示購読、USB 通信の失敗や切断は互いにもう一方を止めず、プロセスも終了しません。上位 Hub への送信失敗時はローカル状態を保持して再試行し、再接続時に未同期分を反映します。
-- **配布と更新**: デスクトップ版は NSIS インストーラー、Agent は Linux・Windows の OS・CPU 別 ZIP を公開し、各配布物の情報に Ed25519 で署名します。Windows の更新通知からこの PC だけ、指定した1台だけ、または最上位 Hub の配下を含む全体を選べます。更新する端末の事前確認、専用の管理権限、各端末の許可と検証が必要です。
+- **配布と更新**: デスクトップ版は NSIS インストーラー、Agent は Linux・Windows の OS・CPU 別 ZIP を公開し、各配布物の情報に Ed25519 で署名します。デスクトップでこの PC だけ、指定した1台だけ、または最上位 Hub の配下を含む全体を選べます。更新対象を事前に確認し、各端末で更新情報の署名と配布物のハッシュを検証してから適用します。
 - **完了の条件**: 受け入れ条件は各シナリオに書きます。`node scripts/run.mjs verify` の合格を完了の条件とし、USB 実機表示や実 Hub 接続は実環境で確認します。
 
 <a id="usecases"></a>
@@ -116,7 +116,7 @@ mise を使う場合は、`mise install` で `mise.toml` の版のツールを�
 | TURZX 実機の列挙 | `$env:TURZX_DEVICE_TEST='1'; go test -count=1 -run TestListConnected -v ./internal/turzx` | 接続中の TURZX を列挙します。未接続ならスキップし、列挙に失敗した場合はエラーを報告します |
 | 文書検査 | `python scripts/doc_check.py .` | NG が0件です |
 | Windows の常駐方式の E2E | `node scripts/run.mjs test:background` | `TokenDashboard` サービスとその配置先がない Windows で実行します。管理者の承認が必要です。専用のアプリ ID と一時データを使い、実際にサービスを登録し、トレイに戻して解除します。外部 CLI の応答はテスト用に固定し、履歴と利用枠を変化させます。サインアウトの代わりにデスクトップアプリを終了し、サービスによる履歴の取り込み、Hub の受信と転送、再接続後の利用枠の照会を検証します。通常の `verify` には含めず、Windows CI の独立したステップで実行します |
-| 全体更新の E2E | `node scripts/run.mjs verify` | 「接続中の端末を確認して全体を更新する」では、一時ディレクトリ内の署名鍵と配布物を使います。利用量の権限だけでは更新できず、対象変更時は再確認を求めます。中継と最上位の Agent が順に更新し、失敗した端末を含む結果を再起動後にも表示します |
+| 全体更新の E2E | `node scripts/run.mjs verify` | 「接続中の端末を確認して全体を更新する」では、一時ディレクトリ内の署名鍵と配布物を使います。送信または読み取りで認証した接続から更新を要求し、対象変更時は再確認を求めます。中継と最上位の Agent が順に更新し、失敗した端末を含む結果を再起動後にも表示します |
 | この PC の更新の E2E | `node scripts/run.mjs test:desktop` | 「起動時に取得した新版で更新して再起動する」の E2E が合格します。v0.1.0 と v0.2.0 のインストーラーを作り、実際にインストールして更新し、最後にアンインストールします。動いている Token Dashboard をすべて止め、インストールしていない状態で、手元で実行します。`verify` には含めません |
 | Styleを追加する E2E | `node scripts/run.mjs test:styles` | Windows上でサーバー版・開発版をビルドし、ネイティブのフォルダー選択、4サンプルと9.2インチ旧形式の取り込み・適用・再起動を検証します。一時データフォルダーと切断済みの機器識別子を使います。動いている Token Dashboard を止めてから実行します。`verify`には含めません |
 | インストーラーの作成 | `node scripts/run.mjs package` | `bin\token-dashboard-<版>-amd64-setup.exe` ができます。版は `build/app.json` の `version` です。リリースの版はタグで決まるため、`build/app.json` の `version` は上げません |
@@ -241,7 +241,7 @@ ONにすると消灯中に差分を転送し、完成後に点灯します。初
 3. `{"type":"usage.push","id":"1","payload":{"nodes":[...]}}` の配列に2ノード分の複数日データと同一アカウントの利用枠を入れて送ります。同じ ID の `usage.result` が `accepted` となり、`<dataDir>/hub/nodes/<nodeId>.json` が生成され、`usage.update` に最新の枠が配信されます。
 4. 当日分を再送しても過去日が維持されること、両トークン不正（HTTP 401）と循環（`cycle`）を拒否すること、再起動後の初回配信で全履歴が復元されることを確認します。Ctrl+C で終了します。
 
-全体更新の設定と操作は [アプリの更新](../README.md#アプリの更新)、通信と確定条件は [UCP-3](design/UCP-3.md) を参照してください。外部の Hub では WebSocket の Upgrade と `Authorization`・`X-Ingest-Authorization`・`X-Update-Authorization` を転送し、リバースプロキシのアクセスログに値を記録しません。
+全体更新の操作は [アプリの更新](../README.md#アプリの更新)、通信と確定条件は [UCP-3](design/UCP-3.md) を参照してください。外部の Hub では WebSocket の Upgrade と `Authorization`・`X-Ingest-Authorization` を転送し、リバースプロキシのアクセスログに値を記録しません。
 
 Nest Hub の階層中継を確認する場合は、上位 Hub（例: `hubId: "home-ubuntu"`, `127.0.0.1:17321`）と、設定に `upstream.enabled: true`・`upstream.url: "http://127.0.0.1:17321"`・環境変数 `TOKEN_DASHBOARD_UPSTREAM_INGEST_TOKEN` を指定した下位 Hub（例: `hubId: "work-hub"`, `127.0.0.1:17322`）を同時に起動します。下位 Hub へ配下ノードを送信すると `via: ["work-hub"]` 付きで上位 Hub へ転送されること、上位 Hub 停止中も下位 Hub の保存と WebSocket 配信が継続して復帰後に未同期分が追いつくこと、上位 Hub 自身の `hubId` を含む `via` は `cycle` で拒否されても後続の正常転送が継続することを確認します。
 

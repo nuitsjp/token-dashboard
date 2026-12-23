@@ -94,7 +94,6 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel(/Read token/).fill('service-e2e-token');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
       await page.getByRole('link', { name: 'USB Display', exact: true }).click();
     });
@@ -408,12 +407,12 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       // Local and Hub keep the same interval across connection saves.
       await page.getByRole('link', { name: 'Connection', exact: true }).click();
       await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click();
       await expect.poll(() => file().source).toBe('Local');
       await expect.poll(() => hub.streams()).toBe(0);
       expect(file().serviceCycleSeconds).toBe(3600);
       await page.getByRole('switch', { name: 'Usage upload', exact: true }).click();
-      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
       await expect.poll(() => file().source).toBe('Hub');
       await expect.poll(() => hub.streams()).toBe(1);
       hub.send('snapshot', stats(21));

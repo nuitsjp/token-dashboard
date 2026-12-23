@@ -6,7 +6,7 @@ import { useExit } from '../../shared/ExitContext';
 import styles from './UpdateApp.module.css';
 
 const labels: Record<string, string> = {
-  ready: 'Will restart', current: 'Up to date', newer: 'Newer version', disabled: 'Not allowed',
+  ready: 'Will restart', current: 'Up to date', newer: 'Newer version',
   offline: 'Offline', unsupported: 'Unsupported', conflict: 'Duplicate ID',
   queued: 'Waiting', updating: 'Updating', updated: 'Updated', failed: 'Update failed',
   unconfirmed: 'Not confirmed', disconnected: 'Disconnected', interrupted: 'Interrupted',

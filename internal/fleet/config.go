@@ -3,11 +3,11 @@ package fleet
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"slices"
 	"time"
 
 	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/hubinvite"
 )
 
 const (
@@ -24,7 +24,7 @@ type RemoteConfigStatus struct {
 }
 
 // RemoteDevice identifies one device in the Hub tree and its remote config state.
-// State is one of: "ready", "offline", "disabled", "unsupported", "denied", "conflict".
+// State is one of: "ready", "offline", "unsupported", "conflict".
 type RemoteDevice struct {
 	ID       string `json:"id"`
 	NodeID   string `json:"nodeId,omitempty"`
@@ -37,47 +37,58 @@ type RemoteDevice struct {
 
 // RemoteConfigView carries non-secret settings fetched from a remote device.
 type RemoteConfigView struct {
+	TargetID          string                 `json:"targetId"`
+	Instance          string                 `json:"instance"`
+	Kind              string                 `json:"kind"`
+	NodeID            string                 `json:"nodeId,omitempty"`
+	HubID             string                 `json:"hubId,omitempty"`
+	NodeName          string                 `json:"nodeName"`
+	CollectorEnabled  bool                   `json:"collectorEnabled"`
+	CollectLimits     bool                   `json:"collectLimits"`
+	HubEnabled        bool                   `json:"hubEnabled"`
+	HubName           string                 `json:"hubName,omitempty"`
+	HubListen         string                 `json:"hubListen,omitempty"`
+	HubIngestTokenSet bool                   `json:"hubIngestTokenSet,omitempty"`
+	HubReadTokenSet   bool                   `json:"hubReadTokenSet,omitempty"`
+	HubIngestTokenEnv bool                   `json:"hubIngestTokenEnv,omitempty"`
+	HubReadTokenEnv   bool                   `json:"hubReadTokenEnv,omitempty"`
+	InviteAddresses   []hubinvite.HubAddress `json:"inviteAddresses,omitempty"`
+	CanInviteRead     bool                   `json:"canInviteRead,omitempty"`
+	UpstreamURL       string                 `json:"upstreamUrl,omitempty"`
+	UpstreamTokenSet  bool                   `json:"upstreamTokenSet,omitempty"`
+	UpstreamTokenEnv  bool                   `json:"upstreamTokenEnv,omitempty"`
+	UpstreamEnabled   bool                   `json:"upstreamEnabled,omitempty"`
+	UpstreamReadSet   bool                   `json:"upstreamReadSet,omitempty"`
+	DisplayEnabled    bool                   `json:"displayEnabled,omitempty"`
+	DisplaySource     string                 `json:"displaySource,omitempty"`
+}
+
+// RemoteConfigSave carries edits to apply to a remote device's own config file.
+// Blank tokens keep existing credentials only for an unchanged destination.
+type RemoteConfigSave struct {
 	TargetID          string `json:"targetId"`
 	Instance          string `json:"instance"`
-	Kind              string `json:"kind"`
-	NodeID            string `json:"nodeId,omitempty"`
-	HubID             string `json:"hubId,omitempty"`
 	NodeName          string `json:"nodeName"`
 	CollectorEnabled  bool   `json:"collectorEnabled"`
 	CollectLimits     bool   `json:"collectLimits"`
 	HubEnabled        bool   `json:"hubEnabled"`
 	HubName           string `json:"hubName,omitempty"`
 	HubListen         string `json:"hubListen,omitempty"`
-	HubIngestTokenSet bool   `json:"hubIngestTokenSet,omitempty"`
-	HubReadTokenSet   bool   `json:"hubReadTokenSet,omitempty"`
-	HubUpdateTokenSet bool   `json:"hubUpdateTokenSet,omitempty"`
+	HubIngestToken    string `json:"hubIngestToken,omitempty"`
+	HubReadToken      string `json:"hubReadToken,omitempty"`
+	UpstreamURL       string `json:"upstreamUrl,omitempty"`
+	UpstreamToken     string `json:"upstreamToken,omitempty"`
+	UpstreamReadToken string `json:"upstreamReadToken,omitempty"`
 	UpstreamEnabled   bool   `json:"upstreamEnabled,omitempty"`
-	UpstreamReadSet   bool   `json:"upstreamReadSet,omitempty"`
 	DisplayEnabled    bool   `json:"displayEnabled,omitempty"`
 	DisplaySource     string `json:"displaySource,omitempty"`
 }
 
-// RemoteConfigSave carries edits to apply to a remote device's own config file.
-// Blank tokens preserve the target device's saved tokens.
-type RemoteConfigSave struct {
-	TargetID            string `json:"targetId"`
-	Instance            string `json:"instance"`
-	NodeName            string `json:"nodeName"`
-	CollectorEnabled    bool   `json:"collectorEnabled"`
-	CollectLimits       bool   `json:"collectLimits"`
-	HubEnabled          bool   `json:"hubEnabled"`
-	HubName             string `json:"hubName,omitempty"`
-	HubListen           string `json:"hubListen,omitempty"`
-	HubIngestToken      string `json:"hubIngestToken,omitempty"`
-	HubReadToken        string `json:"hubReadToken,omitempty"`
-	HubUpdateToken      string `json:"hubUpdateToken,omitempty"`
-	ClearHubUpdateToken bool   `json:"clearHubUpdateToken,omitempty"`
-	UpstreamEnabled     bool   `json:"upstreamEnabled,omitempty"`
-	DisplayEnabled      bool   `json:"displayEnabled,omitempty"`
-	DisplaySource       string `json:"displaySource,omitempty"`
-}
-
 type configRequest struct {
+	Address  string            `json:"address,omitempty"`
+	Display  bool              `json:"display,omitempty"`
+	Send     string            `json:"send,omitempty"`
+	Read     string            `json:"read,omitempty"`
 	Target   string            `json:"target"`
 	Instance string            `json:"instance"`
 	Origin   string            `json:"origin,omitempty"`
@@ -85,6 +96,7 @@ type configRequest struct {
 }
 
 type configReply struct {
+	Value       string            `json:"value,omitempty"`
 	View        *RemoteConfigView `json:"view,omitempty"`
 	Code        string            `json:"code,omitempty"`
 	Message     string            `json:"message,omitempty"`
@@ -92,6 +104,7 @@ type configReply struct {
 }
 
 type pendingConfig struct {
+	replyID string
 	replyTo *Link
 	via     *Link
 	ch      chan configReply
@@ -128,7 +141,7 @@ func (m *Manager) remoteConfigStatus() RemoteConfigStatus {
 	if inv.Root == "" {
 		access := "local"
 		if m.cfg.Parent {
-			access = "denied"
+			access = "unsupported"
 			if m.parent == nil {
 				access = "offline"
 			}
@@ -142,8 +155,6 @@ func (m *Manager) remoteConfigStatus() RemoteConfigStatus {
 			switch {
 			case !d.ConfigSupported:
 				state = "unsupported"
-			case !d.ConfigEnabled:
-				state = "disabled"
 			default:
 				state = "ready"
 			}
@@ -169,26 +180,17 @@ func (m *Manager) remoteConfigStatus() RemoteConfigStatus {
 	return RemoteConfigStatus{Access: "admin", LocalID: m.self.ID, Devices: devices}
 }
 
-// UpdateSelfName updates this device's advertised name in the fleet inventory.
-func (m *Manager) UpdateSelfName(name string) {
-	if name == "" {
-		return
+func (m *Manager) requestConfig(ctx context.Context, kind string, req configRequest) (RemoteConfigView, error) {
+	reply, err := m.exchange(ctx, kind, req)
+	if err != nil {
+		return RemoteConfigView{}, err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.self.Name == name {
-		return
-	}
-	m.self.Name = name
-	if m.parent != nil {
-		m.parent.signal()
-	}
-	m.publish()
+	return reply.asResult()
 }
 
-func (m *Manager) requestConfig(ctx context.Context, kind string, req configRequest) (RemoteConfigView, error) {
-	if req.Target == "" || req.Instance == "" {
-		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_INVALID", "Target device and session are required.")
+func (m *Manager) exchange(ctx context.Context, kind string, req configRequest) (configReply, error) {
+	if req.Target == "" {
+		return configReply{}, fault.New("REMOTE_CONFIG_INVALID", "Target device is required.")
 	}
 	id := rand.Text()
 	ch := make(chan configReply, 1)
@@ -196,23 +198,27 @@ func (m *Manager) requestConfig(ctx context.Context, kind string, req configRequ
 	m.mu.Lock()
 	if m.ctx.Err() != nil {
 		m.mu.Unlock()
-		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The connection is shutting down.")
+		return configReply{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The connection is shutting down.")
 	}
 	if len(m.pendingConfig) >= maxPendingConfig {
 		m.mu.Unlock()
-		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_BUSY", "Too many remote configuration requests are in progress.")
+		return configReply{}, fault.New("REMOTE_CONFIG_BUSY", "Too many remote configuration requests are in progress.")
 	}
 	req.Origin = m.self.ID
 	if !m.cfg.Parent {
 		if m.path == "" {
 			m.mu.Unlock()
-			return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration requires an active Hub connection.")
+			return configReply{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Remote configuration requires an active Hub connection.")
+		}
+		if !m.resolveConfig(&req) {
+			m.mu.Unlock()
+			return configReply{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The device is offline, unsupported or has a duplicate ID.")
 		}
 		if req.Target == m.self.ID {
 			m.mu.Unlock()
 			view, done, err := m.executeLocalConfig(kind, req)
 			if err != nil {
-				return RemoteConfigView{}, err
+				return configReply{}, err
 			}
 			if done != nil {
 				done()
@@ -222,29 +228,25 @@ func (m *Manager) requestConfig(ctx context.Context, kind string, req configRequ
 		targetLink := m.findChildLink(req.Target, req.Instance)
 		if targetLink == nil {
 			m.mu.Unlock()
-			return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The target device is not connected.")
+			return configReply{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The target device is not connected.")
 		}
 		m.pendingConfig[id] = &pendingConfig{via: targetLink, ch: ch}
 		if !targetLink.enqueue(kind, id, req) {
 			delete(m.pendingConfig, id)
 			m.mu.Unlock()
-			return RemoteConfigView{}, fault.New("REMOTE_CONFIG_BUSY", "The target device link is busy.")
+			return configReply{}, fault.New("REMOTE_CONFIG_BUSY", "The target device link is busy.")
 		}
 		m.mu.Unlock()
 	} else {
 		if m.parent == nil {
 			m.mu.Unlock()
-			return RemoteConfigView{}, fault.New("REMOTE_CONFIG_OFFLINE", "Not connected to the Hub.")
-		}
-		if !m.parent.admin {
-			m.mu.Unlock()
-			return RemoteConfigView{}, fault.New("UNAUTHORIZED", "Management access is required to configure remote devices.")
+			return configReply{}, fault.New("REMOTE_CONFIG_OFFLINE", "Not connected to the Hub.")
 		}
 		m.pendingConfig[id] = &pendingConfig{via: m.parent, ch: ch}
 		if !m.parent.enqueue(kind, id, req) {
 			delete(m.pendingConfig, id)
 			m.mu.Unlock()
-			return RemoteConfigView{}, fault.New("REMOTE_CONFIG_BUSY", "The Hub connection is busy.")
+			return configReply{}, fault.New("REMOTE_CONFIG_BUSY", "The Hub connection is busy.")
 		}
 		m.mu.Unlock()
 	}
@@ -259,13 +261,17 @@ func (m *Manager) requestConfig(ctx context.Context, kind string, req configRequ
 	defer timer.Stop()
 	select {
 	case reply := <-ch:
-		return reply.asResult()
+		if reply.Code != "" {
+			_, err := reply.asResult()
+			return configReply{}, err
+		}
+		return reply, nil
 	case <-ctx.Done():
-		return RemoteConfigView{}, fault.Public(ctx.Err())
+		return configReply{}, fault.Public(ctx.Err())
 	case <-m.ctx.Done():
-		return RemoteConfigView{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The connection was closed.")
+		return configReply{}, fault.New("REMOTE_CONFIG_UNAVAILABLE", "The connection was closed.")
 	case <-timer.C:
-		return RemoteConfigView{}, fault.New("TIMEOUT", "The remote device did not respond in time.")
+		return configReply{}, fault.New("TIMEOUT", "The remote device did not respond in time.")
 	}
 }
 
@@ -280,30 +286,36 @@ func (m *Manager) findChildLink(target, instance string) *Link {
 	return nil
 }
 
+// Resolve each hop against the live inventory. Only update jobs pin the reviewed session.
+func (m *Manager) resolveConfig(req *configRequest) bool {
+	d, ok := m.connected()[req.Target]
+	if !ok || d.State != "" || !d.ConfigSupported {
+		return false
+	}
+	req.Instance = d.Instance
+	return true
+}
+
 // routeConfigDown routes a validated management request from parent (or top Hub) toward target.
 // Caller holds m.mu.
 func (m *Manager) routeConfigDown(id, kind string, req configRequest, replyTo *Link) {
 	if replyTo == nil {
 		return
 	}
+	if !m.resolveConfig(&req) {
+		replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_UNAVAILABLE", "The device is offline, unsupported or has a duplicate ID.")))
+		return
+	}
 	if req.Target == m.self.ID {
-		if req.Instance != m.self.Instance {
-			replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_STALE", "This device reconnected. Reload its settings before saving.")))
-			return
-		}
-		if !m.cfg.AllowConfig || m.cfg.GetConfig == nil || m.cfg.SetConfig == nil {
-			replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_DISABLED", "Remote configuration is disabled on this device.")))
-			return
-		}
 		go func() {
-			view, done, err := m.executeLocalConfig(kind, req)
-			var reply configReply
+			reply, done, err := m.executeLocalConfig(kind, req)
 			if err != nil {
 				reply = configErrorReply(err)
-			} else {
-				reply = configReply{View: &view}
 			}
-			if !replyTo.enqueueDone(configResultType, id, reply, done) && done != nil {
+			m.mu.Lock()
+			sent := !replyTo.closed && replyTo.enqueueDone(configResultType, id, reply, done)
+			m.mu.Unlock()
+			if !sent && done != nil {
 				done()
 			}
 		}()
@@ -313,23 +325,20 @@ func (m *Manager) routeConfigDown(id, kind string, req configRequest, replyTo *L
 		replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_BUSY", "Too many remote configuration requests are in progress.")))
 		return
 	}
-	if _, exists := m.pendingConfig[id]; exists {
-		replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_DUPLICATE", "Duplicate remote configuration request.")))
-		return
-	}
 	targetLink := m.findChildLink(req.Target, req.Instance)
 	if targetLink == nil {
 		replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_UNAVAILABLE", "The target device is not connected.")))
 		return
 	}
-	m.pendingConfig[id] = &pendingConfig{replyTo: replyTo, via: targetLink}
-	if !targetLink.enqueue(kind, id, req) {
-		delete(m.pendingConfig, id)
+	downID := rand.Text()
+	m.pendingConfig[downID] = &pendingConfig{replyTo: replyTo, via: targetLink, replyID: id}
+	if !targetLink.enqueue(kind, downID, req) {
+		delete(m.pendingConfig, downID)
 		replyTo.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_BUSY", "The target device link is busy.")))
 	}
 }
 
-// routeConfigUp routes a child admin's request upward to the top Hub, or dispatches
+// routeConfigUp routes a child's request upward to the top Hub, or dispatches
 // it immediately if this process is the top Hub. Caller holds m.mu.
 func (m *Manager) routeConfigUp(id, kind string, req configRequest, child *Link) {
 	if !m.cfg.Parent {
@@ -344,11 +353,11 @@ func (m *Manager) routeConfigUp(id, kind string, req configRequest, child *Link)
 		child.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_DUPLICATE", "Duplicate remote configuration request.")))
 		return
 	}
-	if m.parent == nil || !m.parent.admin {
-		child.enqueue(configResultType, id, configErrorReply(fault.New("UNAUTHORIZED", "Upstream Hub management access is not configured.")))
+	if m.parent == nil {
+		child.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_OFFLINE", "Not connected to the Hub.")))
 		return
 	}
-	m.pendingConfig[id] = &pendingConfig{replyTo: child, via: m.parent}
+	m.pendingConfig[id] = &pendingConfig{replyTo: child, via: m.parent, replyID: id}
 	if !m.parent.enqueue(kind, id, req) {
 		delete(m.pendingConfig, id)
 		child.enqueue(configResultType, id, configErrorReply(fault.New("REMOTE_CONFIG_BUSY", "The upstream Hub link is busy.")))
@@ -371,7 +380,7 @@ func (m *Manager) handleConfigReply(from *Link, id string, reply configReply) {
 		return
 	}
 	if p.replyTo != nil {
-		p.replyTo.enqueue(configResultType, id, reply)
+		p.replyTo.enqueue(configResultType, p.replyID, reply)
 	}
 }
 
@@ -388,7 +397,7 @@ func (m *Manager) cancelPendingFor(closed *Link) {
 				default:
 				}
 			} else if p.replyTo != nil && p.replyTo != closed {
-				p.replyTo.enqueue(configResultType, id, disconnected)
+				p.replyTo.enqueue(configResultType, p.replyID, disconnected)
 			}
 		} else if p.replyTo == closed {
 			delete(m.pendingConfig, id)
@@ -396,51 +405,44 @@ func (m *Manager) cancelPendingFor(closed *Link) {
 	}
 }
 
-func (m *Manager) executeLocalConfig(kind string, req configRequest) (RemoteConfigView, func(), error) {
+func (m *Manager) executeLocalConfig(kind string, req configRequest) (configReply, func(), error) {
 	m.mu.Lock()
-	allow := m.cfg.AllowConfig
-	getFn := m.cfg.GetConfig
-	setFn := m.cfg.SetConfig
-	selfID := m.self.ID
-	selfInstance := m.self.Instance
-	selfKind := m.self.ConfigKind
+	self := m.self
+	valid := req.Target == self.ID && m.resolveConfig(&req)
 	m.mu.Unlock()
-
-	if !allow || getFn == nil || setFn == nil {
-		return RemoteConfigView{}, nil, fault.New("REMOTE_CONFIG_DISABLED", "Remote configuration is disabled on this device.")
+	if !valid {
+		return configReply{}, nil, fault.New("REMOTE_CONFIG_UNAVAILABLE", "Device is unavailable.")
 	}
-	if req.Instance != "" && req.Instance != selfInstance {
-		return RemoteConfigView{}, nil, fault.New("REMOTE_CONFIG_STALE", "This device reconnected. Reload its settings before saving.")
-	}
+	var view RemoteConfigView
+	var err error
+	var done func()
 	switch kind {
 	case configGetType:
-		view, err := getFn()
-		if err != nil {
-			return RemoteConfigView{}, nil, err
-		}
-		view.TargetID = selfID
-		view.Instance = selfInstance
-		if view.Kind == "" {
-			view.Kind = selfKind
-		}
-		return view, nil, nil
+		view, err = m.cfg.GetConfig()
 	case configSetType:
 		if req.Save == nil {
-			return RemoteConfigView{}, nil, fault.New("REMOTE_CONFIG_INVALID", "Configuration payload is required.")
+			return configReply{}, nil, fault.New("REMOTE_CONFIG_INVALID", "Configuration payload is required.")
 		}
-		view, done, err := setFn(*req.Save)
-		if err != nil {
-			return RemoteConfigView{}, nil, err
+		save := *req.Save
+		save.TargetID, save.Instance = self.ID, self.Instance
+		view, done, err = m.cfg.SetConfig(save)
+	case configInviteType:
+		if m.cfg.Invite == nil {
+			return configReply{}, nil, fault.New("HUB_UNAVAILABLE", "Invitations are unavailable.")
 		}
-		view.TargetID = selfID
-		view.Instance = selfInstance
-		if view.Kind == "" {
-			view.Kind = selfKind
-		}
-		return view, done, nil
+		value, err := m.cfg.Invite(req.Address, req.Display)
+		return configReply{Value: value}, nil, err
+	case configTestType:
+		return configReply{Value: hubinvite.TestConnection(req.Address, req.Send, req.Read)}, nil, nil
 	default:
-		return RemoteConfigView{}, nil, fault.New("REMOTE_CONFIG_INVALID", "Unsupported configuration action.")
+		return configReply{}, nil, fault.New("REMOTE_CONFIG_INVALID", "Unsupported configuration action.")
 	}
+	if err != nil {
+		return configReply{}, nil, err
+	}
+	view.TargetID, view.Instance = self.ID, self.Instance
+	if view.Kind == "" {
+		view.Kind = self.ConfigKind
+	}
+	return configReply{View: &view}, done, nil
 }
-
-var _ = errors.New

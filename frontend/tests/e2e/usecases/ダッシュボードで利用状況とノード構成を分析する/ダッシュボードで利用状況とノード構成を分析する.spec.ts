@@ -30,7 +30,6 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await page.getByLabel('Send token', { exact: true }).fill('e2e-ingest');
       await page.getByLabel('Read token').fill('dash-read-token');
       await page.getByRole('button', { name: 'Save' }).click();
-      await expect(page.getByText('Saved.')).toBeVisible();
       await expect.poll(() => hub.streams()).toBe(1);
 
       hub.sendV1('snapshot', {

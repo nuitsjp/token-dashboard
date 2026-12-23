@@ -107,29 +107,25 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
     });
     await test.step('手順6', async () => {
       const before = await map.boundingBox();
-      await map.getByRole('button', { name: 'Edit Hub connection' }).click();
-      await period.getByText('MONTH').click();
-      await expect(page.getByRole('complementary', { name: 'Hub connection' })).toBeVisible();
-      expect(await map.boundingBox()).toEqual(before);
-      await pc.click();
-      await expect(display).toBeChecked();
+      const scale = await zoom.innerText();
+      for (const kind of ['hub', 'device']) {
+        await map.locator('[data-kind="' + kind + '"]').first().getByRole('button', { name: /^Inspect / }).click();
+        const panel = page.getByRole('complementary', { name: 'Remote device' });
+        await expect(panel.getByText('Unsupported', { exact: true })).toBeVisible();
+        if (kind === 'hub') await expect(panel).toContainText('This PC → Usage upload');
+        expect(await map.boundingBox()).toEqual(before);
+        expect(await zoom.innerText()).toBe(scale);
+        await panel.getByRole('button', { name: 'Back to this PC' }).click();
+        await expect(display).toBeChecked();
+      }
     });
     await test.step('受け入れ条件', async () => {
       await display.click();
-      await expect(page.getByText(/Saving will turn off Display/)).toBeVisible();
-      await expect(cards).toHaveCount(2);
-      expect(hub.streams()).toBe(1);
-      await expect(widget.getByText('68%', { exact: true })).toBeVisible();
-      await save.click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(save).toHaveCount(0);
       await expect.poll(hub.streams).toBe(0);
       await expect(cards).toHaveCount(2);
       await expect(page.getByText('Last send succeeded')).toBeVisible();
-      await expect(page.getByText('Display off', { exact: true })).toBeVisible();
-      await map.getByRole('button', { name: 'Edit Hub connection' }).click();
-      await expect(page.getByText(/Display is off on this PC/)).toBeVisible();
-      await expect(page.getByText('Invite another device')).toBeVisible();
-      await page.getByText('Upload only', { exact: true }).click();
-      await page.getByText('Upload & display', { exact: true }).click();
       await expect(page.getByText('Display off', { exact: true })).toBeVisible();
       expect(hub.streams()).toBe(0);
       await expect(widget.getByText('Display off', { exact: true })).toBeVisible();
@@ -146,9 +142,8 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
       await expect(page.getByText(/Display is off on this PC\. In Connection/)).toBeVisible();
       await page.getByRole('link', { name: 'Connection' }).click();
       await expect(display).not.toBeChecked();
-      await zoom.getByRole('button', { name: 'Zoom in' }).click();
       await display.click();
-      await save.click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect.poll(hub.streams).toBe(1);
       snapshot(300);
       await expect(cards).toHaveCount(4);

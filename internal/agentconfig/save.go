@@ -7,38 +7,91 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
+	"token-monitor-turzx/internal/collector"
 	"token-monitor-turzx/internal/fault"
+	"token-monitor-turzx/internal/fleet"
+	"token-monitor-turzx/internal/hubinvite"
+	"token-monitor-turzx/internal/hubwire"
 )
 
-// UpdateRemote validates and updates only nodeName, collector.enabled, and
-// collector.collectLimits in the agent's JSON config file, preserving the
-// existing file structure, permissions (e.g. 0600), and env-only tokens.
-func UpdateRemote(path, nodeName string, collectorEnabled, collectLimits bool) (Config, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return Config{}, fmt.Errorf("stat config file: %w", err)
-	}
-	current, err := Load(path)
+func UpdateRemote(path string, req fleet.RemoteConfigSave) (Config, error) {
+	c, err := effective(path)
 	if err != nil {
 		return Config{}, err
 	}
-	if !current.AllowRemoteConfig {
-		return Config{}, fault.New("REMOTE_CONFIG_DISABLED", "Remote configuration is disabled on this agent.")
-	}
-
 	fields := map[string]string{}
-	trimmedName := strings.TrimSpace(nodeName)
-	if trimmedName == "" {
-		fields["nodeName"] = "Enter a device name."
+	c.NodeName = strings.TrimSpace(req.NodeName)
+	if c.NodeName == "" {
+		c.NodeName, err = os.Hostname()
+		if err != nil {
+			return Config{}, err
+		}
 	}
-	if !current.Hub.Enabled && !collectorEnabled {
-		fields["collectorEnabled"] = "Keep Collector enabled on a Collector-only agent."
+	c.Collector.Enabled = req.CollectorEnabled
+	c.Collector.CollectLimits = &req.CollectLimits
+	if c.Collector.Enabled {
+		if _, err := collector.ResolveTokscale(c.Collector.TokscalePath); err != nil {
+			fields["collectorEnabled"] = "tokscale binary was not found on this agent."
+		}
+	}
+	c.Hub.Enabled = req.HubEnabled
+	c.Hub.Name = strings.TrimSpace(req.HubName)
+	if v := strings.TrimSpace(req.HubListen); v != "" {
+		if !hubwire.ValidListenAddress(v) {
+			fields["hubListen"] = "Enter a valid host:port address."
+		}
+		c.Hub.Listen = v
+	}
+	setToken := func(key, env, input string, dst *string) {
+		if input == "" {
+			return
+		}
+		switch {
+		case os.Getenv(env) != "":
+			fields[key] = "This token is managed by an environment variable."
+		case strings.ContainsFunc(input, unicode.IsControl) || strings.TrimSpace(input) == "":
+			fields[key] = "Enter a token without control characters."
+		default:
+			*dst = strings.TrimSpace(input)
+		}
+	}
+	setToken("hubIngestToken", EnvIngestToken, req.HubIngestToken, &c.Hub.IngestToken)
+	setToken("hubReadToken", EnvReadToken, req.HubReadToken, &c.Hub.ReadToken)
+	c.Upstream.Enabled = req.UpstreamEnabled && (c.Hub.Enabled || c.Collector.Enabled)
+	if c.Upstream.Enabled {
+		origin, ok := hubinvite.ParseOrigin(req.UpstreamURL)
+		if !ok {
+			fields["upstreamUrl"] = "Enter an http:// or https:// URL with a host and an optional port."
+		}
+		previous, _ := hubinvite.ParseOrigin(c.Upstream.URL)
+		c.Upstream.URL = origin
+		if os.Getenv(EnvUpstreamIngestToken) == "" {
+			if previous != origin {
+				c.Upstream.IngestToken = ""
+			}
+			setToken("upstreamToken", EnvUpstreamIngestToken, req.UpstreamToken, &c.Upstream.IngestToken)
+		}
+		if c.Upstream.IngestToken == "" {
+			fields["upstreamToken"] = "Enter the upstream ingest token for this destination."
+		}
 	}
 	if len(fields) > 0 {
 		return Config{}, fault.Validation(fields)
 	}
+	c.defaults()
+	if err := validate(&c); err != nil {
+		return Config{}, fault.New("VALIDATION", err.Error())
+	}
+	return persist(path, c)
+}
 
+func persist(path string, candidate Config) (Config, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Config{}, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config file: %w", err)
@@ -48,25 +101,41 @@ func UpdateRemote(path, nodeName string, collectorEnabled, collectLimits bool) (
 		return Config{}, fault.New("CONFIG_INVALID", "The agent config file could not be parsed.")
 	}
 
-	doc["nodeName"] = trimmedName
-	collectorObj, ok := doc["collector"].(map[string]any)
-	if !ok || collectorObj == nil {
-		collectorObj = map[string]any{}
+	section := func(key string) map[string]any {
+		v, _ := doc[key].(map[string]any)
+		if v == nil {
+			v = map[string]any{}
+			doc[key] = v
+		}
+		return v
 	}
-	collectorObj["enabled"] = collectorEnabled
-	collectorObj["collectLimits"] = collectLimits
-	doc["collector"] = collectorObj
-
-	// Validate the effective config (including env-supplied tokens) before touching disk.
-	candidate := current
-	candidate.NodeName = trimmedName
-	candidate.Collector.Enabled = collectorEnabled
-	cl := collectLimits
-	candidate.Collector.CollectLimits = &cl
-	if err := validate(&candidate); err != nil {
-		return Config{}, fault.New("VALIDATION", err.Error())
+	doc["nodeName"] = candidate.NodeName
+	if candidate.NodeID != "" {
+		doc["nodeId"] = candidate.NodeID
 	}
-
+	if candidate.HubID != "" {
+		doc["hubId"] = candidate.HubID
+	}
+	col, hub, up := section("collector"), section("hub"), section("upstream")
+	col["enabled"], col["collectLimits"] = candidate.Collector.Enabled, candidate.Collector.ShouldCollectLimits()
+	hub["enabled"], hub["name"], hub["listen"] = candidate.Hub.Enabled, candidate.Hub.Name, candidate.Hub.Listen
+	// Never reactivate a previous destination's file token when the override is removed.
+	if old, _ := up["url"].(string); os.Getenv(EnvUpstreamIngestToken) != "" && old != candidate.Upstream.URL {
+		delete(up, "ingestToken")
+	}
+	up["enabled"], up["url"] = candidate.Upstream.Enabled, candidate.Upstream.URL
+	mode := info.Mode().Perm()
+	writeToken := func(obj map[string]any, key, env, value string) {
+		if os.Getenv(env) == "" && value != "" {
+			obj[key] = value
+		}
+		if t, _ := obj[key].(string); t != "" {
+			mode = 0600
+		}
+	}
+	writeToken(hub, "ingestToken", EnvIngestToken, candidate.Hub.IngestToken)
+	writeToken(hub, "readToken", EnvReadToken, candidate.Hub.ReadToken)
+	writeToken(up, "ingestToken", EnvUpstreamIngestToken, candidate.Upstream.IngestToken)
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return Config{}, err
@@ -81,7 +150,7 @@ func UpdateRemote(path, nodeName string, collectorEnabled, collectLimits bool) (
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 
-	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return Config{}, err
 	}

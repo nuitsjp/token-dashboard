@@ -33,14 +33,13 @@ $env:TOKEN_DASHBOARD_READ_TOKEN = (Get-Credential -UserName 'read' -Message 'Hub
 & (Join-Path $install 'token-dashboard-agent.exe') --config (Join-Path $install 'agent.json')
 ```
 
-接続先の URL を各端末に設定します。v2 同士の通信は `/api/v1/ws` の WebSocket 1本です。送信には `X-Ingest-Authorization`、購読には `Authorization` にそれぞれ Bearer トークンを使います。v1 からは最上位 Hub、中継 Hub、各端末の順に実行ファイルを置き換え、設定を維持して再起動してください。
+各端末に Hub の URL を指定します。v2 では送信（`X-Ingest-Authorization`）と購読（`Authorization`）の Bearer 認証に `/api/v1/ws` の WebSocket 1本を使います。v1 から移行する場合は設定を残し、最上位 Hub、中継 Hub、各端末の順で実行ファイルを交換して再起動します。
 
 ## リモート更新
 
-- 他の端末からの更新を許可するときは `agent.json` の最上位に `"allowRemoteUpdate": true` を追加します。既定は無効です。実行ユーザーには実行ファイルのフォルダーへの書き込み権限が必要です。
-- Hub で全体更新の要求を受け付けるときは、利用量のトークンとは別の `TOKEN_DASHBOARD_UPDATE_TOKEN`（または `hub.updateToken`）を設定します。その値を操作する PC の **Connection → This PC → Remote updates → Upstream update token** に設定します。一般端末に管理用トークンを配る必要はありません。
-- 中継 Hub の配下から全体更新を開始する場合、中継 Hub にも上流の管理用トークンを `TOKEN_DASHBOARD_UPSTREAM_UPDATE_TOKEN`（または `upstream.updateToken`）として設定します。親子間では HTTPS の Hub URL を使い、同じマシン上ではループバックも使えます。設定後に Agent を再起動します。
-- 確認された版の署名とアーカイブのサイズ・ハッシュを検証し、実行ファイルだけを置き換えて同じ引数で再起動します。実行ファイルの隣に直前の版を `.td-previous` 付きで残します。設定ファイルやデータ、別途導入した tokscale は更新しません。
+Hub に接続中の Agent は、**Connection** で選択して設定を変更できます。ユーザー環境変数で指定したトークンは **Set (env)** と表示され、設定ファイルには転記されません。
+
+更新する端末と版を確認してください。Agent は更新情報の Ed25519 署名とアーカイブのサイズ・ハッシュを検証してから実行ファイルを交換し、同じ引数で再起動します。タスクの実行ユーザーには実行ファイルの配置フォルダーへの書き込み権限が必要です。旧版は同じフォルダーに `.td-previous` を付けて残し、設定ファイル、データ、`tokscale` は変更しません。
 
 
 ```powershell

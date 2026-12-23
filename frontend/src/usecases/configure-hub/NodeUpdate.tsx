@@ -7,7 +7,7 @@ import styles from './ConnectionFlow.module.css';
 type NodeVersion = Pick<Device, 'id' | 'version' | 'state' | 'instance'> & { plan: string };
 
 const failures: Record<string, string> = {
-  failed: 'The device could not accept or apply the update. Check its update permissions and logs.',
+  failed: 'The device could not accept or apply the update. Check its connection and logs.',
   interrupted: 'The Hub stopped before the update finished.',
   disconnected: 'The device disconnected before the update started.',
   unconfirmed: 'The device did not report the new version within 10 minutes.',

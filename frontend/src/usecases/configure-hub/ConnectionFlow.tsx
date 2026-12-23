@@ -39,24 +39,21 @@ export function ReplayFlow({ map }: { map: RefObject<HTMLDivElement | null> }) {
 export function ConnectionStatus({ draft, data, failed }: {
   draft: Draft; data?: Connection; failed: boolean;
 }) {
-  const { hubEnabled: host, upstreamEnabled: send, collectorEnabled: collect } = draft;
-  const remote = draft.source === 'Hub';
+  const { hubEnabled: host, upstreamEnabled: send, collectorEnabled: collect } = draft.local;
+  const remote = draft.saved.source === 'Hub';
   return <div className={styles.results} role="status">
-    {draft.connectionDirty ? <span>{!draft.displayEnabled && draft.saved.roles?.displayEnabled
-      ? 'Saving will turn off Display. Dashboard and Mini mode will stop showing usage.'
-      : 'Preview only. Save to apply these changes.'}</span>
-      : failed ? <span className={styles.error}>Connection status unavailable</span>
+    {failed ? <span className={styles.error}>Connection status unavailable</span>
       : <>
-        {!draft.displayEnabled && (collect || host) && <span>Display off</span>}
-        {draft.displayEnabled && <Status ok={data?.readOK}
+        {!draft.local.displayEnabled && (collect || host) && <span>Display off</span>}
+        {draft.local.displayEnabled && <Status ok={data?.readOK}
           success={remote ? 'Receiving from Hub' : host ? 'Showing Hub data' : 'Reading this PC'}
           failure={remote || host ? 'Hub read failed' : 'Local read failed'}
           pending={remote ? 'Connecting to Hub' : host ? 'Waiting for devices' : 'Reading usage'} />}
         {host && <Status ok={data?.listenOK} success="Listening" failure="Cannot start Hub" pending="Starting Hub" />}
-        {(send || host || !draft.displayEnabled) && collect &&
+        {(send || host || !draft.local.displayEnabled) && collect &&
           <Status ok={data?.collectOK} success="Collected" failure="Collection failed" pending="Collecting" />}
         {send && <Status ok={data?.sendOK} success="Last send succeeded" failure="Send failed" pending="Waiting to send" />}
-        {!host && !collect && !draft.displayEnabled && <span>No active roles</span>}
+        {!host && !collect && !draft.local.displayEnabled && <span>No active roles</span>}
       </>}
   </div>;
 }
