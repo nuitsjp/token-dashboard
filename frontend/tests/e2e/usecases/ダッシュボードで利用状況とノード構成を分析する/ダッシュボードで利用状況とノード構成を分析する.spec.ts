@@ -64,7 +64,7 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
 
       const node = { schemaVersion: 1, timezone: 'Asia/Tokyo', updatedAt: iso, lastSeenAt: iso };
       hub.sendV1('snapshot', {
-        hubId: 'home-ubuntu',
+        hubId: 'home-ubuntu', host: { nodeName: 'ubuntu', hubName: 'Home Hub' },
         generatedAt: iso,
         nodes: [
           {
@@ -78,7 +78,7 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
             },
           },
           {
-            ...node, nodeId: 'work-win-b', nodeName: 'Work Windows B', via: ['lab', 'work-hub'],
+            ...node, nodeId: 'work-win-b', nodeName: 'Work Windows B', via: ['lab', 'work-hub'], viaHosts: { 'work-hub': { nodeName: 'Work Hub' } },
             burnRate: { tokensPerMin: 800, costUsdPerHour: 1.5, windowMinutes: 15, computedAt: iso },
             days: { [today]: day([['codex', 'gpt-6', usage(40, 5, 55, 3)], ['codex', 'gpt-6-mini', usage(10, 0, 0, 0.5)]]) },
           },
@@ -105,9 +105,9 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await expect(panel('Usage').getByRole('row', { name: /Codex/ })).toContainText('110M');
       await expect(panel('Models')).toContainText('claude-sonnet-5');
       await expect(panel('Devices')).toContainText('Work Windows B');
-      await expect(panel('Hubs')).toContainText('home-ubuntu · Direct');
+      await expect(panel('Hubs')).toContainText('Home Hub · Direct');
       // Two hops still count once, under the last one.
-      await expect(panel('Hubs')).toContainText('work-hub');
+      await expect(panel('Hubs')).toContainText('Work Hub');
       await expect(panel('Hubs')).not.toContainText('lab');
       await expect(panel('Token breakdown')).toContainText('Reasoning');
     });
@@ -146,19 +146,19 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
     });
 
     await test.step('手順3', async () => {
-      await panel('Hubs').getByRole('button', { name: /work-hub/ }).click();
+      await panel('Hubs').getByRole('button', { name: /Work Hub/ }).click();
       await expect(card('All time')).toContainText('$3.50 110M tokens');
       await expect(page.getByLabel('Live status')).toHaveText('800 tokens/min now · 1 of 1 device online');
       await expect(panel('Devices')).not.toContainText('Home Windows A');
       await expect(panel('Models')).not.toContainText('claude-sonnet-5');
-      await panel('Hubs').getByRole('button', { name: /home-ubuntu/ }).click();
+      await panel('Hubs').getByRole('button', { name: /Home Hub/ }).click();
       await expect(card('All time')).toContainText('$10.00 40.0M tokens');
-      await page.getByRole('button', { name: 'Remove Hub home-ubuntu · Direct' }).click();
+      await page.getByRole('button', { name: 'Remove Hub Home Hub · Direct' }).click();
 
       await viewBy('Devices');
       await panel('Usage').getByRole('row', { name: /Work Windows B/ }).click();
       await expect(selected).toContainText('$3.50 110M tokens');
-      await expect(panel('Usage').getByRole('table')).toContainText('via lab → work-hub');
+      await expect(panel('Usage').getByRole('table')).toContainText('via lab → Work Hub');
       await panel('Usage').getByRole('row', { name: /Home Windows A/ }).click();
       await expect(selected).toContainText('$2.00 30.0M tokens');
       await page.getByRole('button', { name: 'Clear', exact: true }).click();

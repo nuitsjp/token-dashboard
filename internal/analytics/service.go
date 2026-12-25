@@ -2,6 +2,7 @@
 package analytics
 
 import (
+	"cmp"
 	"time"
 
 	"token-monitor-turzx/internal/display"
@@ -39,13 +40,14 @@ func (s *Service) GetConnection() usage.Connection {
 // Dashboard is everything the analysis screen shows, from a single generation. The screen
 // filters and regroups History itself. Limits stay in the widget column.
 type Dashboard struct {
-	Pending string              `json:"pending,omitempty"`
-	Source  string              `json:"source"`
-	Ready   bool                `json:"ready"`
-	HubID   string              `json:"hubId"`
-	Periods usage.Periods       `json:"periods"`
-	Devices []usage.NodeSummary `json:"devices"`
-	History *usage.History      `json:"history,omitempty"`
+	Pending  string              `json:"pending,omitempty"`
+	Source   string              `json:"source"`
+	Ready    bool                `json:"ready"`
+	HubID    string              `json:"hubId"`
+	Periods  usage.Periods       `json:"periods"`
+	HubNames map[string]string   `json:"hubNames"`
+	Devices  []usage.NodeSummary `json:"devices"`
+	History  *usage.History      `json:"history,omitempty"`
 }
 
 func (s *Service) GetDashboard() Dashboard {
@@ -57,6 +59,12 @@ func (s *Service) GetDashboard() Dashboard {
 	result.Periods = stats.Periods
 	if d := stats.Details; d != nil {
 		result.HubID, result.Devices, result.History = d.HubID, d.Nodes, d.History()
+	}
+	result.HubNames = make(map[string]string)
+	for id, host := range s.state.Connection().Hubs {
+		if name := cmp.Or(host.HubName, host.NodeName); name != "" {
+			result.HubNames[id] = name
+		}
 	}
 	return result
 }

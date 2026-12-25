@@ -73,7 +73,7 @@ function DashboardData() {
   const rows = useMemo(() => readHistory(data?.history, data?.devices ?? [], root), [data?.history, data?.devices, root]);
   if (data?.ready && !loading && rows.length) return <><ErrorNotice error={error} /><Analysis data={data} rows={rows} root={root} /></>;
   return <div className={styles.dashboard} aria-busy={isPending || loading}>
-    <div className={styles.row}><Title order={2}>Dashboard</Title>{data && <Source root={root} source={data.source} />}</div>
+    <div className={styles.row}><Title order={2}>Dashboard</Title>{data && <Source data={data} />}</div>
     <ErrorNotice error={error} />
     {isPending ? <p role="status" className={styles.empty}>Loading usage…</p>
       : loading ? <LoadingCards data={data} />
@@ -82,7 +82,8 @@ function DashboardData() {
   </div>;
 }
 
-const Source = ({ root, source }: { root: string; source: string }) => <span className={styles.source} title={root}>{root ? 'Hub · ' + root : source}</span>;
+const hubName = (data: Dashboard, id: string) => data.hubNames?.[id] ?? id;
+const Source = ({ data }: { data: Dashboard }) => <span className={styles.source} title={data.hubId}>{data.hubId ? 'Hub · ' + hubName(data, data.hubId) : data.source}</span>;
 
 function Segment<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (value: T) => void }) {
   return <div className={styles.segment} role="group" aria-label={label}>
@@ -116,13 +117,13 @@ function Analysis({ data, rows, root }: { data: Dashboard; rows: Row[]; root: st
 
   function describe(dim: Dim, name: string): Item {
     if (dim === 'tool') return { text: toolName(name), title: name };
-    if (dim === 'hub') return { text: name === root ? root + ' · Direct' : name, title: name };
+    if (dim === 'hub') return { text: hubName(data, name) + (name === root ? ' · Direct' : ''), title: name };
     const node = dim === 'device' ? devices.find(device => device.nodeId === name) : undefined;
     if (!node) return { text: name, title: name };
     const shown = node.nodeName || name, seen = node.lastSeenAt.startsWith('0001-') ? 'Unknown' : new Date(node.lastSeenAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
     return {
       text: devices.some(device => device !== node && device.nodeName === shown) ? shown + ' · ' + name : shown,
-      note: node.via?.length ? 'via ' + node.via.join(' → ') : undefined,
+      note: node.via?.length ? 'via ' + node.via.map(id => hubName(data, id)).join(' → ') : undefined,
       offline: node.status === 'online' ? undefined : node.status + ago(node.lastSeenAt, Date.now()),
       title: [name, node.via?.length ? 'via ' + node.via.join(' → ') : 'Direct', node.status, 'last seen ' + seen].join(' · '),
     };
@@ -152,7 +153,7 @@ function Analysis({ data, rows, root }: { data: Dashboard; rows: Row[]; root: st
   return <div className={styles.dashboard}>
     <div className={styles.row}>
       <Title order={2}>Dashboard</Title>
-      <Source root={root} source={data.source} />
+      <Source data={data} />
       <span className={styles.live + ' ' + styles.push} aria-label="Live status">
         {rates.length > 0 && <><b>{formatTokens(rates.reduce((a, b) => a + b))}</b> tokens/min now · </>}<b>{online.filter(node => node.status === 'online').length} of {online.length}</b> {online.length === 1 ? 'device' : 'devices'} online
       </span>

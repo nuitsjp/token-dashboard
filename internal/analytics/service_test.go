@@ -38,17 +38,18 @@ func TestDashboardSendsAStableHistoryOfEveryDevice(t *testing.T) {
 	if got := api.GetDashboard(); got.Ready || got.History != nil {
 		t.Fatal("waiting for data showed a result")
 	}
-	state.Set(usage.BuildStatsFromHub("root", nodes, hubstore.Limits{}, now))
+	state.SetSource("Hub")
+	state.Set(usage.BuildStatsFromSnapshot(hubstore.StreamSnapshot{HubID: "root", Host: hubstore.Host{HubName: "Home", NodeName: "PC"}, Nodes: nodes}, now))
 	// The next receiver update must not mutate the previous snapshot.
 	nodes[0].Days[date] = hubstore.DailyUsage{}
 	// The desktop receives the records from the background service separately from the stats.
-	sent := state.Publish()
+	sent, connection := state.Publish(), state.Connection()
 	received := usage.NewState()
-	received.Receive(&sent, nil)
+	received.Receive(&sent, &connection)
 	for _, api := range []*Service{api, New(received, nil)} {
 		got := api.GetDashboard()
 		want := [][]float64{{0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}}
-		if got.HubID != "root" || len(got.Devices) != 2 || got.Devices[0].BurnRate.TokensPerMin != 9 ||
+		if got.HubID != "root" || got.HubNames["root"] != "Home" || len(got.Devices) != 2 || got.Devices[0].BurnRate.TokensPerMin != 9 ||
 			!reflect.DeepEqual(got.History.Devices, []string{"a", "b"}) || !reflect.DeepEqual(got.History.Rows, want) {
 			t.Fatalf("unexpected history: %+v", got)
 		}
