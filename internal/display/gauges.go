@@ -146,7 +146,7 @@ type panel struct {
 }
 
 // panels builds one panel per contract: a circle per window group, two windows to a circle, the
-// shorter window outside. Contracts with the smallest remaining percent come first.
+// shorter window outside. Contracts are ordered by compareLowest.
 func panels(limits usage.Limits) []panel {
 	var out []panel
 	for _, p := range limits.Providers {
@@ -191,7 +191,7 @@ func panels(limits usage.Limits) []panel {
 			out = append(out, pn)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b panel) int { return cmp.Compare(a.lowest, b.lowest) })
+	slices.SortStableFunc(out, func(a, b panel) int { return compareLowest(a.lowest, b.lowest) })
 	return out
 }
 

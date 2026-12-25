@@ -115,6 +115,27 @@ func TestServiceTokensKeepMissingZeroAndExactSourceIdentities(t *testing.T) {
 	}
 }
 
+func TestServicePagesPutDepletedContractsLast(t *testing.T) {
+	contract := func(label string, remaining *float64) usage.Provider {
+		return usage.Provider{Provider: "Claude", AccountLabel: label, Windows: []usage.Window{quota("session", "5h", remaining)}}
+	}
+	stats := &usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{
+		contract("depleted", number(0)), contract("unknown", nil), contract("high", number(80)), contract("low", number(10)),
+	}}}
+	config := serviceConfig()
+	for _, layout := range []string{"service-gauges", "service-bars"} {
+		config.Theme.DataLayout = layout
+		pages, _ := ServicePages(stats, time.Now(), config, nil)
+		var got []string
+		for _, page := range pages {
+			got = append(got, page.Plan)
+		}
+		if want := []string{"low", "high", "unknown", "depleted"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s = %v, want %v", layout, got, want)
+		}
+	}
+}
+
 func TestServicePagesDoNotRepeatTokensOrDropOverflow(t *testing.T) {
 	stats := &usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{
 		{Provider: "Claude", AccountLabel: "high", Windows: []usage.Window{quota("session", "Alpha 5h", number(80))}},

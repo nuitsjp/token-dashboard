@@ -1,7 +1,6 @@
 package display
 
 import (
-	"cmp"
 	"fmt"
 	"io/fs"
 	"math"
@@ -186,7 +185,7 @@ func ServicePages(stats *usage.Stats, now time.Time, config Configuration, hidde
 			}
 			return value
 		}
-		slices.SortStableFunc(contracts, func(a, b usage.Provider) int { return cmp.Compare(low(a), low(b)) })
+		slices.SortStableFunc(contracts, func(a, b usage.Provider) int { return compareLowest(low(a), low(b)) })
 		start := len(pages)
 		for _, provider := range contracts {
 			contractBase := base
