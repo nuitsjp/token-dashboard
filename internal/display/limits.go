@@ -15,6 +15,8 @@ type LimitWindow struct {
 	Name             string   `json:"name"`
 	RemainingPercent *float64 `json:"remainingPercent"`
 	Shown            bool     `json:"shown"`
+	// Keep the selected reading's reset time and pace information for widget rendering.
+	reading *usage.Window
 }
 
 // LimitContract groups windows by provider and plan. When the same provider+plan appears with
@@ -60,7 +62,7 @@ func contractsOf(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Pr
 		if label := p.AccountLabel; label != "" && !slices.Contains(c.AccountLabels, label) {
 			c.AccountLabels = append(c.AccountLabels, label)
 		}
-		for _, w := range p.Windows {
+		for i, w := range p.Windows {
 			if !w.ShowMeter {
 				continue
 			}
@@ -69,7 +71,7 @@ func contractsOf(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Pr
 			if name == "" {
 				name = w.Kind
 			}
-			lw := LimitWindow{Key: key, Name: name, RemainingPercent: w.RemainingPercent, Shown: !hidden[key]}
+			lw := LimitWindow{Key: key, Name: name, RemainingPercent: w.RemainingPercent, Shown: !hidden[key], reading: &p.Windows[i]}
 			merged := false
 			for i, existing := range c.Windows {
 				if existing.Name == name {
@@ -99,12 +101,6 @@ func ptrLess(a, b *float64) bool {
 	return *a < *b
 }
 
-// withoutHidden returns stats as if the hidden windows had not been reported. It copies what it
-// changes because the latest stats are shared with the reader.
-func withoutHidden(stats *usage.Stats, hidden map[string]bool) *usage.Stats {
-	return filterWindows(stats, hidden, windowKey)
-}
-
 // The widget selects the named row in a contract, even when a different
 // account supplies the lowest remaining percentage on the next refresh.
 func widgetKey(p usage.Provider, w usage.Window) string {
@@ -116,17 +112,32 @@ func WidgetLimits(stats *usage.Stats, keys []string) ([]LimitContract, usage.Lim
 	for _, key := range keys {
 		hidden[key] = true
 	}
-	return contractsOf(stats, hidden, widgetKey), filterWindows(stats, hidden, widgetKey).Limits
+	contracts := contractsOf(stats, hidden, widgetKey)
+	var visible usage.Limits
+	for _, contract := range contracts {
+		p := usage.Provider{Provider: contract.Provider, PlanLabel: contract.Plan}
+		for _, w := range contract.Windows {
+			if w.Shown {
+				p.Windows = append(p.Windows, *w.reading)
+			}
+		}
+		if len(p.Windows) > 0 {
+			visible.Providers = append(visible.Providers, p)
+		}
+	}
+	return contracts, visible
 }
 
-func filterWindows(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Provider, usage.Window) string) *usage.Stats {
+// withoutHidden returns stats as if the hidden windows had not been reported. It copies what it
+// changes because the latest stats are shared with the reader.
+func withoutHidden(stats *usage.Stats, hidden map[string]bool) *usage.Stats {
 	if stats == nil || len(hidden) == 0 {
 		return stats
 	}
 	out := *stats
 	out.Limits.Providers = nil
 	for _, p := range stats.Limits.Providers {
-		p.Windows = slices.DeleteFunc(slices.Clone(p.Windows), func(w usage.Window) bool { return hidden[keyOf(p, w)] })
+		p.Windows = slices.DeleteFunc(slices.Clone(p.Windows), func(w usage.Window) bool { return hidden[windowKey(p, w)] })
 		out.Limits.Providers = append(out.Limits.Providers, p)
 	}
 	return &out

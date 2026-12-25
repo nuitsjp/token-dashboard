@@ -56,6 +56,39 @@ func TestDashboardSendsAStableHistoryOfEveryDevice(t *testing.T) {
 	}
 }
 
+func TestWidgetShowsOneCardPerContractAndOneRowPerLimit(t *testing.T) {
+	state := usage.NewState()
+	api := New(state, nil)
+	api.WidgetHiddenLimits = func() ([]string, error) {
+		return []string{"Cursor\x1fTeam\x1fCursor Models"}, nil
+	}
+	reset := time.Now().Add(9 * 24 * time.Hour)
+	window := func(label string, percent float64) usage.Window {
+		return usage.Window{Label: label, ShowMeter: true, RemainingPercent: &percent}
+	}
+	lowest := window("Other Models", 0)
+	lowest.ResetsAt = &reset
+	state.Set(&usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{
+		{Provider: "Cursor", PlanLabel: "Team", AccountLabel: "a", Windows: []usage.Window{window("Other Models", 25), window("Cursor Models", 99)}},
+		{Provider: "Cursor", PlanLabel: "Team", AccountLabel: "b", Windows: []usage.Window{lowest, window("Extra", 60)}},
+		{Provider: "Cursor", PlanLabel: "Pro", Windows: []usage.Window{window("Other Models", 50)}},
+		{Provider: "Grok Bot", PlanLabel: "Grok Bot Plan", Windows: []usage.Window{window("Weekly", 100)}},
+		{Provider: "Grok Bot", PlanLabel: "Grok Bot Plan", Windows: []usage.Window{window("Weekly", 100)}},
+	}}})
+	view := api.GetWidget()
+	if len(view.Contracts) != 3 || len(view.Plans) != 3 {
+		t.Fatalf("General has %d contracts, widget has %d cards, want 3 each", len(view.Contracts), len(view.Plans))
+	}
+	team, pro, grok := view.Plans[0], view.Plans[1], view.Plans[2]
+	if team.Plan != "Team" || len(team.Windows) != 2 || team.Windows[0].Label != "Other Models" ||
+		team.Windows[0].PercentText != "0%" || team.Windows[0].ResetText == "—" || team.Windows[1].Label != "Extra" {
+		t.Fatalf("unexpected merged Team limits: %+v", team)
+	}
+	if pro.Plan != "Pro" || len(pro.Windows) != 1 || grok.Provider != "Grok Bot" || len(grok.Windows) != 1 {
+		t.Fatalf("unexpected remaining contracts: %+v", view.Plans[1:])
+	}
+}
+
 func TestWidgetHidesMergedLimitAcrossAccounts(t *testing.T) {
 	state := usage.NewState()
 	api := New(state, nil)
