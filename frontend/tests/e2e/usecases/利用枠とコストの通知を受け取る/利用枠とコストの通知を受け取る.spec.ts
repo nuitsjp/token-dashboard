@@ -58,6 +58,10 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
 
     await test.step('手順1', async () => {
       await page.getByRole('link', { name: 'Notifications' }).click();
+      const offline = page.getByRole('textbox', { name: 'Node offline alert' });
+      const reset = page.getByRole('switch', { name: 'Notify on 100% reset' });
+      await expect(offline).toHaveValue('0 min');
+      await expect(reset).toHaveAttribute('aria-checked', 'false');
       const sound = page.getByRole('switch', { name: 'Notification sound' });
       await expect(sound).toHaveAttribute('aria-checked', 'false');
       await sound.click();
@@ -66,6 +70,11 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
       await costInput.fill('5');
       await costInput.press('Enter');
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.dailyCostLimitUsd).toBe(5);
+      await offline.fill('10');
+      await offline.press('Enter');
+      await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.nodeOfflineMinutes).toBe(10);
+      await reset.click();
+      await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.notifyReset).toBe(true);
     });
 
     await test.step('手順2', async () => {
@@ -93,6 +102,7 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
       await expect(page.getByRole('switch', { name: 'Notification sound' })).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('textbox', { name: 'Daily cost limit' })).toHaveValue('$5');
       await expect(page.getByRole('textbox', { name: 'Node offline alert' })).toHaveValue('10 min');
+      await expect(page.getByRole('switch', { name: 'Notify on 100% reset' })).toHaveAttribute('aria-checked', 'true');
     });
 
     await test.step('受け入れ条件', async () => {

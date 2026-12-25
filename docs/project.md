@@ -145,6 +145,7 @@ WindowsでE2Eを実行するときは、モニターを点灯させ、実行中�
 `node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs server` の順にビルドし、目的に応じて次のどちらかを起動します。
 どちらも外部の tokscale CLI の応答を固定し、設定は起動ごとに一時フォルダーへ保存します。起動時に保存先とプロセスIDを表示します。
 
+- 通知の初期表示は `node scripts/mock-away-local.mjs --ui` で起動し、`http://127.0.0.1:34127/#/notifications` で確認します。確認用の一時設定で `Node offline alert` は `0 min`、`Notify on 100% reset` はオフです。Ctrl+C で終了し、再起動すると初期表示に戻ります。
 - 画面全体を確認するには `node scripts/mock-away-local.mjs --ui` を起動し、`http://127.0.0.1:34127/#/dashboard` を開きます。直近90日間の3ツールの利用量と利用枠を表示し、通常の時間間隔で巡回します。
   この起動時だけ検証用サーバーに `WAILS_UI_MOCK=1` を渡して自動更新の確認を止めます。左下の確認と適用は画面内で再現し、インストーラーは起動しません。2.0.8 で `Update to v2.0.9` を押すと 2.0.9 と `Up to date` に変わります。再読み込みで元に戻ります。未確認と確認失敗の表示は URL の `#` の直前に `?update=idle` または `?update=failed` を入れて開きます。
 - 離席消灯を確認するには `node scripts/mock-away-local.mjs` を起動し、`http://127.0.0.1:34127/` を開きます。巡回時間は既存の検証用短縮設定を使い、Cycle timeの50秒を実時間5秒として確認します。
