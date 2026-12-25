@@ -104,6 +104,7 @@ function Content() {
         <span className={styles.group}>Display</span>
         <NavLink component={Link} to="/" label="USB Display" leftSection={icon('M3 4h18v12H3zM8 20h8M12 16v4')} activeOptions={{ exact: true }} />
         <NavLink component={Link} to="/desktop-widget" label="Desktop Widget" leftSection={icon('M3 4h18v16H3zM3 9h18M10 9v11')} />
+        <NavLink component={Link} to="/usage-limits" label="Usage Limits" leftSection={icon('M3 5h18v5H3zM3 14h18v5H3zM15 5v5M9 14v5')} />
         <span className={styles.group}>System</span>
         <NavLink component={Link} to="/connection" label="Connection" leftSection={icon('M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01')} />
         <NavLink component={Link} to="/notifications" label="Notifications" leftSection={icon('M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0')} />

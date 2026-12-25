@@ -130,9 +130,8 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await selectStyle(...styles[0]);
       // The dedicated default is available before any usage, independent of the old 37-second setting.
       await expect(interval()).toHaveValue('10 s');
-      const intervalBox = (await interval().boundingBox())!;
-      const limitsBox = (await page.getByRole('heading', {name:'Usage Limits'}).boundingBox())!;
-      expect(intervalBox.y).toBeLessThan(limitsBox.y);
+      await expect(interval()).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Usage Limits' })).toHaveCount(0);
       await expect(preview()).toBeVisible();
       await page.getByRole('switch', { name: 'Rotate 180°', exact: true }).click();
       await expect.poll(() => file().presentation.reverse180).toBe(true);
@@ -276,6 +275,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await expect.poll(() => frame?.data.service?.count).toBe(6);
       await setPageInterval(50);
     });
+    const selection = await context.newPage();
     await test.step('手順6', async () => {
       // Start on a fresh page so the previous short interval cannot expire during the update.
       const previousKey = frame!.data.service!.key;
@@ -284,15 +284,17 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       hub.send('stats', stats(21));
       await expect.poll(() => frame?.id).toBeGreaterThan(current.id);
       expect(frame!.data.service!.key).toBe(current.data.service!.key);
-      await expect(page.getByRole('checkbox', { name: 'Codex Low 5h', exact: true })).toContainText('21%');
+      await selection.goto(server.url + '/#/usage-limits');
+      await expect(selection.getByRole('checkbox', { name: 'Codex Low 5h', exact: true })).toContainText('21%');
     });
     await test.step('手順7', async () => {
       const services = JSON.stringify(file().presentation.services);
-      await page.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true }).click();
-      await expect(page.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true })).toHaveAttribute('aria-checked', 'false');
+      await selection.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true }).click();
+      await expect(selection.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true })).toHaveAttribute('aria-checked', 'false');
       expect(JSON.stringify(file().presentation.services)).toBe(services);
-      expect(file().hiddenLimits).toHaveLength(1);
-      await expect(page.getByRole('checkbox', { name: 'Claude Pro', exact: true })).toHaveCount(0);
+      expect(file().widgetHiddenLimits).toHaveLength(1);
+      await expect(selection.getByRole('checkbox', { name: 'Claude Pro', exact: true })).toHaveAttribute('aria-checked', 'mixed');
+      await selection.close();
     });
     await test.step('手順8', async () => {
       // Unplug/replug and COM resolution are exercised on hardware. This server checks continued preview/cycling while the explicit device is absent.
@@ -335,7 +337,10 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await expect.poll(() => frame?.data.service?.number).toBe(1);
       await expect(page.locator('button.choose[aria-pressed="true"] strong')).toHaveText(styles[3][0]);
       await expect(page.getByRole('switch', { name: 'Rotate 180°', exact: true })).toHaveAttribute('aria-checked', 'true');
-      await expect(page.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true })).toHaveAttribute('aria-checked', 'false');
+      const selection = await page.context().newPage();
+      await selection.goto(server.url + '/#/usage-limits');
+      await expect(selection.getByRole('checkbox', { name: 'Claude Pro Alpha 5h', exact: true })).toHaveAttribute('aria-checked', 'false');
+      await selection.close();
       expect(file().serviceCycleSeconds).toBe(50);
       expect(file().cycleSeconds).toBe(37);
       expect(file().cycle ?? false).toBe(false);
@@ -359,7 +364,7 @@ test('3.5インチのスタイル、サービス別巡回、スキップと保�
       await content('Codex').getByText('Tokens', { exact: true }).click();
       await expect.poll(() => frame?.data.service?.count).toBe(1);
       await expect.poll(() => frame?.data.service?.showLimits).toBe(false);
-      expect(file().hiddenLimits).toHaveLength(1);
+      expect(file().widgetHiddenLimits).toHaveLength(1);
       const onlyPage = frame!.data.service!.key;
       await page.waitForTimeout(1_200);
       expect(frame!.data.service!.count).toBe(1);

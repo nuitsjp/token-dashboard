@@ -28,7 +28,7 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       await expect(page.getByRole('navigation', { name: 'Menu' })).toBeVisible();
     });
     await test.step('手順1', async () => {
-      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Connection', 'Notifications', 'General']);
+      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Usage Limits', 'Connection', 'Notifications', 'General']);
       const preview = page.getByRole('heading', { name: 'Preview' });
       await expect(page.getByRole('textbox', { name: 'Output device' })).toBeVisible();
       await expect(preview).toBeVisible();
@@ -39,7 +39,7 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       await expect(page.getByRole('group', { name: 'Compatible styles' })).toBeVisible();
     });
     await test.step('手順3', async () => {
-      await expect(page.getByRole('heading', { name: 'Usage Limits' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Usage Limits' })).toHaveCount(0);
       await expect(page.getByRole('heading', { name: 'Content' })).toBeVisible();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('10 s');
@@ -48,8 +48,6 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       const sw = (await cycle().boundingBox())!;
       const t = (await time().boundingBox())!;
       expect(t.x).toBeGreaterThan(sw.x);
-      const limits = (await page.getByRole('heading', { name: 'Usage Limits' }).boundingBox())!;
-      expect(limits.y).toBeGreaterThan(t.y);
       expect(await time().evaluate(e => getComputedStyle(e).textAlign)).toBe('right');
       await expect(away()).toHaveValue('10 min');
       await expect(cycle()).toBeVisible();
@@ -128,7 +126,7 @@ test('USB Display で Cycle・Cycle time・Away time を Save なしで保存す
       expect(saved.source).toBe('Local');
       expect(saved.displayID).toBe(displayID);
       expect(saved.limitStyle ?? 'Gauges').toBe('Gauges');
-      expect(saved.hiddenLimits ?? []).toEqual([]);
+      expect(saved.widgetHiddenLimits ?? []).toEqual([]);
     });
   } finally {
     await page.close().catch(() => undefined);

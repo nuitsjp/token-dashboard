@@ -6,7 +6,6 @@ import { ErrorNotice } from '../../shared/ErrorNotice';
 import { AddStyle } from '../add-style/AddStyle';
 import { StyleList } from '../browse-styles/StyleList';
 import { UsagePreview } from '../show-usage/UsagePreview';
-import { UsageLimitSelect } from '../show-usage/UsageLimitSelect';
 import { DeviceOptions, PresentationNotice, ServiceContent } from '../show-usage/ServiceContent';
 import { DisplaySettings, DisplayInterval } from './ConfigureHub';
 import { automatic, useSettingsDraft } from './SettingsDraft';
@@ -31,7 +30,6 @@ export function DisplayEditor() {
   const content = <>
     <ServiceContent />
     <Group className="interval" justify="space-between">{interval}</Group>
-    <UsageLimitSelect />
   </>;
   return (
     <div className="usb">
@@ -47,6 +45,7 @@ export function DisplayEditor() {
           <DisplaySettings connected={!!device?.connected} />
         </Group>
       </Group>
+      {draft.displayOffHint && <Text size="sm" c="dimmed">Display is off on this PC. {draft.displayOffHint}</Text>}
       <PresentationNotice />
       <ErrorNotice error={draft.errorFor('display') ?? settings.error} />
       <UsagePreview title="Preview" control={<>

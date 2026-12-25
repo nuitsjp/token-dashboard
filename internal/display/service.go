@@ -95,8 +95,12 @@ func (s *Service) Limits() (list []LimitContract, err error) {
 	if err != nil {
 		return nil, err
 	}
-	stats, _ := s.State.Snapshot()
-	return contractsOf(stats, hidden, windowKey), nil
+	// Like the widget, offer fresh limits while history is still loading.
+	stats, _, pending := s.State.DashboardSnapshot()
+	if pending == "cached" {
+		stats = nil
+	}
+	return contractsOf(stats, hidden), nil
 }
 
 // SetShown saves that the windows with the given keys are shown or hidden and redraws at once. The

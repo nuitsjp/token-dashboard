@@ -205,7 +205,7 @@ func run() error {
 		emit("notifications:changed", nil)
 	}, logger)
 	analyticsService := analytics.New(usageState, alertEngine)
-	analyticsService.WidgetHiddenLimits = func() ([]string, error) { return settings.WidgetHiddenLimits(settingsService) }
+	analyticsService.WidgetHiddenLimits = func() ([]string, error) { return settings.HiddenLimits(settingsService) }
 
 	themesSub, err := fs.Sub(embeddedThemes, "themes")
 	if err != nil {

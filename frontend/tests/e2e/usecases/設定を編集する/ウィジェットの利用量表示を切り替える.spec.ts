@@ -41,7 +41,7 @@ test('ウィジェットの利用量表示を切り替える', async ({ page }) 
       publish();
     });
     await test.step('手順1', async () => {
-      await page.getByRole('link', { name: 'General' }).click();
+      await page.getByRole('link', { name: 'Usage Limits' }).click();
       await expect(cursor).toBeChecked({ timeout: 15_000 });
       await expect(weekly).toContainText('40%');
       await expect(weekly.locator('[data-level="warn"]')).toBeVisible();
@@ -66,22 +66,21 @@ test('ウィジェットの利用量表示を切り替える', async ({ page }) 
       server = await startServer(dataDir, 34267, env);
       await expect.poll(() => hub.streams(), { timeout: 15_000 }).toBe(1);
       publish();
-      await page.goto(server.url + '/#/general');
+      await page.goto(server.url + '/#/usage-limits');
       await expect(codex).toHaveAttribute('aria-checked', 'mixed', { timeout: 15_000 });
       await expect(cursor).toHaveAttribute('aria-checked', 'false');
     });
     await test.step('受け入れ条件', async () => {
       await page.getByRole('link', { name: 'USB Display' }).click();
-      await expect(cursor).toBeChecked();
-      await expect(weekly).toBeChecked();
-      await weekly.click();
-      await expect(weekly).not.toBeChecked();
+      await expect(cursor).toHaveCount(0);
       await page.getByRole('link', { name: 'General' }).click();
+      await expect(weekly).toHaveCount(0);
+      await page.getByRole('link', { name: 'Usage Limits' }).click();
       await codex.click();
       await expect(codex).toBeChecked();
       await cursor.click();
       await expect(cursor).toBeChecked();
-      expect(saved().hiddenLimits).toHaveLength(1);
+      expect(saved().hiddenLimits).toBeUndefined();
       expect(saved().widgetHiddenLimits ?? []).toEqual([]);
       await page.goto(server.url + '/#/widget');
       await expect(limits).toContainText('Cursor');
