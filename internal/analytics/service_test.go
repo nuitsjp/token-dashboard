@@ -79,13 +79,13 @@ func TestWidgetShowsOneCardPerContractAndOneRowPerLimit(t *testing.T) {
 	if len(view.Contracts) != 3 || len(view.Plans) != 3 {
 		t.Fatalf("General has %d contracts, widget has %d cards, want 3 each", len(view.Contracts), len(view.Plans))
 	}
-	team, pro, grok := view.Plans[0], view.Plans[1], view.Plans[2]
+	pro, grok, team := view.Plans[0], view.Plans[1], view.Plans[2]
 	if team.Plan != "Team" || len(team.Windows) != 2 || team.Windows[0].Label != "Other Models" ||
 		team.Windows[0].PercentText != "0%" || team.Windows[0].ResetText == "—" || team.Windows[1].Label != "Extra" {
 		t.Fatalf("unexpected merged Team limits: %+v", team)
 	}
 	if pro.Plan != "Pro" || len(pro.Windows) != 1 || grok.Provider != "Grok Bot" || len(grok.Windows) != 1 {
-		t.Fatalf("unexpected remaining contracts: %+v", view.Plans[1:])
+		t.Fatalf("unexpected remaining contracts: %+v", view.Plans[:2])
 	}
 }
 
