@@ -129,9 +129,9 @@ func defaultNotifications() NotificationConfig {
 		Enabled:              true,
 		LimitWarnPercent:     20,
 		LimitCriticalPercent: 5,
-		NotifyReset:          true,
+		NotifyReset:          false,
 		DailyCostLimitUSD:    0,
-		NodeOfflineMinutes:   10,
+		NodeOfflineMinutes:   0,
 	}
 }
 

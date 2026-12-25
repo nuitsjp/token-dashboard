@@ -13,10 +13,7 @@ writeFileSync(join(dataDir, 'fake-tokscale'), '');
 write('settings.json', {
   source: 'Local', displayID: 'USB\\VID_1A86&PID_5722\\USB35INCHIPSV2', displayName: 'TURZX 3.5-inch', limitStyle: 'gauges-35-landscape',
   // The away check runs at 10x speed. The UI preview uses the app's normal intervals.
-  ...(ui ? {
-    roles: { nodeName: 'Demo PC' },
-    notifications: { enabled: true, limitWarnPercent: 20, limitCriticalPercent: 5, notifyReset: false, nodeOfflineMinutes: 0 },
-  } : { cycle: true, cycleSeconds: 50 }),
+  ...(ui ? { roles: { nodeName: 'Demo PC' } } : { cycle: true, cycleSeconds: 50 }),
 });
 const now = new Date();
 const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;

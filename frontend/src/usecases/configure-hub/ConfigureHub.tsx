@@ -77,7 +77,7 @@ export function NotificationSettings() {
   const [warnText, setWarnText] = useState<number | string>(20);
   const [critText, setCritText] = useState<number | string>(5);
   const [costText, setCostText] = useState<number | string>(0);
-  const [offlineText, setOfflineText] = useState<number | string>(10);
+  const [offlineText, setOfflineText] = useState<number | string>(0);
 
   const saving = draft?.saving;
   const notif = draft?.notifications;

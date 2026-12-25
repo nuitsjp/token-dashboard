@@ -66,6 +66,12 @@ test('利用枠とコストの通知を受け取る', async ({ page }) => {
       await costInput.fill('5');
       await costInput.press('Enter');
       await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.dailyCostLimitUsd).toBe(5);
+      const offline = page.getByRole('textbox', { name: 'Node offline alert' });
+      await offline.fill('10');
+      await offline.press('Enter');
+      await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.nodeOfflineMinutes).toBe(10);
+      await page.getByRole('switch', { name: 'Notify on 100% reset' }).click();
+      await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'settings.json'), 'utf8')).notifications?.notifyReset).toBe(true);
     });
 
     await test.step('手順2', async () => {
