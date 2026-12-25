@@ -120,7 +120,7 @@ test('定義された表示スタイルを、現在の表示を変えずに見�
       expect(saved.limitStyle ?? 'Gauges').toBe('Gauges');
     });
     await test.step('手順1', async () => {
-      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Connection', 'Notifications', 'General']);
+      await expect(page.getByRole('navigation', { name: 'Menu' }).getByRole('link')).toHaveText(['Dashboard', 'USB Display', 'Desktop Widget', 'Usage Limits', 'Connection', 'Notifications', 'General']);
       await expect(page.getByRole('heading', { name: 'Style', exact: true })).toBeVisible();
       await page.locator('.device-styles summary').click();
       const heading = await page.getByRole('heading', { name: 'Style', exact: true }).boundingBox();

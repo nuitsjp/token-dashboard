@@ -29,16 +29,16 @@ type LimitContract struct {
 	Windows       []LimitWindow `json:"windows"`
 }
 
-// windowKey identifies a window by provider, account, kind and label. The unit separator cannot
-// appear in a label.
+// Both displays select the named row in a contract, even when a different
+// account supplies the lowest remaining percentage on the next refresh.
 func windowKey(p usage.Provider, w usage.Window) string {
-	return strings.Join([]string{p.Provider, p.AccountLabel, w.Kind, w.Label}, "\x1f")
+	return strings.Join([]string{p.Provider, cmp.Or(p.PlanLabel, p.AccountLabel), cmp.Or(w.Label, w.Kind)}, "\x1f")
 }
 
 // contractsOf groups providers by (provider, plan) so the same account reported with different
 // labels appears as one card. Windows with the same name are deduplicated, keeping the lower
 // remaining percent.
-func contractsOf(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Provider, usage.Window) string) []LimitContract {
+func contractsOf(stats *usage.Stats, hidden map[string]bool) []LimitContract {
 	if stats == nil {
 		return []LimitContract{}
 	}
@@ -66,7 +66,7 @@ func contractsOf(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Pr
 			if !w.ShowMeter {
 				continue
 			}
-			key := keyOf(p, w)
+			key := windowKey(p, w)
 			name := w.Label
 			if name == "" {
 				name = w.Kind
@@ -101,18 +101,12 @@ func ptrLess(a, b *float64) bool {
 	return *a < *b
 }
 
-// The widget selects the named row in a contract, even when a different
-// account supplies the lowest remaining percentage on the next refresh.
-func widgetKey(p usage.Provider, w usage.Window) string {
-	return strings.Join([]string{p.Provider, cmp.Or(p.PlanLabel, p.AccountLabel), cmp.Or(w.Label, w.Kind)}, "\x1f")
-}
-
 func WidgetLimits(stats *usage.Stats, keys []string) ([]LimitContract, usage.Limits) {
 	hidden := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		hidden[key] = true
 	}
-	contracts := contractsOf(stats, hidden, widgetKey)
+	contracts := contractsOf(stats, hidden)
 	var visible usage.Limits
 	for _, contract := range contracts {
 		p := usage.Provider{Provider: contract.Provider, PlanLabel: contract.Plan}

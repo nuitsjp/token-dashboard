@@ -197,3 +197,20 @@ func TestThemeDataPages(t *testing.T) {
 		t.Fatalf("gauge pages: %d, %+v / %+v", first.GaugePages, first.GaugePanels, second.GaugePanels)
 	}
 }
+
+func TestSharedLimitSelectionAcrossAccounts(t *testing.T) {
+	stats := &usage.Stats{}
+	for i, plan := range []string{"Team", "Team", "Pro"} {
+		p := themeProvider("Cursor", float64(10+i))
+		p.AccountLabel = fmt.Sprint(i)
+		p.PlanLabel = plan
+		p.Windows[0].Label = "Other Models"
+		stats.Limits.Providers = append(stats.Limits.Providers, p)
+	}
+	key := "Cursor\x1fTeam\x1fOther Models"
+	cards, widget := WidgetLimits(stats, []string{key})
+	usb := withoutHidden(stats, map[string]bool{key: true}).Limits.Providers
+	if len(cards) != 2 || cards[0].Windows[0].Shown || len(widget.Providers) != 1 || widget.Providers[0].PlanLabel != "Pro" || len(usb[0].Windows) != 0 || len(usb[1].Windows) != 0 || len(usb[2].Windows) != 1 {
+		t.Fatalf("cards=%v widget=%v usb=%v", cards, widget, usb)
+	}
+}

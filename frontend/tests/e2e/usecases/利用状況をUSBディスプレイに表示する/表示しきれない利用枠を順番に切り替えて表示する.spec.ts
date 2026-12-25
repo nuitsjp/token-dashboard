@@ -110,7 +110,9 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       expect(await time().evaluate(e => getComputedStyle(e).textAlign)).toBe('right');
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect(time()).toHaveValue('10 s');
-      const contractSwitch = view.getByRole('checkbox', { name: 'c0 Pro', exact: true });
+      const selection = await view.context().newPage();
+      await selection.goto(server.url + '/#/usage-limits');
+      const contractSwitch = selection.getByRole('checkbox', { name: 'c0 Pro', exact: true });
       const design = (el: Locator) => el.evaluate(e => { const s = getComputedStyle(e); return [s.width, s.height, s.borderRadius]; });
       expect(await design(cycle())).toEqual(await design(contractSwitch));
       const background = (el: Locator) => el.evaluate(e => getComputedStyle(e).backgroundColor);
@@ -118,6 +120,7 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');
       // The colour changes over a short transition.
       await expect.poll(() => background(cycle())).toBe(await background(contractSwitch));
+      await selection.close();
       await cycle().click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'false');
       await expect.poll(() => file().cycle ?? false).toBe(false);

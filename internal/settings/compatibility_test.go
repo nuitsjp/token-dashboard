@@ -199,3 +199,26 @@ func TestMissingDefaultStylePreservesIncompatibleSavedSelection(t *testing.T) {
 		t.Fatal("missing default overwrote the old configuration")
 	}
 }
+
+func TestSharedLimitsInheritOnlyWidgetChoices(t *testing.T) {
+	for _, data := range []string{`{"source":"Local","hiddenLimits":["usb"]}`, `{"source":"Local","hiddenLimits":["usb"],"widgetHiddenLimits":["widget"]}`} {
+		devices := []turzx.Device{}
+		s, path := newService(t, &devices)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetLimitsShown(s, []string{"new"}, false); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"new"}
+		if bytes.Contains([]byte(data), []byte("widgetHiddenLimits")) {
+			want = append(want, "widget")
+		}
+		if got, err := HiddenLimits(s); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("hidden %v, want %v, error %v", got, want, err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || bytes.Contains(raw, []byte("hiddenLimits")) {
+			t.Fatalf("obsolete USB selection remained or read failed: %v", err)
+		}
+	}
+}

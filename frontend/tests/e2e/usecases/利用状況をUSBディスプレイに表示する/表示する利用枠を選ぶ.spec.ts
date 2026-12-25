@@ -19,9 +19,8 @@ const drawn = 30;
 
 const token = 'e2e-hub-token';
 const unit = '\u001f';
-const keyOf = (provider: string, account: string, kind: string, label: string) => [provider, account, kind, label].join(unit);
-const alphaSession = keyOf('alpha', 'alpha@example.com', 'session', '5-hour');
-const betaWeekly = keyOf('beta', 'beta@example.com', 'weekly', 'Weekly');
+const alphaSession = ['alpha', 'Pro', '5-hour'].join(unit);
+const betaWeekly = ['beta', 'Max', 'Weekly'].join(unit);
 
 // 4 seconds past the hour, so the shown minutes change 4 seconds after sending.
 const hours = (h: number) => new Date(Date.now() + h * 3_600_000 + 4_000).toISOString();
@@ -88,7 +87,8 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
   const settingsFile = join(dataDir, 'settings.json');
   const file = () => JSON.parse(readFileSync(settingsFile, 'utf8'));
   // The page is replaced after a restart, so the locators are made when they are used.
-  const sw = (name: string) => page.getByRole('checkbox', { name, exact: true });
+  let selection = await context.newPage();
+  const sw = (name: string) => selection.getByRole('checkbox', { name, exact: true });
   const colourCount = async (colour: number[] | null, rect?: number[]) => count(page, await preview(page), colour, rect);
   let requests = 0;
   let withBeta = 0;
@@ -104,42 +104,42 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await page.getByRole('button', { name: 'Save' }).click();
       await expect.poll(() => hub.streams()).toBe(1);
       await page.getByRole('link', { name: 'USB Display' }).click();
-      await expect(page.getByRole('heading', { name: 'Usage Limits' })).toBeVisible();
-      await expect(page.getByText('Waiting for usage.')).toBeVisible();
-      await expect(page.getByRole('checkbox')).toHaveCount(0);
+      await selection.goto(server.url + '/#/usage-limits');
+      await expect(selection.getByRole('heading', { name: 'Usage Limits' })).toBeVisible();
+      await expect(selection.getByText('Waiting for usage.')).toBeVisible();
+      await expect(selection.getByRole('checkbox')).toHaveCount(0);
       hub.send('snapshot', stats());
     });
     await test.step('手順1', async () => {
       await expect(sw('alpha Pro')).toBeVisible();
-      const style = await page.getByRole('textbox', { name: 'Cycle time' }).boundingBox();
-      const limits = await page.getByRole('heading', { name: 'Usage Limits' }).boundingBox();
-      expect(style!.y).toBeLessThan(limits!.y);
+      await expect(page.getByRole('textbox', { name: 'Cycle time' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Usage Limits' })).toHaveCount(0);
       // Seven contracts and eight windows, all on, with the remaining percent beside each window.
-      await expect(page.getByRole('checkbox')).toHaveCount(7 + 8);
+      await expect(selection.getByRole('checkbox')).toHaveCount(7 + 8);
       for (const name of ['zulu Pro', 'alpha Pro', 'beta Max', 'c1 Pro', 'c2 Pro', 'c3 Pro', 'c4 Pro']) await expect(sw(name)).toHaveAttribute('aria-checked', 'true');
       await expect(sw('alpha Pro 5-hour')).toContainText('10%');
       await expect(sw('alpha Pro Weekly')).toContainText('90%');
       // All seven contracts fit: alpha's 5-hour and zulu's weekly window are drawn.
       await expect.poll(() => colourCount(danger)).toBeGreaterThan(drawn);
       expect(await colourCount(caution)).toBeGreaterThan(drawn);
-      expect(file().hiddenLimits).toBeUndefined();
+      expect(file().widgetHiddenLimits).toBeUndefined();
       requests = hub.readRequests.length;
     });
     await test.step('手順2', async () => {
       // A window is hidden at once: no Save button, no message, the contract shows as partly on,
       // and the Hub is not interrupted.
-      await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+      await expect(selection.getByRole('button', { name: 'Save' })).toHaveCount(0);
       await sw('alpha Pro 5-hour').click();
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false');
       await expect(sw('alpha Pro Weekly')).toHaveAttribute('aria-checked', 'true');
       await expect(sw('alpha Pro')).toHaveAttribute('aria-checked', 'mixed');
-      await expect(page.getByText('Saved.')).toHaveCount(0);
+      await expect(selection.getByText('Saved.')).toHaveCount(0);
       await expect.poll(() => colourCount(danger)).toBeLessThan(drawn);
       // The order uses the windows that are drawn: alpha, now at 90%, moves behind zulu (79%),
       // and all seven contracts remain visible.
       await expect.poll(() => colourCount(caution)).toBeGreaterThan(drawn);
       withBeta = await colourCount(normal);
-      expect(file().hiddenLimits).toEqual([alphaSession]);
+      expect(file().widgetHiddenLimits).toEqual([alphaSession]);
       expect(hub.readRequests.length).toBe(requests);
       expect(hub.streams()).toBe(1);
     });
@@ -150,7 +150,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await expect(sw('beta Max Weekly')).toHaveAttribute('aria-checked', 'false');
       await expect.poll(() => colourCount(normal)).toBeLessThan(withBeta - 200);
       expect(await colourCount(caution)).toBeGreaterThan(drawn);
-      expect(file().hiddenLimits).toEqual([alphaSession, betaWeekly].sort());
+      expect(file().widgetHiddenLimits).toEqual([alphaSession, betaWeekly].sort());
     });
     await test.step('手順4', async () => {
       // Showing the contract again shows all its windows and restores beta's violet arc.
@@ -158,7 +158,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       await expect(sw('beta Max')).toHaveAttribute('aria-checked', 'true');
       await expect(sw('beta Max Weekly')).toHaveAttribute('aria-checked', 'true');
       await expect.poll(() => colourCount(normal)).toBeGreaterThan(withBeta - 200);
-      expect(file().hiddenLimits).toEqual([alphaSession]);
+      expect(file().widgetHiddenLimits).toEqual([alphaSession]);
     });
     await test.step('手順5', async () => {
       // A new usage from the Hub keeps the selection and updates the percent in the list.
@@ -169,6 +169,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       expect(await colourCount(danger)).toBeLessThan(drawn);
     });
     await test.step('手順6', async () => {
+      await selection.close();
       await page.close();
       await server.stop();
       await expect.poll(() => hub.streams()).toBe(0);
@@ -177,6 +178,9 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       hub.send('snapshot', stats());
       page = await context.newPage();
       await page.goto(server.url);
+      await page.getByRole('link', { name: 'USB Display' }).click();
+      selection = await context.newPage();
+      await selection.goto(server.url + '/#/usage-limits');
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false');
       await expect(sw('alpha Pro Weekly')).toHaveAttribute('aria-checked', 'true');
       await expect(sw('alpha Pro')).toHaveAttribute('aria-checked', 'mixed');
@@ -198,28 +202,28 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       copyFileSync(settingsFile, join(dataDir, 'settings.good'));
       writeFileSync(settingsFile, '{broken');
       // A periodic Limits read can show the same error before the save has finished.
-      const failedSave = page.waitForResponse(response => response.url() === `${server.url}/wails/runtime`
+      const failedSave = selection.waitForResponse(response => response.url() === `${server.url}/wails/runtime`
         && response.request().postDataJSON().args?.methodName === 'token-monitor-turzx/internal/display.Service.SetShown');
       await sw('alpha Pro 5-hour').click();
       const response = await failedSave;
       expect(response.ok()).toBe(false);
       expect(await response.text()).toContain('saved settings cannot be read');
-      await expect(page.getByText(/saved settings cannot be read/).first()).toBeVisible();
+      await expect(selection.getByText(/saved settings cannot be read/).first()).toBeVisible();
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false');
       copyFileSync(join(dataDir, 'settings.good'), settingsFile);
-      await page.reload();
+      await selection.reload();
       await expect(sw('alpha Pro 5-hour')).toHaveAttribute('aria-checked', 'false', { timeout: 20_000 });
-      expect(file().hiddenLimits).toEqual([alphaSession]);
+      expect(file().widgetHiddenLimits).toEqual([alphaSession]);
 
       // The saved choice of a window that is not in the list is kept while others change.
       hub.send('stats', stats(10, false));
       await expect(sw('alpha Pro')).toHaveCount(0);
       await sw('c1 Pro Weekly').click();
       await expect(sw('c1 Pro Weekly')).toHaveAttribute('aria-checked', 'false');
-      expect(file().hiddenLimits).toContain(alphaSession);
+      expect(file().widgetHiddenLimits).toContain(alphaSession);
       await sw('c1 Pro Weekly').click();
       await expect(sw('c1 Pro Weekly')).toHaveAttribute('aria-checked', 'true');
-      expect(file().hiddenLimits).toEqual([alphaSession]);
+      expect(file().widgetHiddenLimits).toEqual([alphaSession]);
       hub.send('stats', stats());
       await expect(sw('alpha Pro')).toHaveAttribute('aria-checked', 'mixed');
 
@@ -241,7 +245,7 @@ test('表示する枠を契約と枠で選ぶと、保存してプレビュー�
       expect(file().displayID).toBe(selectedOutput);
       expect(file().limitStyle).toBe('gauges');
       expect(hub.streams()).toBe(1);
-      await expect(page.getByText(token)).toHaveCount(0);
+      await expect(selection.getByText(token)).toHaveCount(0);
     });
   } finally {
     await server.stop();

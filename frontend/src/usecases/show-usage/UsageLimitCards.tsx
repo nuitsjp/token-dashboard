@@ -8,12 +8,10 @@ const level = (percent: number) => (percent < 25 ? 'bad' : percent <= 40 ? 'warn
 
 export function UsageLimitCards({
   contracts,
-  serviceLayout,
   onShown,
   disabled,
 }: {
   contracts: LimitContract[];
-  serviceLayout: boolean;
   onShown: (change: { keys: string[]; shown: boolean }) => void;
   disabled?: boolean;
 }) {
@@ -40,15 +38,13 @@ export function UsageLimitCards({
                   </Text>
                 )}
               </div>
-              {!serviceLayout && (
-                <SwitchButton
-                  role="checkbox"
-                  label={label}
-                  disabled={disabled}
-                  checked={state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false'}
-                  onClick={() => onShown({ keys: windows.map((w) => w.key), shown: state !== 'all' })}
-                />
-              )}
+              <SwitchButton
+                role="checkbox"
+                label={label}
+                disabled={disabled}
+                checked={state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false'}
+                onClick={() => onShown({ keys: windows.map((w) => w.key), shown: state !== 'all' })}
+              />
             </div>
             <div className={styles.chips}>
               {windows.map((w) => (

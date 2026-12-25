@@ -220,10 +220,12 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
           })),
         })) },
       });
+      const selection = await page.context().newPage();
+      await selection.goto(server.url + '/#/usage-limits');
       const showLayout = async (circles: number[], bounds: number[][]) => {
         hub.send('stats', layoutStats(circles));
         // The list also proves receipt when adding a clipped contract leaves the image unchanged.
-        await expect(page.getByRole('checkbox')).toHaveCount(circles.length + circles.reduce((sum, size) => sum + size, 0));
+        await expect(selection.getByRole('checkbox')).toHaveCount(circles.length + circles.reduce((sum, size) => sum + size, 0));
         await expect.poll(panelBounds).toEqual(bounds);
       };
 
@@ -243,6 +245,7 @@ test('起動して、Hub の最新の利用状況をゲージでプレビュー�
       await showLayout([8, 1], [[15, 273]]);
       // A contract that does not fit the free columns is skipped too, and a later smaller one is drawn.
       await showLayout([3, 3, 2, 1], [[15, 817], [831, 1633], [1647, 1905]]);
+      await selection.close();
     });
   } finally {
     await server.stop();

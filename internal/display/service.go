@@ -96,7 +96,7 @@ func (s *Service) Limits() (list []LimitContract, err error) {
 		return nil, err
 	}
 	stats, _ := s.State.Snapshot()
-	return contractsOf(stats, hidden, windowKey), nil
+	return contractsOf(stats, hidden), nil
 }
 
 // SetShown saves that the windows with the given keys are shown or hidden and redraws at once. The

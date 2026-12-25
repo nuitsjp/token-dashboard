@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { getWidget } from '../analytics/queries';
 import { Events } from '@wailsio/runtime';
 import * as Display from '@bindings/token-monitor-turzx/internal/display/service';
 
@@ -15,6 +16,10 @@ export function useSetShown() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ keys, shown }: { keys: string[]; shown: boolean }) => Display.SetShown(keys, shown),
-    onSuccess: (contracts) => { client.setQueryData(limitsKey, contracts); },
+    onSuccess: async (contracts) => {
+      await client.cancelQueries({ queryKey: limitsKey });
+      client.setQueryData(limitsKey, contracts);
+      await client.invalidateQueries({ queryKey: getWidget().queryKey });
+    },
   });
 }
