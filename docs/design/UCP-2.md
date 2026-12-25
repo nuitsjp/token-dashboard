@@ -4,6 +4,7 @@
 
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
+| ウィジェットの利用枠 | General では USB Display と同じ契約カードを使う。[表示の選択](../usecases/設定を編集する/scenarios/ウィジェットの利用量表示を切り替える.md)を保存した後に GetWidget を再取得する。GetWidget は設定用の全枠と、非表示枠を除いて残量順に並べた描画用の契約を返す。右端の列と常駐ウィジェットは同じ描画用データを使う | `frontend/src/usecases/desktop-widget/WidgetLimits.tsx`、`frontend/src/usecases/show-usage/UsageLimitCards.tsx`、`internal/settings/service.go`、`internal/analytics/service.go`、`internal/display/limits.go` |
 | Hub への招待 | 対象 Hub でホスト名、利用可能な IP と Tailscale Serve の転送先に対応する HTTPS URL を列挙する。コピー時に候補を再確認し、選んだ権限の接続文字列を操作元のクリップボードに渡す。接続テストは対象端末から行い、WebSocket の `session.ready` で終了する。ローカル Windows の `This PC` では受信規則の差分がある場合に既存の管理者プロセスで適用し、常駐方式の変更時も対象の実行ファイルを切り替える。 | `internal/settings/invite.go`、`internal/winservice/firewall_windows.go`、`internal/winservice/firewall.ps1`、`frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` |
 | この PC の常駐方式 | General で現在の方式と稼働状態を表示し、Windows 版のローカル操作でのみ[実行主体を切り替える](#background-operation)。トレイと Mini mode の開閉・終了項目を同期する。Desktop Widget で表示の有無を設定する。メイン画面の開閉と × は設定を変えず、画面の表示だけを切り替える。ウィジェットで選んだ表示内容と最前面の固定状態、位置、サイズを保存する | `frontend/src/usecases/configure-hub/BackgroundOperation.tsx`、`frontend/src/features/application/queries.ts`、`frontend/src/usecases/desktop-widget/DesktopWidget.tsx`、`frontend/src/app/Shell.tsx`、`internal/nativewidget/`、`internal/desktop/service.go`、`main.go`、`background_windows.go`、`internal/winservice/` |
 | サービスへの保存依頼 | デスクトップで検証・暗号化した内容を渡し、サービスが既存のリモート編集と直列化して設定ファイルを置き換える | `background_pipe_windows.go`、`internal/settings/commit.go`、`internal/settings/service.go` |

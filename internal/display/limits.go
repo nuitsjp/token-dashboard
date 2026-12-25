@@ -1,6 +1,7 @@
 package display
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -35,7 +36,7 @@ func windowKey(p usage.Provider, w usage.Window) string {
 // contractsOf groups providers by (provider, plan) so the same account reported with different
 // labels appears as one card. Windows with the same name are deduplicated, keeping the lower
 // remaining percent.
-func contractsOf(stats *usage.Stats, hidden map[string]bool) []LimitContract {
+func contractsOf(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Provider, usage.Window) string) []LimitContract {
 	if stats == nil {
 		return []LimitContract{}
 	}
@@ -63,7 +64,7 @@ func contractsOf(stats *usage.Stats, hidden map[string]bool) []LimitContract {
 			if !w.ShowMeter {
 				continue
 			}
-			key := windowKey(p, w)
+			key := keyOf(p, w)
 			name := w.Label
 			if name == "" {
 				name = w.Kind
@@ -101,13 +102,31 @@ func ptrLess(a, b *float64) bool {
 // withoutHidden returns stats as if the hidden windows had not been reported. It copies what it
 // changes because the latest stats are shared with the reader.
 func withoutHidden(stats *usage.Stats, hidden map[string]bool) *usage.Stats {
+	return filterWindows(stats, hidden, windowKey)
+}
+
+// The widget selects the named row in a contract, even when a different
+// account supplies the lowest remaining percentage on the next refresh.
+func widgetKey(p usage.Provider, w usage.Window) string {
+	return strings.Join([]string{p.Provider, cmp.Or(p.PlanLabel, p.AccountLabel), cmp.Or(w.Label, w.Kind)}, "\x1f")
+}
+
+func WidgetLimits(stats *usage.Stats, keys []string) ([]LimitContract, usage.Limits) {
+	hidden := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		hidden[key] = true
+	}
+	return contractsOf(stats, hidden, widgetKey), filterWindows(stats, hidden, widgetKey).Limits
+}
+
+func filterWindows(stats *usage.Stats, hidden map[string]bool, keyOf func(usage.Provider, usage.Window) string) *usage.Stats {
 	if stats == nil || len(hidden) == 0 {
 		return stats
 	}
 	out := *stats
 	out.Limits.Providers = nil
 	for _, p := range stats.Limits.Providers {
-		p.Windows = slices.DeleteFunc(slices.Clone(p.Windows), func(w usage.Window) bool { return hidden[windowKey(p, w)] })
+		p.Windows = slices.DeleteFunc(slices.Clone(p.Windows), func(w usage.Window) bool { return hidden[keyOf(p, w)] })
 		out.Limits.Providers = append(out.Limits.Providers, p)
 	}
 	return &out

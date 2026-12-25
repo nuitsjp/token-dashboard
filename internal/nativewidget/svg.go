@@ -321,7 +321,11 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 	plans := data.Plans
 	if len(plans) == 0 {
 		message := "No usage limits reported"
-		if data.Loading {
+		if data.LimitsError != "" {
+			message = data.LimitsError
+		} else if len(data.Contracts) > 0 {
+			message = "No usage limits selected"
+		} else if data.Loading {
 			message = "Loading usage limits…"
 		}
 		drawEmpty(b, w+railWidth, bodyTop, bodyH, message)

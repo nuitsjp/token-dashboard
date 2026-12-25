@@ -76,6 +76,8 @@ USB ディスプレイを接続しなくても利用できます。**Dashboard**
 
 右端の列の **Collapse** を押すと、メイン画面が縮んで小さなウィジェットになり、最前面に残ります。**Open dashboard** を押すと、画面の空きが広い側へ伸びて元に戻ります。**Desktop Widget → Show desktop widget** をオンにすると、次の起動からウィジェットを表示します。上端をドラッグして移動し、**Usage**（利用量）、**Limits**（利用枠）、**Devices**（端末）を切り替えられます。最後に選んだ表示を次回も使えます。
 
+**SYSTEM → General → Desktop widget → Usage Limits** で、ウィジェットに表示する利用枠を選べます。たとえば Cursor のスイッチをオフにすると、その契約の全枠が消えます。Codex の Weekly だけを隠すには、Weekly の行をクリックします。一部だけ選んだ契約ではスイッチのつまみが中央に来ます。USB Display の表示設定は変わりません。
+
 ![縮小表示で今日の利用量と残量を確認する例](docs/images/dashboard-mini.png)
 
 ### 1. USB ディスプレイを接続する（任意）

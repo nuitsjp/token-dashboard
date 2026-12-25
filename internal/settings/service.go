@@ -104,7 +104,8 @@ type file struct {
 	// LimitStyle accepts existing Gauges/Bars values and style IDs.
 	LimitStyle string `json:"limitStyle,omitempty"`
 	// HiddenLimits are the keys of the windows that are not drawn; absent means all are drawn.
-	HiddenLimits []string `json:"hiddenLimits,omitempty"`
+	HiddenLimits       []string `json:"hiddenLimits,omitempty"`
+	WidgetHiddenLimits []string `json:"widgetHiddenLimits,omitempty"`
 	// Cycle absent means false; CycleSeconds absent means DefaultCycleSeconds.
 	Cycle        bool `json:"cycle,omitempty"`
 	CycleSeconds int  `json:"cycleSeconds,omitempty"`
@@ -273,7 +274,7 @@ func (s *Service) Save(req SaveRequest) (view View, err error) {
 	if req.AwayMinutes != 0 && (req.AwayMinutes < MinAwayMinutes || req.AwayMinutes > MaxAwayMinutes) {
 		fields["awayMinutes"] = fmt.Sprintf("Enter %d to %d minutes.", MinAwayMinutes, MaxAwayMinutes)
 	}
-	next := file{Source: req.Source, Connection: saved.Connection, DisplayID: req.DisplayID, LimitStyle: saved.LimitStyle, HiddenLimits: saved.HiddenLimits,
+	next := file{Source: req.Source, Connection: saved.Connection, DisplayID: req.DisplayID, LimitStyle: saved.LimitStyle, HiddenLimits: saved.HiddenLimits, WidgetHiddenLimits: saved.WidgetHiddenLimits,
 		Cycle: saved.Cycle, CycleSeconds: saved.CycleSeconds, ServiceCycleSeconds: saved.ServiceCycleSeconds, AwayMinutes: saved.AwayMinutes, ScreenProtection: saved.ScreenProtection, Presentation: display.ClonePresentation(saved.Presentation),
 		Roles: saved.Roles, RolesSecrets: saved.RolesSecrets, Widget: saved.Widget, Notifications: saved.Notifications}
 	prevRolesSec, err := s.readRolesSecrets(saved)
@@ -484,6 +485,7 @@ func (s *Service) storeCache(info fs.FileInfo, saved file, conn connection, conn
 
 func cloneFile(in file) file {
 	out := in
+	out.WidgetHiddenLimits = slices.Clone(in.WidgetHiddenLimits)
 	if in.HiddenLimits != nil {
 		out.HiddenLimits = slices.Clone(in.HiddenLimits)
 	}
@@ -666,14 +668,33 @@ func HiddenLimits(s *Service) ([]string, error) {
 // SetLimitsShown shows or hides the windows with the given keys. The other saved values, including the
 // other windows, keep their state. It is a function, not a method, so Wails does not bind it.
 func SetLimitsShown(s *Service, keys []string, shown bool) error {
+	return s.setLimitsShown(keys, shown, false)
+}
+
+func WidgetHiddenLimits(s *Service) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	saved, _, err := s.read()
+	return saved.WidgetHiddenLimits, err
+}
+
+func (s *Service) SetWidgetLimitsShown(keys []string, shown bool) error {
+	return s.setLimitsShown(keys, shown, true)
+}
+
+func (s *Service) setLimitsShown(keys []string, shown, widget bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	saved, _, err := s.read()
 	if err != nil {
 		return err
 	}
+	target := &saved.HiddenLimits
+	if widget {
+		target = &saved.WidgetHiddenLimits
+	}
 	hidden := map[string]bool{}
-	for _, k := range saved.HiddenLimits {
+	for _, k := range *target {
 		hidden[k] = true
 	}
 	for _, k := range keys {
@@ -683,7 +704,7 @@ func SetLimitsShown(s *Service, keys []string, shown bool) error {
 			hidden[k] = true
 		}
 	}
-	saved.HiddenLimits = slices.Sorted(maps.Keys(hidden))
+	*target = slices.Sorted(maps.Keys(hidden))
 	if err := s.write(saved); err != nil {
 		return err
 	}
