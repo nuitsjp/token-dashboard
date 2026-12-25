@@ -186,6 +186,7 @@ Agent は `dataDir/agent-updates/update-<ランダムな名前>` で署名済み
 | `days[日付].costUsd` | 数値 | 必須 | 当日の推定コスト（0以上の浮動小数点数） |
 | `days[日付].clients` | オブジェクト | 任意 | ツール ID をキーとし、`tokens`（日別と同じ内訳）と `costUsd` を持つ辞書 |
 | `days[日付].models` | オブジェクト | 任意 | モデル名をキーとし、`tokens`（日別と同じ内訳）と `costUsd` を持つ辞書 |
+| `days[日付].clientModels` | オブジェクト | 任意 | ツール名をキーとし、そのツールで使ったモデルの辞書（`models` と同じ形）を持つ。収集する端末が、この項目に対応した版で再集計した日から入る。経由する Hub がこの項目に対応していない版の場合は、保存と配信から抜ける |
 | `limitsUpdatedAt` | 文字列 | 任意 | このノードが利用枠を取得した RFC3339 時刻 |
 | `limits` | オブジェクト | 任意 | `providers[]` を持つ利用枠情報（各要素は `provider`・`accountLabel`・`planLabel`・`windows[]`［`kind`・`label`・`showMeter`・`remainingPercent`・`usedPercent`・`resetsAt`・`windowMinutes`］） |
 | `burnRate` | オブジェクト | 任意 | 直近消費速度（`tokensPerMin`・`costUsdPerHour`・`windowMinutes`・`computedAt`） |

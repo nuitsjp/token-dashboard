@@ -16,33 +16,6 @@ type Stats struct {
 	Periods Periods  `json:"periods"`
 	Limits  Limits   `json:"limits"`
 	Details *Details `json:"details,omitempty"`
-	nodes   []hubstore.NodeSnapshot
-}
-
-// Scope uses the connected Hub ID for direct devices, and a relaying Hub ID for
-// its entire subtree. Each node contributes at most once, even on a multi-hop path.
-func (s *Stats) Scope(hub, device string, now time.Time) *Stats {
-	if hub == "" && device == "" {
-		return s
-	}
-	if s == nil || s.Details == nil || s.Details.HubID == "" {
-		return nil
-	}
-	selected := make(map[string]hubstore.NodeSnapshot)
-	for _, node := range s.nodes {
-		if device != "" && device != node.NodeID {
-			continue
-		}
-		if hub == "" || (hub == s.Details.HubID && len(node.Via) == 0) || slices.Contains(node.Via, hub) {
-			selected[node.NodeID] = node
-		}
-	}
-	if len(selected) == 0 {
-		return nil
-	}
-	result := BuildStatsFromHub(s.Details.HubID, slices.Collect(maps.Values(selected)), hubstore.MergeLimits(selected), now)
-	result.Details.GeneratedAt = s.Details.GeneratedAt
-	return result
 }
 
 type Periods struct {
@@ -106,35 +79,11 @@ func (t TokenBreakdown) Total() int64 {
 	return t.Input + t.Output + t.CacheRead + t.CacheWrite + t.Unclassified + t.Reasoning
 }
 
-// BreakdownEntry holds tokens and estimated cost for a single client or model.
-type BreakdownEntry struct {
-	Tokens  TokenBreakdown `json:"tokens"`
-	CostUSD float64        `json:"costUsd"`
-}
-
 // DayPoint holds aggregated metrics for a single calendar date (YYYY-MM-DD).
 type DayPoint struct {
-	Date    string                    `json:"date"`
-	Tokens  TokenBreakdown            `json:"tokens"`
-	CostUSD float64                   `json:"costUsd"`
-	Clients map[string]BreakdownEntry `json:"clients,omitempty"`
-	Models  map[string]BreakdownEntry `json:"models,omitempty"`
-}
-
-// ModelSummary aggregates all-time usage for a single AI model.
-type ModelSummary struct {
-	ModelID     string         `json:"modelId"`
-	Tokens      TokenBreakdown `json:"tokens"`
-	TotalTokens int64          `json:"totalTokens"`
-	CostUSD     float64        `json:"costUsd"`
-}
-
-// ClientSummary aggregates all-time usage for a single AI coding tool.
-type ClientSummary struct {
-	Client      string         `json:"client"`
-	Tokens      TokenBreakdown `json:"tokens"`
-	TotalTokens int64          `json:"totalTokens"`
-	CostUSD     float64        `json:"costUsd"`
+	Date    string         `json:"date"`
+	Tokens  TokenBreakdown `json:"tokens"`
+	CostUSD float64        `json:"costUsd"`
 }
 
 // BurnRate describes recent token and cost consumption velocity.
@@ -165,20 +114,17 @@ type NodeSummary struct {
 	BurnRate       *BurnRate `json:"burnRate,omitempty"`
 }
 
-// Details carries rich multi-node, daily-history, model, cache, and burn-rate analytics.
+// Details carries multi-node, daily-history, and burn-rate analytics.
 type Details struct {
-	hubs         map[string]hubstore.Host
-	HubID        string          `json:"hubId,omitempty"`
-	GeneratedAt  time.Time       `json:"generatedAt"`
-	Nodes        []NodeSummary   `json:"nodes"`
-	Daily        []DayPoint      `json:"daily"`
-	Models       []ModelSummary  `json:"models"`
-	Clients      []ClientSummary `json:"clients"`
-	Tokens       TokenBreakdown  `json:"tokens"`
-	CacheHitRate float64         `json:"cacheHitRate"`
-	BurnRate     *BurnRate       `json:"burnRate,omitempty"`
-	OnlineNodes  int             `json:"onlineNodes"`
-	TotalNodes   int             `json:"totalNodes"`
+	hubs        map[string]hubstore.Host
+	nodes       []hubstore.NodeSnapshot // the daily records behind History
+	HubID       string                  `json:"hubId,omitempty"`
+	GeneratedAt time.Time               `json:"generatedAt"`
+	Nodes       []NodeSummary           `json:"nodes"`
+	Daily       []DayPoint              `json:"daily"`
+	BurnRate    *BurnRate               `json:"burnRate,omitempty"`
+	OnlineNodes int                     `json:"onlineNodes"`
+	TotalNodes  int                     `json:"totalNodes"`
 }
 
 // BuildStatsFromHub aggregates per-node Hub snapshots into display Periods, Limits, and rich Details
@@ -189,9 +135,6 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 
 	var periods Periods
 	dayMap := make(map[string]*DayPoint)
-	modelMap := make(map[string]*ModelSummary)
-	clientMap := make(map[string]*ClientSummary)
-	var allTokens TokenBreakdown
 	var nodeSummaries []NodeSummary
 
 	addPeriod := func(p *Period, tokens TokenBreakdown, cost float64, clients map[string]hubstore.Breakdown) {
@@ -240,7 +183,6 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 		for date, d := range n.Days {
 			dt := fromStoreTokens(d.Tokens)
 			noReason := dt.TotalWithoutReasoning()
-			allTokens = addTokenBreakdown(allTokens, dt)
 
 			addPeriod(&periods.AllTime, dt, d.CostUSD, d.Clients)
 			ns.AllTimeTokens += noReason
@@ -264,44 +206,6 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			}
 			dp.Tokens = addTokenBreakdown(dp.Tokens, dt)
 			dp.CostUSD += d.CostUSD
-			for cName, cb := range d.Clients {
-				if dp.Clients == nil {
-					dp.Clients = make(map[string]BreakdownEntry)
-				}
-				cbt := fromStoreTokens(cb.Tokens)
-				cur := dp.Clients[cName]
-				cur.Tokens = addTokenBreakdown(cur.Tokens, cbt)
-				cur.CostUSD += cb.CostUSD
-				dp.Clients[cName] = cur
-
-				cs, ok := clientMap[cName]
-				if !ok {
-					cs = &ClientSummary{Client: cName}
-					clientMap[cName] = cs
-				}
-				cs.Tokens = addTokenBreakdown(cs.Tokens, cbt)
-				cs.TotalTokens += cbt.TotalWithoutReasoning()
-				cs.CostUSD += cb.CostUSD
-			}
-			for mName, mb := range d.Models {
-				if dp.Models == nil {
-					dp.Models = make(map[string]BreakdownEntry)
-				}
-				mbt := fromStoreTokens(mb.Tokens)
-				cur := dp.Models[mName]
-				cur.Tokens = addTokenBreakdown(cur.Tokens, mbt)
-				cur.CostUSD += mb.CostUSD
-				dp.Models[mName] = cur
-
-				ms, ok := modelMap[mName]
-				if !ok {
-					ms = &ModelSummary{ModelID: mName}
-					modelMap[mName] = ms
-				}
-				ms.Tokens = addTokenBreakdown(ms.Tokens, mbt)
-				ms.TotalTokens += mbt.TotalWithoutReasoning()
-				ms.CostUSD += mb.CostUSD
-			}
 		}
 		nodeSummaries = append(nodeSummaries, ns)
 	}
@@ -312,62 +216,23 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 	}
 	slices.SortFunc(daily, func(a, b DayPoint) int { return strings.Compare(a.Date, b.Date) })
 
-	models := make([]ModelSummary, 0, len(modelMap))
-	for _, m := range modelMap {
-		models = append(models, *m)
-	}
-	slices.SortFunc(models, func(a, b ModelSummary) int {
-		if a.CostUSD != b.CostUSD {
-			if a.CostUSD > b.CostUSD {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.ModelID, b.ModelID)
-	})
-
-	clients := make([]ClientSummary, 0, len(clientMap))
-	for _, c := range clientMap {
-		clients = append(clients, *c)
-	}
-	slices.SortFunc(clients, func(a, b ClientSummary) int {
-		if a.CostUSD != b.CostUSD {
-			if a.CostUSD > b.CostUSD {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Client, b.Client)
-	})
-
-	var cacheHitRate float64
-	if denom := allTokens.Input + allTokens.CacheRead; denom > 0 {
-		cacheHitRate = float64(allTokens.CacheRead) / float64(denom) * 100.0
-	}
-
 	stats := &Stats{
 		Periods: periods,
 		Limits:  FromStoreLimits(mergedLimits),
 		Details: &Details{
-			HubID:        hubID,
-			GeneratedAt:  now.UTC(),
-			Nodes:        nodeSummaries,
-			Daily:        daily,
-			Models:       models,
-			Clients:      clients,
-			Tokens:       allTokens,
-			CacheHitRate: cacheHitRate,
-			TotalNodes:   len(nodeSummaries),
+			HubID:       hubID,
+			GeneratedAt: now.UTC(),
+			Nodes:       nodeSummaries,
+			Daily:       daily,
+			TotalNodes:  len(nodeSummaries),
 		},
 	}
-	if hubID != "" {
-		// The WebSocket receiver replaces whole days but reuses its map for later deltas.
-		// Keep this snapshot stable while the UI is reading an earlier generation.
-		for i := range sortedNodes {
-			sortedNodes[i].Days = maps.Clone(sortedNodes[i].Days)
-		}
-		stats.nodes = sortedNodes
+	// The WebSocket receiver replaces whole days but reuses its map for later deltas.
+	// Keep this snapshot stable while the UI is reading an earlier generation.
+	for i := range sortedNodes {
+		sortedNodes[i].Days = maps.Clone(sortedNodes[i].Days)
 	}
+	stats.Details.nodes = sortedNodes
 	stats.Details.updateActivity(now)
 	return stats
 }
@@ -448,10 +313,6 @@ func (s *State) TouchHubNodes(update hubstore.StreamUpdate, now time.Time) bool 
 		}
 	}
 	nextNodes := slices.Clone(d.Nodes)
-	var nextStoreNodes []hubstore.NodeSnapshot
-	if len(s.latest.nodes) > 0 {
-		nextStoreNodes = slices.Clone(s.latest.nodes)
-	}
 	for _, n := range update.Nodes {
 		i := idxByID[n.NodeID]
 		seen := n.SeenAt()
@@ -462,21 +323,11 @@ func (s *State) TouchHubNodes(update hubstore.StreamUpdate, now time.Time) bool 
 		if !n.UpdatedAt.IsZero() {
 			nextNodes[i].UpdatedAt = n.UpdatedAt
 		}
-		for j := range nextStoreNodes {
-			if nextStoreNodes[j].NodeID == n.NodeID {
-				nextStoreNodes[j].LastSeenAt = seen
-				if !n.UpdatedAt.IsZero() {
-					nextStoreNodes[j].UpdatedAt = n.UpdatedAt
-				}
-				break
-			}
-		}
 	}
 	nextDetails := *d
 	nextDetails.Nodes = nextNodes
 	nextStats := *s.latest
 	nextStats.Details = &nextDetails
-	nextStats.nodes = nextStoreNodes
 	s.latest = &nextStats
 	return true
 }
@@ -709,8 +560,8 @@ func (s *State) Touch() {
 // Changed receives after one or more Set calls; only the newest value matters.
 func (s *State) Changed() <-chan struct{} { return s.changed }
 
-// Publication is the desktop projection of the worker. Nodes are needed for
-// per-device and per-Hub queries, but are never part of the public Stats JSON.
+// Publication is the desktop projection of the worker. Nodes hold the daily records
+// for the dashboard, but are never part of the public Stats JSON.
 type Publication struct {
 	Source          string
 	Latest, Initial *Stats
@@ -722,10 +573,21 @@ func (s *State) Publish() Publication {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := Publication{Source: s.source, Latest: s.latest, Initial: s.initial, Pending: s.pending}
-	if p.Latest != nil {
-		p.Nodes = p.Latest.nodes
+	if d := p.details(); d != nil {
+		p.Nodes = d.nodes
 	}
 	return p
+}
+
+// details is the part shown on the dashboard, whose daily records travel in Nodes.
+func (p *Publication) details() *Details {
+	if p.Latest != nil {
+		return p.Latest.Details
+	}
+	if p.Initial != nil {
+		return p.Initial.Details
+	}
+	return nil
 }
 
 // Receive keeps connection-only changes independent of the display and alerts.
@@ -737,8 +599,8 @@ func (s *State) Receive(p *Publication, connection *Connection) {
 		s.notifyConnectionLocked()
 	}
 	if p != nil {
-		if p.Latest != nil {
-			p.Latest.nodes = p.Nodes
+		if d := p.details(); d != nil {
+			d.nodes = p.Nodes
 		}
 		s.source, s.latest, s.initial, s.pending = p.Source, p.Latest, p.Initial, p.Pending
 		s.notifyLocked()

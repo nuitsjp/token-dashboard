@@ -41,7 +41,7 @@ func TestHubUnclassifiedHistory(t *testing.T) {
 		{NodeID: "b", Days: map[string]hubstore.DailyUsage{"2026-12-12": {Tokens: hubstore.TokenCounts{Input: 5, Reasoning: 3}}}},
 	}, hubstore.Limits{}, now)
 	d := stats.Details
-	if stats.Periods.AllTime.TotalTokens != 105 || stats.Periods.Today.CostUSD != 1.25 || d.Tokens.Total() != 108 || d.Tokens.Input != 5 || d.Tokens.Unclassified != 100 || d.Daily[0].Tokens.Unclassified != 100 || d.Models[0].TotalTokens != 100 || d.Clients[0].TotalTokens != 100 || d.Nodes[0].AllTimeTokens != 100 {
+	if stats.Periods.AllTime.TotalTokens != 105 || stats.Periods.Today.CostUSD != 1.25 || d.Daily[0].Tokens.Total() != 108 || d.Daily[0].Tokens.Input != 5 || d.Daily[0].Tokens.Unclassified != 100 || d.Nodes[0].AllTimeTokens != 100 {
 		t.Fatalf("unexpected history: %+v", d)
 	}
 }

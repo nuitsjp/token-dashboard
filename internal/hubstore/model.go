@@ -70,6 +70,17 @@ type DailyUsage struct {
 	CostUSD float64              `json:"costUsd"`
 	Clients map[string]Breakdown `json:"clients,omitempty"`
 	Models  map[string]Breakdown `json:"models,omitempty"`
+	// ClientModels is the model breakdown of each client. Days recorded by older versions lack it.
+	ClientModels map[string]map[string]Breakdown `json:"clientModels,omitempty"`
+}
+
+// Equal reports whether two records of a day hold the same usage.
+func (d DailyUsage) Equal(o DailyUsage) bool {
+	return d.Tokens == o.Tokens &&
+		d.CostUSD == o.CostUSD &&
+		maps.Equal(d.Clients, o.Clients) &&
+		maps.Equal(d.Models, o.Models) &&
+		maps.EqualFunc(d.ClientModels, o.ClientModels, maps.Equal[map[string]Breakdown, map[string]Breakdown])
 }
 
 func (d DailyUsage) validate() error {
@@ -95,6 +106,19 @@ func (d DailyUsage) validate() error {
 			return err
 		}
 	}
+	for client, models := range d.ClientModels {
+		if client == "" {
+			return fmt.Errorf("%w: empty client key", ErrInvalidInput)
+		}
+		for model, v := range models {
+			if model == "" {
+				return fmt.Errorf("%w: empty model key", ErrInvalidInput)
+			}
+			if err := v.validate(); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -113,6 +137,12 @@ func (d DailyUsage) clone() DailyUsage {
 		out.Models = make(map[string]Breakdown, len(d.Models))
 		for k, v := range d.Models {
 			out.Models[k] = v
+		}
+	}
+	if d.ClientModels != nil {
+		out.ClientModels = make(map[string]map[string]Breakdown, len(d.ClientModels))
+		for k, v := range d.ClientModels {
+			out.ClientModels[k] = maps.Clone(v)
 		}
 	}
 	return out

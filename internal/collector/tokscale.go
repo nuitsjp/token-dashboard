@@ -114,6 +114,7 @@ func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]
 		if len(c.Clients) > 0 {
 			clients := make(map[string]hubstore.Breakdown)
 			models := make(map[string]hubstore.Breakdown)
+			var clientModels map[string]map[string]hubstore.Breakdown
 			for _, item := range c.Clients {
 				var tc hubstore.TokenCounts
 				if item.Tokens != nil {
@@ -158,6 +159,10 @@ func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]
 						mb.Tokens = addTokens(mb.Tokens, tc)
 						mb.CostUSD += cost
 						cd.Models[item.ModelID] = mb
+						if clientModels == nil {
+							clientModels = make(map[string]map[string]hubstore.Breakdown)
+						}
+						clientModels[item.Client] = cd.Models
 					}
 					cDays[c.Date] = cd
 				}
@@ -174,6 +179,7 @@ func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]
 			if len(models) > 0 {
 				day.Models = models
 			}
+			day.ClientModels = clientModels
 		} else {
 			cDays := byClient[""]
 			if cDays == nil {
@@ -190,7 +196,7 @@ func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]
 // MergeClientDays combines per-client daily records back into unified daily totals.
 func MergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
 	days := make(map[string]hubstore.DailyUsage)
-	for _, clientDays := range byClient {
+	for client, clientDays := range byClient {
 		for date, cd := range clientDays {
 			day := days[date]
 			day.Tokens = addTokens(day.Tokens, cd.Tokens)
@@ -215,6 +221,12 @@ func MergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[str
 					cur.Tokens = addTokens(cur.Tokens, v.Tokens)
 					cur.CostUSD += v.CostUSD
 					day.Models[k] = cur
+				}
+				if client != "" {
+					if day.ClientModels == nil {
+						day.ClientModels = make(map[string]map[string]hubstore.Breakdown)
+					}
+					day.ClientModels[client] = cd.Models
 				}
 			}
 			days[date] = day

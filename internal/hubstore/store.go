@@ -439,7 +439,7 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 			continue
 		}
 		cloned := day.clone()
-		if existed && dailyUsageEqual(prev, cloned) {
+		if existed && prev.Equal(cloned) {
 			continue
 		}
 		merged.Days[date] = cloned
@@ -490,13 +490,6 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		delta.Via = append([]string(nil), merged.Via...)
 	}
 	return merged, delta, changedData
-}
-
-func dailyUsageEqual(a, b DailyUsage) bool {
-	return a.Tokens == b.Tokens &&
-		a.CostUSD == b.CostUSD &&
-		maps.Equal(a.Clients, b.Clients) &&
-		maps.Equal(a.Models, b.Models)
 }
 
 // MergeLimits selects the latest limitsUpdatedAt entry for each (provider, accountLabel, planLabel),

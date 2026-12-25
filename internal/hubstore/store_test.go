@@ -2,6 +2,7 @@ package hubstore
 
 import (
 	"bytes"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -477,6 +478,41 @@ func TestUnclassifiedTokens(t *testing.T) {
 	}
 	if got := restored.Snapshot().Nodes[0].Days["2026-01-01"].Tokens; got != (TokenCounts{Unclassified: 123}) {
 		t.Fatalf("restore: %+v", got)
+	}
+}
+
+func TestModelsOfEachClientAreStoredAndSent(t *testing.T) {
+	const date = "2026-05-19"
+	dir := t.TempDir()
+	s, err := Open(dir, "hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Breakdown{Tokens: TokenCounts{Input: 10}, CostUSD: 1}
+	day := DailyUsage{Tokens: b.Tokens, CostUSD: b.CostUSD, Clients: map[string]Breakdown{"tool": b}, Models: map[string]Breakdown{"model": b}}
+	ingest := func() StreamUpdate {
+		t.Helper()
+		update, err := s.Ingest(IngestRequest{Nodes: []NodeSnapshot{{NodeID: "pc", UpdatedAt: time.Now(), Days: map[string]DailyUsage{date: day}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return update
+	}
+	ingest()
+	// An updated device adds the models to a day that is otherwise unchanged.
+	day.ClientModels = map[string]map[string]Breakdown{"tool": {"model": b}}
+	if got := ingest().Nodes[0].Days[date]; !got.Equal(day) {
+		t.Fatalf("sent %+v", got)
+	}
+	if s, err = Open(dir, "hub"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot().Nodes[0].Days[date]; !got.Equal(day) {
+		t.Fatalf("restored %+v", got)
+	}
+	day.ClientModels["tool"][""] = b
+	if _, err := s.Ingest(IngestRequest{Nodes: []NodeSnapshot{{NodeID: "pc", UpdatedAt: time.Now(), Days: map[string]DailyUsage{date: day}}}}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("accepted an empty model name: %v", err)
 	}
 }
 
