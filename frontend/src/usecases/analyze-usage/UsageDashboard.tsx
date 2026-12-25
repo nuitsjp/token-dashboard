@@ -65,36 +65,6 @@ function LoadingSummary({ stats, stage }: { stats: Stats; stage: string }) {
   </>;
 }
 
-function UsageLimits({ stats }: { stats: Stats }) {
-  const providers = stats.limits.providers?.filter(p => p.windows?.some(w => w.showMeter)) ?? [];
-  return <section className={styles.panel} aria-label="Usage limits overview">
-    <div className={styles.panelHead}><h3>Usage limits</h3><span className={styles.count}>{providers.length}</span></div>
-    {!providers.length ? <p className={styles.empty}>No usage limits reported.</p> :
-      <div className={styles.limits}>
-        {providers.map((provider, i) => <div key={provider.provider + i}>
-          <div className={styles.provider}>
-            <b>{provider.provider}</b>
-            {provider.planLabel && <span>{provider.planLabel}</span>}
-          </div>
-          {provider.accountLabel && <small title={provider.accountLabel}>{provider.accountLabel}</small>}
-          {provider.windows?.filter(w => w.showMeter).map((window, j) => {
-            const remaining = window.remainingPercent ?? (window.usedPercent == null ? null : 100 - window.usedPercent);
-            return <div key={window.kind + j} className={styles.limit}>
-              <div>
-                <span>{window.label || window.kind}</span>
-                <b>{remaining == null ? 'Unknown' : Math.round(remaining) + '% left'}</b>
-              </div>
-              {remaining != null && <progress max={100} value={remaining} aria-label={provider.provider + ' ' + (window.label || window.kind)}
-                data-level={window.tone} />}
-              {window.resetsAt && <small>Resets {new Date(window.resetsAt).toLocaleString('en-US',
-                { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>}
-            </div>;
-          })}
-        </div>)}
-      </div>}
-  </section>;
-}
-
 function Ranking({ details, models }: { details: Details; models: boolean }) {
   const [all, setAll] = useState(false);
   const rows = models ? details.models?.map(row => ({ ...row, name: row.modelId })) ?? []
@@ -172,7 +142,7 @@ function DashboardData() {
     setHub(value);
     setDevice('');
   }
-  return <div className={styles.dashboard} aria-busy={isPending || isPlaceholderData || !!data?.pending}>
+  return <div className={styles.dashboard} aria-busy={isPending || isPlaceholderData || (!!data?.pending && data.pending !== 'limits')}>
     <div className={styles.head}>
       <div className={styles.title}>
         <Title order={2}>Dashboard</Title>
@@ -201,14 +171,8 @@ function DashboardData() {
       </p> : <>
         {data.pending && data.pending !== 'limits' ? <LoadingSummary stats={stats} stage={data.pending} /> :
           <Summary stats={stats} />}
-        <div className={details ? styles.primary : undefined}>
-          {details && <Activity key={root + '/' + hub + '/' + device} details={details} />}
-          {data.pending === 'limits' ? <p role="status" className={styles.loading}>Loading usage limits…</p> :
-            data.pending && !stats.limits.providers?.length ?
-              <section className={styles.panel} aria-hidden><h3>Usage limits</h3><i className={styles.skeleton} /></section> :
-              <UsageLimits stats={stats} />}
-        </div>
         {details && <>
+          <Activity key={root + '/' + hub + '/' + device} details={details} />
           <Comparison devices={devices} visible={details.nodes ?? []} root={root} selectHub={changeHub} selectDevice={setDevice} />
           <div className={styles.rankings}>
             <Ranking details={details} models={false} />

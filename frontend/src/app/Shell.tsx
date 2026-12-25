@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Events, Window } from '@wailsio/runtime';
-import { useIsMutating, useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Group, Modal, NavLink, Stack, Text } from '@mantine/core';
 import { appInfo, confirmQuit, ready, subscribeClose } from '../features/application/queries';
 import { ErrorNotice } from '../shared/ErrorNotice';
@@ -10,6 +10,9 @@ import { SettingsDraftProvider, useSettingsDraft } from '../usecases/configure-h
 import { useUpdates } from '../features/updates/queries';
 import { UpdateFooter, MockUpdateFooter } from '../usecases/update-app/UpdateFooter';
 import { UpdateApp } from '../usecases/update-app/UpdateApp';
+import { DesktopWidget } from '../usecases/desktop-widget/DesktopWidget';
+import { analyticsKey } from '../features/analytics/queries';
+import { getSettings } from '../features/settings/queries';
 import styles from './Shell.module.css';
 
 const icon = (path: string) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={path} /></svg>;
@@ -37,16 +40,40 @@ function Content() {
     void ready().catch(setError);
     return off;
   }, []);
+  // The window grows out of the widget once the page is drawn, and the content
+  // fades in on the way. Collapsing hides the page and shows it again later.
+  const client = useQueryClient();
+  const [motion, setMotion] = useState<'waiting' | 'opening' | 'collapsing'>('waiting');
+  const drawn = useCallback(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      setMotion('opening');
+      void Events.Emit('main:painted', null);
+    }));
+  }, []);
+  useEffect(() => {
+    if (!main) return;
+    const shown = () => {
+      if (document.hidden) { setMotion('waiting'); return; }
+      // No change is sent to a collapsed page.
+      const widget = Promise.all([getSettings().queryKey, [...analyticsKey, 'widget']].map(queryKey => client.invalidateQueries({ queryKey })));
+      void widget.then(drawn);
+      void client.invalidateQueries();
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => document.removeEventListener('visibilitychange', shown);
+  }, [main, client, drawn]);
+  function collapse() {
+    setMotion('collapsing');
+    void Events.Emit('main:collapse', { route: pathname, unsaved: dirty });
+    // Still visible after this time means that it could not be collapsed.
+    window.setTimeout(() => setMotion(now => now === 'collapsing' ? 'opening' : now), 2000);
+  }
   if (!main) {
     return <Outlet />;
   }
   async function close() { try { await confirmQuit(); } catch (failure) { setError(failure); } }
-  async function switchToWidget() {
-    if (!draft) return;
-    if (!draft.widget.enabled && !await draft.setWidget({ enabled: true })) return;
-    await Window.Minimise();
-  }
   const desktop = !!info.data && !info.data.server;
+  const widget = desktop ? draft?.widget : undefined;
   return <div className={styles.shell}>
     <header className={styles.titlebar} style={{ ['--wails-draggable' as string]: 'drag' }}
       onDoubleClick={e => { if (desktop && e.target === e.currentTarget) void Window.ToggleMaximise(); }}>
@@ -58,11 +85,6 @@ function Content() {
         <span>Token Dashboard</span>
       </div>
       {desktop && <div className={styles.controls}>
-        <button type="button" className={styles.shrink}
-          title="Switch to mini mode" aria-label="Switch to mini mode" disabled={!draft || busy}
-          onClick={() => void switchToWidget().catch(setError)}>
-          {icon('M18 6 6 18M17 18H6V7')}
-        </button>
         <button type="button" className={styles.caption} title="Minimize" aria-label="Minimize" onClick={() => void Window.Minimise()}>
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M0 5h10" stroke="currentColor" /></svg>
         </button>
@@ -74,7 +96,8 @@ function Content() {
         </button>
       </div>}
     </header>
-    <div className={styles.frame}>
+    <div className={styles.body}>
+    <div className={styles.workspace} data-motion={widget ? motion : undefined}><div className={styles.frame}>
       <nav className={styles.side} aria-label="Menu">
         <span className={styles.group}>Monitor</span>
         <NavLink component={Link} to="/dashboard" label="Dashboard" leftSection={icon('M3 3v18h18M8 16v-4m5 4V6m5 10V9')} />
@@ -97,6 +120,8 @@ function Content() {
           <div className={styles.content} key={pathname}><Outlet /></div>
         </Stack>
       </main>
+    </div></div>
+    {widget && <aside className={styles.widget} style={{ width: widget.width || 296 }}><DesktopWidget onCollapse={collapse} onDrawn={drawn} /></aside>}
     </div>
     <Modal opened={closing} onClose={() => setClosing(false)} title="Exit the application?" centered>
       <Stack>

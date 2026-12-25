@@ -10,27 +10,13 @@
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  height: 40px;
+  height: 38px;
   padding-left: 14px;
   background: var(--dashboard-sidebar);
   border-bottom: 1px solid #ffffff10;
   user-select: none;
 }
 .controls { display: flex; align-items: center; height: 100%; --wails-draggable: no-drag; }
-.shrink {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 28px;
-  margin-right: 8px;
-  padding: 0;
-  border: 1px solid #53d4ad45;
-  border-radius: 7px;
-  background: #53d4ad13;
-  color: var(--dashboard-brand);
-  cursor: pointer;
-}
-.shrink:hover, .shrink:focus-visible { color: var(--dashboard-sidebar); background: var(--dashboard-brand); }
 .caption {
   display: grid;
   place-items: center;
@@ -44,9 +30,15 @@
 }
 .caption:hover { background: #ffffff14; color: #eef4f7; }
 .close:hover { background: #c42b1c; color: #fff; }
+.body { flex: 1; min-height: 0; display: flex; }
+.workspace { flex: 1; min-width: 0; container-type: inline-size; }
+.workspace[data-motion="waiting"] { opacity: 0; }
+.workspace[data-motion="opening"] { animation: appear .55s cubic-bezier(.2, .7, .3, 1); }
+.workspace[data-motion="collapsing"] { opacity: 0; transition: opacity .55s .15s ease-in; }
+@keyframes appear { from { opacity: 0; transform: translateX(28px); } }
+.widget { flex: none; min-height: 0; }
 .frame {
-  flex: 1;
-  min-height: 0;
+  height: 100%;
   display: grid;
   grid-template-columns: 202px minmax(0, 1fr);
 }
@@ -109,7 +101,7 @@
 .page { flex: 1; min-height: 0; }
 .page > :not(.content) { flex-shrink: 0; }
 .content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; scrollbar-width: thin; }
-@media(max-width: 860px) {
+@container (max-width: 860px) {
   .frame { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .side { flex-direction: row; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid #ffffff10; }
   .group { display: none; }
@@ -117,7 +109,7 @@
   .side :global(.mantine-NavLink-section) { margin-right: 6px; }
   .main { padding: 14px; height: 100%; }
 }
-@media(max-width: 570px) {
+@container (max-width: 570px) {
   .side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 6px; }
   .side :global(.mantine-NavLink-root) { padding-inline: 6px; font-size: 12px; }
 }

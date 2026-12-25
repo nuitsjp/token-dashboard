@@ -36,7 +36,7 @@ if ($s) {
   return result ? JSON.parse(result) as { state: string; auto: string; account: string; pid: number } : undefined;
 }
 
-export function native(pid: number, action: 'Click' | 'Close main' | 'Has widget' | 'Close widget' | 'Open' | 'Mini mode' | 'Exit desktop app' | 'Exit') {
+export function native(pid: number, action: 'Click' | 'Close main' | 'Has widget' | 'Close widget' | 'Open dashboard' | 'Widget rect' | 'Main rect' | 'Move main' | 'Open' | 'Mini mode' | 'Exit desktop app' | 'Exit') {
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'background.ps1'), String(pid), action],
     { encoding: 'utf8', windowsHide: true, timeout: 15_000 }).trim();
 }

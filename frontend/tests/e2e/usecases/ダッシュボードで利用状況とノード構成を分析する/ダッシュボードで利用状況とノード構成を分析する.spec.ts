@@ -100,13 +100,11 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await expect(page.getByLabel('Nodes topology')).toContainText('work-hub');
       await expect(page.getByLabel('Models breakdown')).toContainText('claude-sonnet-4-5');
       await expect(page.getByLabel('Models breakdown')).toContainText('gpt-5');
-      await expect(page.getByLabel('Usage limits overview')).toContainText('78% left');
       await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(2);
     });
 
     await test.step('手順2', async () => {
       const summary = page.getByLabel('All-time usage');
-      const limits = page.getByLabel('Usage limits overview');
       const models = page.getByLabel('Models breakdown');
       await page.getByRole('button', { name: 'Hubs', exact: true }).click();
       await expect(page.getByLabel('Nodes topology')).toContainText('home-ubuntu · Direct');
@@ -115,7 +113,6 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await expect(page.getByLabel('Burn rate')).toContainText('800/min');
       await expect(page.getByLabel('Nodes topology')).not.toContainText('Home Windows A');
       await expect(models).not.toContainText('claude-sonnet-4-5');
-      await expect(limits).toContainText('No usage limits reported.');
       await page.getByRole('textbox', { name: 'Filter by hub' }).click();
       await page.getByRole('option', { name: 'home-ubuntu · Direct' }).click();
       await expect(summary).toContainText('$1.00');

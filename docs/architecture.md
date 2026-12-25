@@ -36,7 +36,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | デスクトップアプリ本体 | Go・Wails v3、同梱した `resvg.dll`・`tokscale.exe` | トレイ、Win32+`resvg.dll` ネイティブ描画の常駐ミニウィジェット、TURZX 出力、離席判定、Windows 通知、設定操作、新版の確認・取得・検証、本人の認証が必要な照会と同期。トレイ常駐時は収集・集約・転送・表示購読と設定保存を担当する | `cmd/`、`main.go`、`internal/`、`native/resvg/`、`themes/` |
 | Windows サービス | Go・同梱の `tokscale.exe` | `token-dashboard-service.exe` が Windows 起動時からサインアウト後も履歴収集・集約・転送・表示購読と設定保存を担当する。デスクトップと同じ実行ファイルをサービス用に配置し、Wails や USB 機器の初期化前に処理を分ける | `main.go`、`background_windows.go`、`background_pipe_windows.go`、`internal/winservice/` |
-| デスクトップ画面 | React・TypeScript（WebView2） | トレイから開いた時に起動するメインウィンドウ（分析ダッシュボード、ノード構成、TURZXプレビュー、Style管理、接続・ロール・通知設定、更新適用）とクイックポップオーバーを提供する。両方閉じている間はミニウィジェット表示中でも WebView2 を起動・保持しない | `frontend/` |
+| デスクトップ画面 | React・TypeScript（WebView2） | トレイから開いた時に起動するメインウィンドウ（分析ダッシュボード、ノード構成、TURZXプレビュー、Style管理、接続・ロール・通知設定、更新適用）とクイックポップオーバーを提供する。両方閉じている間はミニウィジェット表示中でも WebView2 を起動・保持しない。メイン画面をウィジェットへ畳んだときは、すぐ開き直せるように5分間だけ保持する。未保存の入力がある間は破棄しない | `frontend/` |
 | Headless / Hub デーモン | Pure Go CLI（Linux・Windows、`CGO_ENABLED=0`）、Collector有効時のみ対象OS用 `tokscale` | GUI・`resvg`・USB非依存で動作するバックグラウンドプロセス。設定ファイルと環境変数に従い、Collector、Hub（収集なし純粋Hubを含む）、Upstream Link（Nest Hub中継を含む）を実行する | `cmd/`、`internal/` |
 | 更新インストーラー | NSIS | デスクトップアプリと登録済みサービスの停止後にプログラムを更新し、現在の常駐方式で再開する。アンインストール時にサービスを停止・登録解除する | `build/windows/nsis/` |
 

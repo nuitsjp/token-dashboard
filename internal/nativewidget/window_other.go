@@ -24,6 +24,7 @@ type Config struct {
 type Callbacks struct {
 	FetchData     func() analytics.WidgetView
 	OpenDashboard func()
+	OnMain        func(func())
 	OpenSettings  func()
 	SetView       func(view string)
 	SetUnpinned   func(unpinned bool)
@@ -37,3 +38,8 @@ func New(Renderer, Callbacks) *Manager { return &Manager{} }
 func (*Manager) Sync(Config)           {}
 func (*Manager) Refresh()              {}
 func (*Manager) Close()                {}
+
+func (*Manager) Expand(uintptr, func()) bool { return false }
+func (*Manager) Collapse(func())             {}
+func (*Manager) Painted()                    {}
+func (*Manager) PanelClosed()                {}

@@ -16,11 +16,11 @@ vi.mock('@wailsio/runtime', () => ({
 
 afterEach(() => { cleanup(); get.mockReset(); listeners.clear(); });
 
-it.each(['limits', 'periods'])('shows the first result while %s are still pending', async pending => {
+it.each(['limits', 'periods'])('waits for the totals but not for the limits (%s pending)', async pending => {
   const period = { totalTokens: 42, costUsd: 1 };
   const stats = {
     periods: { today: period, month: period, allTime: period },
-    limits: { providers: [{ provider: 'Codex', windows: [{ label: 'Weekly', showMeter: true }] }] },
+    limits: { providers: [] },
   };
   get.mockReturnValueOnce(new Promise(() => {}))
     .mockResolvedValueOnce({ source: 'Local', stats, pending })
@@ -29,11 +29,12 @@ it.each(['limits', 'periods'])('shows the first result while %s are still pendin
     <MantineProvider><UsageDashboard /></MantineProvider>
   </QueryClientProvider>);
   act(() => listeners.get('usage:changed')!());
-  expect(await screen.findByText(pending === 'limits' ? 'Today' : 'Codex')).toBeInTheDocument();
-  expect(pending === 'limits' ? screen.queryByText('Codex') : screen.queryByLabelText('Today usage')).toBeNull();
-  expect(screen.getByRole('status')).toHaveTextContent('Loading usage');
-  act(() => listeners.get('usage:changed')!());
-  expect(pending === 'limits' ? await screen.findByText('Codex') : await screen.findByLabelText('Today usage')).toBeInTheDocument();
+  if (pending === 'periods') {
+    expect(await screen.findByText('Loading usage history…')).toHaveAttribute('role', 'status');
+    expect(screen.queryByLabelText('Today usage')).toBeNull();
+    act(() => listeners.get('usage:changed')!());
+  }
+  expect(await screen.findByLabelText('Today usage')).toHaveTextContent('42 tokens');
   expect(screen.queryByRole('status')).toBeNull();
 });
 
@@ -50,7 +51,6 @@ it.each(['cached', 'today'])('replaces %s totals without publishing unconfirmed 
   expect(await screen.findByText(pending === 'cached' ? /Showing the last snapshot/ : /Today is provisional/)).toHaveAttribute('role', 'status');
   expect(screen.getAllByText('42 tokens')).toHaveLength(pending === 'cached' ? 3 : 1);
   expect(screen.queryAllByText('$9.00')).toHaveLength(pending === 'cached' ? 3 : 0);
-  expect(screen.queryByText('No usage limits reported.')).toBeNull();
   act(() => listeners.get('usage:changed')!());
   expect(await screen.findByLabelText('Today usage')).toHaveTextContent('123 tokens');
   expect(screen.queryByRole('status')).toBeNull();

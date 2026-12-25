@@ -46,6 +46,7 @@ test('このPCの常駐方式を切り替える @background', async () => {
   let parent: Agent | undefined;
   let app: Awaited<ReturnType<typeof launchBackground>> | undefined;
   let page: Page;
+  const column = () => page.getByLabel('Desktop widget', { exact: true });
   const showWidget = () => page.getByRole('switch', { name: 'Show desktop widget' });
   const remaining = () => node(dir)?.limits?.providers[0]?.windows[0]?.remainingPercent;
   const mode = (name: string) => page.getByRole('radio', { name, exact: true });
@@ -114,20 +115,19 @@ test('このPCの常駐方式を切り替える @background', async () => {
       }
     });
     await test.step('手順4', async () => {
-      await page.getByRole('link', { name: 'Desktop Widget' }).click();
-      await showWidget().click();
-      await app!.widget(true);
-      await expect(showWidget()).toHaveAttribute('aria-checked', 'true');
+      await expect(column()).toBeVisible();
       native(app!.pid, 'Close main');
       await expect.poll(() => page.isClosed()).toBe(true);
       await app!.closed();
-      await app!.widget(true);
+      await app!.widget(false);
     });
     await test.step('手順5', async () => {
+      native(app!.pid, 'Mini mode');
+      await app!.widget(true);
       native(app!.pid, 'Close widget');
       await app!.widget(false);
       await app!.closed();
-      await expect.poll(() => saved().widget.enabled, { timeout: 15_000 }).toBe(false);
+      expect(saved().widget.enabled).toBe(true);
     });
     await test.step('手順6', async () => {
       // Exercise the service with no desktop process, without signing the user out of Windows.
@@ -149,12 +149,13 @@ test('このPCの常駐方式を切り替える @background', async () => {
     });
     await test.step('手順7', async () => {
       app = await launchBackground(exe, false);
+      await app.widget(true);
       native(app.pid, 'Click');
       page = await app.attach();
       await app.widget(false);
       await expect(page.getByLabel('All-time usage')).toContainText('294 tokens', { timeout: 20_000 });
       await page.getByRole('link', { name: 'Desktop Widget' }).click();
-      await expect(showWidget()).toHaveAttribute('aria-checked', 'false');
+      await expect(showWidget()).toHaveAttribute('aria-checked', 'true');
       await openSettings();
       await expect(mode('Windows service')).toBeChecked();
       await expect.poll(remaining, { timeout: 20_000 }).toBe(42);
@@ -170,14 +171,9 @@ test('このPCの常駐方式を切り替える @background', async () => {
       expect(node(dir, 'peer').days[today].tokens.input).toBe(23);
     });
     await test.step('手順9', async () => {
-      await page.getByRole('link', { name: 'Desktop Widget' }).click();
-      await showWidget().click();
-      await app!.widget(true);
-      native(app!.pid, 'Close widget');
-      await app!.widget(false);
-      await expect(showWidget()).toHaveAttribute('aria-checked', 'false');
       native(app!.pid, 'Close main');
       await app!.closed();
+      await app!.widget(false);
       record(432, 42);
       await expect.poll(() => upstream()?.days[today].tokens.input, { timeout: 65_000 }).toBe(432);
     });
@@ -185,10 +181,8 @@ test('このPCの常駐方式を切り替える @background', async () => {
       native(app!.pid, 'Open');
       page = await app!.attach();
       await expect(page.getByLabel('All-time usage')).toContainText('455 tokens', { timeout: 20_000 });
-      native(app!.pid, 'Mini mode');
-      await app!.widget(true);
-      await page.getByRole('link', { name: 'Desktop Widget' }).click();
-      await expect(showWidget()).toHaveAttribute('aria-checked', 'true');
+      await expect(column()).toBeVisible();
+      await app!.widget(false);
     });
     await test.step('受け入れ条件', async () => {
       await page.getByRole('link', { name: 'Desktop Widget' }).click();

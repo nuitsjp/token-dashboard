@@ -136,7 +136,8 @@ func run() error {
 	var windowMu sync.Mutex
 	var window *application.WebviewWindow
 	var popoverWin *application.WebviewWindow
-	var windowOpen atomic.Bool
+	var windowOpen atomic.Bool // false while the main window is collapsed
+	var quitting atomic.Bool
 	var popoverOpen atomic.Bool
 	var nativeWidget *nativewidget.Manager
 
@@ -270,43 +271,90 @@ func run() error {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 
+	// Collapsing only hides the page, so that it comes back as it was. It is
+	// released after a while to free the memory of WebView2.
+	const keepCollapsed = 5 * time.Minute
+	lastRoute := "/dashboard"
+	var release *time.Timer
+	releaseCollapsed := func() {
+		application.InvokeAsync(func() {
+			windowMu.Lock()
+			w := window
+			windowMu.Unlock()
+			if w != nil && !windowOpen.Load() {
+				w.Close()
+			}
+		})
+	}
+	// Whether the widget is on the screen now. Closing hides it and collapsing
+	// shows it, both without a change to the setting.
+	var widgetShown atomic.Bool
+	var syncWidgetWindow func()
+	hideWidget := func() {
+		application.InvokeAsync(func() { lastRoute = "/dashboard" })
+		widgetShown.Store(false)
+		syncWidgetWindow()
+	}
 	showMain := func(route string) {
+		if settings.WidgetSetting(settingsService).Enabled && !widgetShown.Swap(true) {
+			syncWidgetWindow()
+		}
 		windowMu.Lock()
 		existing := window
 		windowMu.Unlock()
+		if release != nil {
+			release.Stop()
+		}
 		if existing != nil {
-			existing.Show()
-			existing.Restore()
-			existing.Focus()
+			if !windowOpen.Swap(true) {
+				controls.Ready.Store(true)
+			}
+			show := func() {
+				existing.Show()
+				existing.Restore()
+				existing.Focus()
+			}
+			if !nativeWidget.Expand(uintptr(existing.NativeWindow()), show) {
+				show()
+			}
 			if route != "" {
 				existing.EmitEvent("main:navigate", route)
 			}
 			return
 		}
 		if route == "" {
-			route = "/dashboard"
+			route = lastRoute
 		}
 		title := cfg.Name + " v" + cfg.Version
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Title: title, Width: 1330, Height: 880, URL: "/#" + route,
-			Frameless: true,
-			Windows:   application.WindowsWindow{Theme: application.Dark},
+			Frameless: true, Hidden: true, BackgroundColour: application.NewRGB(22, 23, 27),
+			Windows: application.WindowsWindow{Theme: application.Dark},
 		})
-		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		w.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
+			nativeWidget.PanelClosed()
 			windowMu.Lock()
 			if window == w {
 				window = nil
 			}
 			windowMu.Unlock()
-			windowOpen.Store(false)
 			controls.Ready.Store(false)
+			// Closing the open window closes the widget in it as well.
+			if windowOpen.Swap(false) && !quitting.Load() {
+				go hideWidget()
+			}
 		})
 		windowMu.Lock()
 		window = w
 		windowMu.Unlock()
 		windowOpen.Store(true)
-		w.Show()
-		w.Focus()
+		show := func() {
+			w.Show()
+			w.Focus()
+		}
+		if !nativeWidget.Expand(uintptr(w.NativeWindow()), show) {
+			show()
+		}
 	}
 
 	openWindow := func() { showMain("") }
@@ -342,7 +390,7 @@ func run() error {
 
 	var refreshMiniMenu func(bool)
 	var syncWidgetMu sync.Mutex
-	var syncWidgetWindow func()
+	var widgetEnabled bool // the setting at the last sync
 	syncWidgetWindow = func() {
 		if serverMode || app == nil || nativeWidget == nil {
 			return
@@ -350,15 +398,20 @@ func run() error {
 		syncWidgetMu.Lock()
 		defer syncWidgetMu.Unlock()
 		wCfg := settings.WidgetSetting(settingsService)
+		if wCfg.Enabled != widgetEnabled {
+			widgetEnabled = wCfg.Enabled
+			widgetShown.Store(wCfg.Enabled)
+		}
+		visible := widgetShown.Load()
 		if refreshMiniMenu != nil {
-			refreshMiniMenu(wCfg.Enabled)
+			refreshMiniMenu(visible)
 		}
 		displayOffHint := ""
 		if roles, err := settings.Roles(settingsService); err == nil && !roles.DisplayEnabled {
 			displayOffHint = "Display is turned off in Connection settings."
 		}
 		nativeWidget.Sync(nativewidget.Config{
-			Enabled:        wCfg.Enabled,
+			Enabled:        visible,
 			View:           wCfg.View,
 			X:              wCfg.X,
 			Y:              wCfg.Y,
@@ -367,12 +420,16 @@ func run() error {
 			Unpinned:       wCfg.Unpinned,
 			DisplayOffHint: displayOffHint,
 		})
+		if !visible {
+			releaseCollapsed()
+		}
 	}
 	if !serverMode {
 		nativeWidget = nativewidget.New(renderer, nativewidget.Callbacks{
 			FetchData: analyticsService.GetWidget,
+			OnMain:    application.InvokeSync,
 			OpenDashboard: func() {
-				application.InvokeAsync(func() { showMain("/dashboard") })
+				application.InvokeAsync(func() { showMain("") })
 			},
 			OpenSettings: func() {
 				application.InvokeAsync(func() { showMain("/desktop-widget") })
@@ -398,14 +455,7 @@ func run() error {
 					logger.Warn("widget_bounds_save_failed")
 				}
 			},
-			CloseByUser: func() {
-				if err := settings.SetWidgetEnabled(settingsService, false); err != nil {
-					logger.Warn("widget_close_failed")
-					return
-				}
-				emit("settings:changed", nil)
-				syncWidgetWindow()
-			},
+			CloseByUser: hideWidget,
 		})
 	}
 
@@ -424,6 +474,7 @@ func run() error {
 		MarshalError: fault.Marshal,
 		ShouldQuit:   controls.ShouldQuit,
 		OnShutdown: func() {
+			quitting.Store(true)
 			if nativeWidget != nil {
 				nativeWidget.Close()
 			}
@@ -524,13 +575,38 @@ func run() error {
 	var setServiceMenu func(bool)
 	updateReady := func(string) {}
 	if !serverMode {
-		if slices.Contains(os.Args[1:], "--show") {
-			app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-				application.InvokeSync(openWindow)
-			})
-		}
 		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-			application.InvokeAsync(syncWidgetWindow)
+			// The main window grows out of the widget, so show the widget first.
+			syncWidgetWindow()
+			if slices.Contains(os.Args[1:], "--show") {
+				application.InvokeSync(openWindow)
+			}
+		})
+		app.Event.On("main:painted", func(*application.CustomEvent) { nativeWidget.Painted() })
+		app.Event.On("main:collapse", func(e *application.CustomEvent) {
+			if !widgetShown.Swap(true) {
+				syncWidgetWindow()
+			}
+			page, _ := e.Data.(map[string]any)
+			nativeWidget.Collapse(func() {
+				application.InvokeSync(func() {
+					windowMu.Lock()
+					w := window
+					windowMu.Unlock()
+					if w == nil {
+						return
+					}
+					w.Hide()
+					windowOpen.Store(false)
+					controls.Ready.Store(false)
+					if route, ok := page["route"].(string); ok {
+						lastRoute = route
+					}
+					if page["unsaved"] != true {
+						release = time.AfterFunc(keepCollapsed, releaseCollapsed)
+					}
+				})
+			})
 		})
 		menu := application.NewMenu()
 		update := menu.Add("").SetHidden(true)
@@ -570,9 +646,10 @@ func run() error {
 		mini.OnClick(func(*application.Context) {
 			if err := settings.SetWidgetEnabled(settingsService, mini.Checked()); err != nil {
 				logger.Warn("widget_toggle_failed")
-				application.InvokeSync(func() { refreshMiniMenu(settings.WidgetSetting(settingsService).Enabled) })
+				refreshMiniMenu(widgetShown.Load())
 				return
 			}
+			widgetShown.Store(mini.Checked())
 			settingsService.OnWidgetSaved()
 		})
 		setServiceMenu = func(service bool) {
@@ -638,7 +715,9 @@ func run() error {
 			})
 		}
 	}
-	if !info.UIMock {
+	// Only a release has its version built in. A local build is always older than
+	// the latest release, so it checks for updates only when asked to.
+	if !info.UIMock && buildVersion != "" {
 		if serverMode {
 			go updates.Run(ctx, updateService, updateReady)
 		} else {

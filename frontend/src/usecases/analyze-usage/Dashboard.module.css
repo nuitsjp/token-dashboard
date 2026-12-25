@@ -30,13 +30,13 @@
 .dashboard small, .note, .calendarHead { font-size: 12px; color: var(--sub); }
 .dashboard button { cursor: pointer; color: inherit; padding: 0; border: 0; background: none; font: inherit; }
 .dashboard button:disabled { opacity: .45; cursor: default; }
-.head, .title, .controls, .panelHead, .calendarHead, .provider, .limit > div, .legend, .chartReadout, .axis {
+.head, .title, .controls, .panelHead, .calendarHead, .legend, .chartReadout, .axis {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
-.head, .panelHead, .provider, .limit > div, .axis { justify-content: space-between; }
+.head, .panelHead, .axis { justify-content: space-between; }
 .title span {
   padding: 4px 10px;
   border-radius: 6px;
@@ -75,8 +75,7 @@
 .summary span, .breakdown span { color: #c3cedb; font-size: 12px; font-weight: 500; }
 .summary strong { font-size: clamp(18px, 2.3cqw, 26px); font-weight: 610; letter-spacing: -.035em; line-height: 1.4; overflow-wrap: anywhere; }
 .summary div:first-child strong { color: var(--mint); }
-.primary, .rankings { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(256px, 28%); }
-.rankings { grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); align-items: start; }
+.rankings { display: grid; gap: 16px; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); align-items: start; }
 .panel { padding: 16px 18px; }
 .panelHead { margin-bottom: 14px; }
 .panelHead > .count { margin-left: auto; }
@@ -126,19 +125,6 @@
 .calendar [data-level="3"] { background: #33ad8c; }
 .calendar [data-level="4"] { background: #70e3bb; }
 .cells i[data-date]:hover { outline: 1px solid white; }
-.limits { max-height: 337px; overflow-y: auto; padding-right: 5px; scrollbar-width: thin; }
-.limits > div + div { border-top: 1px solid var(--edge); padding-top: 14px; margin-top: 14px; }
-.provider { font-size: 13px; overflow-wrap: anywhere; }
-.provider span { color: var(--blue); font-size: 11px; }
-.limits small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.limit { margin-top: 11px; }
-.limit > div { color: var(--dashboard-label); font-size: 12px; }
-.limit > small { font-size: 11px; margin-top: 4px; }
-.limit progress { display: block; appearance: none; border: 0; background: var(--dashboard-track); width: 100%; height: 5px; border-radius: 4px; overflow: hidden; margin-top: 5px; }
-.limit progress::-webkit-progress-bar { background: var(--dashboard-track); }
-.limit progress::-webkit-progress-value { background: var(--mint); border-radius: 4px; }
-.limit progress[data-level=warning]::-webkit-progress-value { background: var(--dashboard-warning); }
-.limit progress[data-level=danger]::-webkit-progress-value { background: var(--dashboard-danger); }
 .tableWrap { overflow-x: auto; scrollbar-width: thin; }
 .dashboard table { border-collapse: collapse; width: 100%; font-size: 13px; text-align: right; }
 .dashboard th { color: var(--sub); font-weight: 500; font-size: 12px; padding-bottom: 9px; white-space: nowrap; }
@@ -158,10 +144,7 @@
 .breakdown div { display: grid; gap: 4px; }
 .breakdown b { font-size: 16px; }
 @container (max-width: 930px) {
-  .primary, .rankings { grid-template-columns: minmax(0, 1fr); }
-  .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 18px; }
-  .limits > div + div { border: none; padding: 0; margin: 0; }
-  .limits > div { min-width: 0; }
+  .rankings { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 765px) {
   .summary { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; }

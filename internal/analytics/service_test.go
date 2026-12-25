@@ -100,3 +100,26 @@ func TestDashboardAndWidgetShareLimitColorsWithoutChangingSnapshot(t *testing.T)
 		t.Fatal("dashboard changed the shared snapshot")
 	}
 }
+
+func TestWidgetShowsLimitsBeforeTheHistory(t *testing.T) {
+	state := usage.NewState()
+	api := New(state, nil)
+	percent := 45.0
+	stats := &usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{{
+		Provider: "Codex", Windows: []usage.Window{{Kind: "session", ShowMeter: true, RemainingPercent: &percent}},
+	}}}}
+	for _, test := range []struct {
+		stats   *usage.Stats
+		pending string
+		plans   int
+	}{{nil, "periods", 0}, {stats, "periods", 1}, {stats, "cached", 0}, {&usage.Stats{}, "limits", 0}} {
+		state.SetInitial(test.stats, test.pending)
+		if got := api.GetWidget(); !got.Loading || len(got.Plans) != test.plans {
+			t.Errorf("%s: %+v", test.pending, got)
+		}
+	}
+	state.Set(stats)
+	if got := api.GetWidget(); got.Loading || len(got.Plans) != 1 {
+		t.Errorf("complete: %+v", got)
+	}
+}
