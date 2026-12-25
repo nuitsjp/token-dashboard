@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildDesktop, launchBackground, native } from '../../support/background';
+import { powershell } from '../../support/desktop';
 
 test.use({ trace: 'off' }); // This test deliberately destroys and recreates the CDP target.
 
@@ -44,8 +45,11 @@ test('メイン画面を開いて畳む', async () => {
       await app!.widget(false); // The widget hides when the window has its full size.
       await expect(column()).toBeVisible();
       const main = rect('Main rect');
-      // The widget starts at the right edge of the screen, so the window grows to the left.
-      expect(main).toMatchObject({ top: home.top, right: home.right });
+      // The widget starts at the right edge of the screen, so the window grows to the left
+      // and stays inside the work area, which can be smaller than its usual size.
+      const work = JSON.parse(powershell('Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Screen]::PrimaryScreen.WorkingArea | Select-Object Left,Bottom | ConvertTo-Json')) as { Left: number; Bottom: number };
+      expect(main.left).toBe(Math.max(work.Left, home.right - main.width));
+      expect(main.top).toBe(Math.min(home.top, work.Bottom - main.height));
       expect(main.left).toBeLessThan(home.left);
     });
     await test.step('手順2', async () => {
