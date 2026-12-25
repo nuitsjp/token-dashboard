@@ -39,6 +39,36 @@ func TestWidgetPlansMatchGauges(t *testing.T) {
 	}
 }
 
+// Contracts with a window displayed as 0% follow all others, on the widget and both USB layouts.
+func TestDepletedContractsComeLast(t *testing.T) {
+	limits := usage.Limits{Providers: []usage.Provider{
+		themeProvider("depleted", 0, 90), themeProvider("unknown", -1), themeProvider("normal", 85),
+		themeProvider("rounded", 0.4), themeProvider("low", 1),
+	}}
+	want := []string{"low", "normal", "unknown", "depleted", "rounded"}
+	names := func(contracts []ThemeContract) (out []string) {
+		for _, c := range contracts {
+			out = append(out, c.Provider)
+		}
+		return out
+	}
+	data := themeData(&usage.Stats{Limits: limits}, time.Now(), "Hub", 0)
+	if got := names(WidgetPlans(limits, time.Now())); !reflect.DeepEqual(got, want) {
+		t.Fatalf("widget = %v, want %v", got, want)
+	}
+	if got := names(data.GaugePanels); !reflect.DeepEqual(got, want) {
+		t.Fatalf("gauges = %v, want %v", got, want)
+	}
+	// Bars stack two contracts per column in the same order.
+	var bars []string
+	for _, column := range data.BarColumns {
+		bars = append(bars, names(column.Contracts)...)
+	}
+	if !reflect.DeepEqual(bars, want) {
+		t.Fatalf("bars = %v, want %v", bars, want)
+	}
+}
+
 // Nil snapshots must display the selected source's waiting message, without invented statistics.
 func TestThemeDataWaiting(t *testing.T) {
 	for _, source := range []string{"Hub", "Local"} {

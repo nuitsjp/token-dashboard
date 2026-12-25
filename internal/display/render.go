@@ -159,6 +159,18 @@ func (g group) lowest() float64 {
 	return low
 }
 
+// compareLowest orders contracts by their lowest remaining percent. Unknown contracts (+Inf) follow
+// the usable ones, and contracts with a window displayed as 0% come last.
+func compareLowest(a, b float64) int {
+	depleted := func(low float64) int {
+		if math.Round(low) <= 0 {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(depleted(a), depleted(b)), cmp.Compare(a, b))
+}
+
 const (
 	limitsLeft   = tokensRight + 54
 	limitsTop    = 26
@@ -173,12 +185,12 @@ const (
 	columnGroups = 2 // contracts per column
 )
 
-// layoutPages sorts groups by their lowest remaining percent, keeping Hub order for ties, and puts
+// layoutPages sorts groups with compareLowest, keeping Hub order for ties, and puts
 // each under the leftmost column that stays within columnRows windows and columnGroups contracts.
 // A group that would need a fifth column goes to the next page, which is laid out the same way.
 func layoutPages(gs []group) [][][]group {
 	rest := slices.Clone(gs)
-	slices.SortStableFunc(rest, func(a, b group) int { return cmp.Compare(a.lowest(), b.lowest()) })
+	slices.SortStableFunc(rest, func(a, b group) int { return compareLowest(a.lowest(), b.lowest()) })
 	var pages [][][]group
 	for len(rest) > 0 {
 		var out [][]group
