@@ -39,17 +39,23 @@ function WindowButtons() {
         <path d="M12 17v5M9 3h6l-1 6 3 4H7l3-4z" />
       </svg>
     </button>
-    <button className={styles.expand} type="button" title="Open dashboard" aria-label="Open dashboard" onClick={openDashboard}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="M5 19 19 5M8 5h11v11" />
-      </svg>
-    </button>
     <button className={styles.close} type="button" title="Close widget" aria-label="Close widget" onClick={() => void Window.Close()}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
         <path d="m6 6 12 12M18 6 6 18" />
       </svg>
     </button>
   </div>;
+}
+
+// The handle on the edge between the widget and the main window opens and
+// collapses the main window. It stays in the same place in both states.
+function Rail({ open, onClick }: { open?: boolean; onClick: () => void }) {
+  return <button className={styles.rail} type="button" onClick={onClick}>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d={open ? 'm9.5 7 5 5-5 5' : 'm14.5 7-5 5 5 5'} />
+    </svg>
+    <span>{open ? 'Collapse' : 'Open dashboard'}</span>
+  </button>;
 }
 
 const widgetViews: readonly { id: WidgetView; label: string }[] = [
@@ -245,7 +251,7 @@ function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
 
   return (
     <Panel view="limits">
-      {!plans?.length ? <EmptyState>No usage limits reported</EmptyState> : <>
+      {!plans?.length ? <EmptyState>{analytics?.loading ? 'Loading usage limits…' : 'No usage limits reported'}</EmptyState> : <>
         <div className={styles.scrollArea} ref={list} aria-label="Usage limits list" tabIndex={0}>
           {plans.map((plan, i) => <ProviderCard key={plan.provider + plan.plan + i} plan={plan} />)}
         </div>
@@ -296,17 +302,20 @@ function DevicesView({ analytics }: { analytics?: AnalyticsView }) {
   );
 }
 
-function WidgetContent({ analytics, view, onViewChange, hint }: {
-  analytics?: AnalyticsView; view: WidgetView; onViewChange: (view: WidgetView) => void; hint?: string;
+function WidgetContent({ analytics, view, onViewChange, hint, onCollapse }: {
+  analytics?: AnalyticsView; view: WidgetView; onViewChange: (view: WidgetView) => void; hint?: string; onCollapse?: () => void;
 }) {
+  const embedded = !!onCollapse;
+  const Content = embedded ? 'div' : 'main';
   const tray = hint ? undefined : analytics?.tray;
   return (
-    <div className={styles.widget} aria-label="Desktop widget" onDoubleClick={openFromBackground}>
-      <DragHeader tray={tray} displayOff={!!hint} />
-      <main className={styles.content}>
+    <div className={styles.widget} aria-label="Desktop widget" data-embedded={embedded || undefined} onDoubleClick={embedded ? undefined : openFromBackground}>
+      {!embedded && <DragHeader tray={tray} displayOff={!!hint} />}
+      <Rail open={embedded} onClick={onCollapse ?? openDashboard} />
+      <Content className={styles.content}>
         {hint ? <EmptyState>{hint}</EmptyState> : view === 'usage' ? <UsageView analytics={analytics} />
           : view === 'limits' ? <LimitsView analytics={analytics} /> : <DevicesView analytics={analytics} />}
-      </main>
+      </Content>
       <footer className={styles.footer}>
         <div className={styles.viewPicker}>
           <select aria-label="Widget view" value={view} onChange={event => onViewChange(normalizeWidgetView(event.target.value))}>
@@ -318,24 +327,28 @@ function WidgetContent({ analytics, view, onViewChange, hint }: {
           <span>{compact(tray.todayTokens)} tokens</span>
           <strong>{cost(tray.todayCostUsd)}</strong>
         </span>}
-        <span className={styles.grip} aria-hidden="true" />
+        {!embedded && <span className={styles.grip} aria-hidden="true" />}
       </footer>
     </div>
   );
 }
 
-export function DesktopWidget() {
+// With onCollapse it is the right column of the main window, without its own title bar.
+export function DesktopWidget({ onCollapse, onDrawn }: { onCollapse?: () => void; onDrawn?: () => void }) {
   const queryClient = useQueryClient();
   const draft = useSettingsDraft();
   const hint = draft?.displayOffHint;
   const view = normalizeWidgetView(draft?.widget.view);
-  const { data: analytics } = useQuery({ ...getWidget(), enabled: !hint });
+  const { data: analytics, isPending } = useQuery({ ...getWidget(), enabled: !hint });
 
   useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey })), [queryClient]);
+
+  const drawn = !!hint || !isPending;
+  useEffect(() => { if (drawn) onDrawn?.(); }, [drawn, onDrawn]);
 
   function changeView(next: WidgetView) {
     if (next !== view) draft?.setWidget({ view: next });
   }
 
-  return <WidgetContent analytics={analytics} view={view} onViewChange={changeView} hint={hint} />;
+  return <WidgetContent analytics={analytics} view={view} onViewChange={changeView} hint={hint} onCollapse={onCollapse} />;
 }

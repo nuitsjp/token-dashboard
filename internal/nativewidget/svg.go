@@ -23,6 +23,7 @@ const (
 	headerHeight = 38
 	footerHeight = 36
 	moreHeight   = 28
+	railWidth    = 24
 )
 
 // Palette matches frontend/src/style.css and DesktopWidget.module.css.
@@ -67,6 +68,7 @@ type State struct {
 	DisplayOffHint string
 	ScrollY        int
 	HoverID        string
+	Opening        bool // the main window is about to grow out of the widget
 	Data           analytics.WidgetView
 }
 
@@ -111,40 +113,38 @@ func Build(s State) Layout {
 	fmt.Fprintf(&b, `<defs><clipPath id="bodyClip"><rect x="0" y="%d" width="%d" height="%d"/></clipPath></defs>`,
 		headerHeight, w, h-headerHeight-footerHeight)
 
-	// Background and border
-	fmt.Fprintf(&b, `<rect x="0.5" y="0.5" width="%d" height="%d" rx="9" fill="%s" stroke="#ffffff" stroke-opacity="0.15" stroke-width="1"/>`,
-		w-1, h-1, colSurface)
+	// Windows rounds the corners and draws the border. The picture fills them,
+	// because they are square while the main window grows or shrinks.
+	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="%s"/>`, w, h, colSurface)
 
 	hits := make([]HitTarget, 0, 8)
 
 	// Header buttons (right aligned, 23x23 with 2px gap)
 	btnY := 8
 	closeRect := Rect{X: w - 9 - 23, Y: btnY, W: 23, H: 23}
-	expandRect := Rect{X: closeRect.X - 2 - 23, Y: btnY, W: 23, H: 23}
-	pinRect := Rect{X: expandRect.X - 2 - 23, Y: btnY, W: 23, H: 23}
+	pinRect := Rect{X: closeRect.X - 2 - 23, Y: btnY, W: 23, H: 23}
+	railRect := Rect{X: 0, Y: headerHeight, W: railWidth, H: h - headerHeight}
 	hits = append(hits,
 		HitTarget{ID: "pin", Rect: pinRect},
-		HitTarget{ID: "expand", Rect: expandRect},
+		HitTarget{ID: "expand", Rect: railRect},
 		HitTarget{ID: "close", Rect: closeRect},
 	)
 
-	drawHeader(&b, w, s, pinRect, expandRect, closeRect)
+	drawHeader(&b, w, s, pinRect, closeRect)
+	drawRail(&b, railRect, s)
 
 	// Body area
-	padX := 15
-	if w <= 285 {
-		padX = 11
-	}
+	padX := railWidth + 12
 	bodyTop := headerHeight
 	bodyH := h - headerHeight - footerHeight
-	bodyW := w - padX*2
+	bodyW := w - padX - 14
 
 	maxScroll := 0
 	scrollY := max(0, s.ScrollY)
 	moreMode := ""
 
 	if s.DisplayOffHint != "" {
-		drawEmpty(&b, w, bodyTop, bodyH, s.DisplayOffHint)
+		drawEmpty(&b, w+railWidth, bodyTop, bodyH, s.DisplayOffHint)
 	} else {
 		switch view {
 		case "usage":
@@ -174,7 +174,7 @@ func Build(s State) Layout {
 	}
 }
 
-func drawHeader(b *bytes.Buffer, w int, s State, pinRect, expandRect, closeRect Rect) {
+func drawHeader(b *bytes.Buffer, w int, s State, pinRect, closeRect Rect) {
 	padL := 13
 	brandFont := 12.5
 	if w <= 285 {
@@ -233,18 +233,6 @@ func drawHeader(b *bytes.Buffer, w int, s State, pinRect, expandRect, closeRect 
 	fmt.Fprintf(b, `<g transform="translate(%d,%d) scale(0.5833)" stroke="%s" fill="%s" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 3 4H7l3-4z"/></g>`,
 		pinRect.X+4, pinRect.Y+4, pinStroke, pinFill)
 
-	// Expand button
-	expBg := "#53d4ad16"
-	expStroke := colBrand
-	if s.HoverID == "expand" {
-		expBg = colMint
-		expStroke = colSurface
-	}
-	fmt.Fprintf(b, `<rect x="%d" y="%d" width="%d" height="%d" rx="5" fill="%s" stroke="%s" stroke-opacity="0.3"/>`,
-		expandRect.X, expandRect.Y, expandRect.W, expandRect.H, expBg, colBrand)
-	fmt.Fprintf(b, `<g transform="translate(%d,%d) scale(0.5833)" stroke="%s" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M8 5h11v11"/></g>`,
-		expandRect.X+4, expandRect.Y+4, expStroke)
-
 	// Close button
 	clsBg := "transparent"
 	clsStroke := colSub
@@ -257,11 +245,25 @@ func drawHeader(b *bytes.Buffer, w int, s State, pinRect, expandRect, closeRect 
 		closeRect.X+4, closeRect.Y+4, clsStroke)
 }
 
-func drawFooter(b *bytes.Buffer, w, h int, view string, hoverPicker, showToday bool, data analytics.WidgetView) Rect {
-	padL := 13
-	if w <= 285 {
-		padL = 9
+// drawRail draws the handle on the edge where the main window comes out. The
+// page draws the same handle there while the main window is open.
+func drawRail(b *bytes.Buffer, r Rect, s State) {
+	bg, ink := colRecess, colLabel
+	if s.HoverID == "expand" || s.Opening {
+		bg, ink = "#234a42", colMint
 	}
+	label := "Open dashboard"
+	if s.Opening {
+		label = "Opening…"
+	}
+	fmt.Fprintf(b, `<rect y="%d" width="%d" height="%d" fill="%s"/>`, r.Y, r.W, r.H, bg)
+	fmt.Fprintf(b, `<path d="M0 %d.5H%d.5V%d" fill="none" stroke="%s"/>`, r.Y, r.W-1, r.Y+r.H, colEdge)
+	fmt.Fprintf(b, `<path d="M14.5 %dl-5 5 5 5" fill="none" stroke="%s" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`, r.Y+13, ink)
+	fmt.Fprintf(b, `<text transform="translate(16,%d) rotate(-90)" text-anchor="end" font-family="Segoe UI" font-size="11.5" font-weight="600" fill="%s">%s</text>`, r.Y+33, ink, label)
+}
+
+func drawFooter(b *bytes.Buffer, w, h int, view string, hoverPicker, showToday bool, data analytics.WidgetView) Rect {
+	padL := railWidth + 12
 	fy := h - footerHeight
 	// View picker button
 	label := "Limits"
@@ -318,7 +320,11 @@ func drawEmpty(b *bytes.Buffer, w, bodyTop, bodyH int, msg string) {
 func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int, hoverMore bool, data analytics.WidgetView) (maxScroll, clampedScroll int, moreMode string, moreRect Rect) {
 	plans := data.Plans
 	if len(plans) == 0 {
-		drawEmpty(b, w, bodyTop, bodyH, "No usage limits reported")
+		message := "No usage limits reported"
+		if data.Loading {
+			message = "Loading usage limits…"
+		}
+		drawEmpty(b, w+railWidth, bodyTop, bodyH, message)
 		return 0, 0, "", Rect{}
 	}
 
@@ -434,10 +440,10 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 		if hoverMore {
 			moreCol = colInk
 		}
-		fmt.Fprintf(b, `<rect x="1" y="%d" width="%d" height="%d" fill="%s"/>`, moreRect.Y, w-2, moreHeight, colSurface)
+		fmt.Fprintf(b, `<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>`, padX, moreRect.Y, bodyW, moreHeight, colSurface)
 		fmt.Fprintf(b, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1"/>`, padX, moreRect.Y, padX+bodyW, moreRect.Y, colEdge)
 		fmt.Fprintf(b, `<text x="%d" y="%d" text-anchor="middle" font-family="Segoe UI" font-size="11.5" font-weight="500" fill="%s">%s</text>`,
-			w/2, moreRect.Y+18, moreCol, esc(moreLabel))
+			padX+bodyW/2, moreRect.Y+18, moreCol, esc(moreLabel))
 	}
 	return maxScroll, scrollY, moreMode, moreRect
 }

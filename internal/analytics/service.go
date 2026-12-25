@@ -102,6 +102,7 @@ func (s *Service) Get() View {
 }
 
 type WidgetView struct {
+	Loading  bool                    `json:"loading,omitempty"` // the first collection is still running
 	Tray     tray.Summary            `json:"tray"`
 	Plans    []display.ThemeContract `json:"plans"`
 	Daily    []usage.DayPoint        `json:"daily"`
@@ -112,7 +113,14 @@ type WidgetView struct {
 func (s *Service) GetWidget() WidgetView {
 	stats, _ := s.state.Snapshot()
 	view := WidgetView{Tray: tray.Summarize(stats)}
-	if stats != nil {
+	if stats == nil {
+		// The limits can arrive before the first full history. "cached" is an old snapshot.
+		initial, _, pending := s.state.DashboardSnapshot()
+		view.Loading = pending != ""
+		if initial != nil && pending != "cached" {
+			view.Plans = display.WidgetPlans(initial.Limits, time.Now())
+		}
+	} else {
 		view.Plans = display.WidgetPlans(stats.Limits, time.Now())
 		if d := stats.Details; d != nil {
 			view.Daily = d.Daily[max(0, len(d.Daily)-12):]

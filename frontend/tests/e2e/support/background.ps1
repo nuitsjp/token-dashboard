@@ -13,6 +13,9 @@ public static class Dashboard {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
     [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32.dll")] static extern int GetMenuItemID(IntPtr menu, int pos);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, int pos, StringBuilder text, int len, uint flags);
@@ -28,6 +31,14 @@ public static class Dashboard {
     }
     public static bool Visible(IntPtr h) {
         return h != IntPtr.Zero && IsWindowVisible(h);
+    }
+    public static string Rect(IntPtr h) {
+        RECT r;
+        if (!GetWindowRect(h, out r)) throw new Exception("The test window does not exist");
+        return "[" + r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom + "]";
+    }
+    public static void Place(IntPtr h, int x, int y, int w, int height) {
+        if (!SetWindowPos(h, IntPtr.Zero, x, y, w, height, 0x14)) throw new Exception("Cannot move the test window"); // no activation, same order
     }
     public static void Post(IntPtr h, uint msg, int w, int l) {
         if (h == IntPtr.Zero || !PostMessage(h, msg, (IntPtr)w, (IntPtr)l))
@@ -57,8 +68,25 @@ if ($Action -eq 'Close widget') {
     [Dashboard]::Post($w, 0x10, 0, 0) # WM_CLOSE
     return
 }
+if ($Action -eq 'Open dashboard') {
+    $w = [Dashboard]::Window($ProcessID, [IntPtr]::Zero, $widgetClass, 'Token Dashboard Widget')
+    [Dashboard]::Post($w, 0x202, 0, (200 -shl 16) + 8) # WM_LBUTTONUP on the handle at the left edge
+    return
+}
+if ($Action -eq 'Widget rect') {
+    [Dashboard]::Rect([Dashboard]::Window($ProcessID, [IntPtr]::Zero, $widgetClass, 'Token Dashboard Widget'))
+    return
+}
+$main = [Dashboard]::Window($ProcessID, [IntPtr]::Zero, $windowClass, 'Token Dashboard v1.0.0')
+if ($Action -eq 'Main rect') {
+    [Dashboard]::Rect($main)
+    return
+}
+if ($Action -eq 'Move main') {
+    [Dashboard]::Place($main, 10, 20, 900, 600)
+    return
+}
 if ($Action -eq 'Close main') {
-    $main = [Dashboard]::Window($ProcessID, [IntPtr]::Zero, $windowClass, 'Token Dashboard v1.0.0')
     [Dashboard]::Post($main, 0x10, 0, 0) # WM_CLOSE
     return
 }

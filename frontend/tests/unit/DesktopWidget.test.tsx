@@ -96,7 +96,6 @@ describe('DesktopWidget compact views', () => {
   it('opens the dashboard from the arrow and background', async () => {
     renderWidget();
     const open = await screen.findByRole('button', { name: 'Open dashboard' });
-    expect(open).toHaveAttribute('title', 'Open dashboard');
     fireEvent.click(open);
     expect(mocks.emit).toHaveBeenCalledWith('widget:open-dashboard', null);
     fireEvent.doubleClick(screen.getByLabelText('Desktop widget'));

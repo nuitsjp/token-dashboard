@@ -34,6 +34,7 @@ type Config struct {
 type Callbacks struct {
 	FetchData     func() analytics.WidgetView
 	OpenDashboard func()
+	OnMain        func(func()) // runs on the main window's thread and waits
 	OpenSettings  func()
 	SetView       func(view string)
 	SetUnpinned   func(unpinned bool)
@@ -42,43 +43,44 @@ type Callbacks struct {
 }
 
 var (
-	user32                     = windows.NewLazySystemDLL("user32.dll")
-	gdi32                      = windows.NewLazySystemDLL("gdi32.dll")
-	dwmapi                     = windows.NewLazySystemDLL("dwmapi.dll")
-	kernel32                   = windows.NewLazySystemDLL("kernel32.dll")
-	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
-	procRegisterClassExW       = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW        = user32.NewProc("CreateWindowExW")
-	procDestroyWindow          = user32.NewProc("DestroyWindow")
-	procShowWindow             = user32.NewProc("ShowWindow")
-	procUpdateWindow           = user32.NewProc("UpdateWindow")
-	procDefWindowProcW         = user32.NewProc("DefWindowProcW")
-	procGetMessageW            = user32.NewProc("GetMessageW")
-	procTranslateMessage       = user32.NewProc("TranslateMessage")
-	procDispatchMessageW       = user32.NewProc("DispatchMessageW")
-	procPostMessageW           = user32.NewProc("PostMessageW")
-	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
-	procInvalidateRect         = user32.NewProc("InvalidateRect")
-	procBeginPaint             = user32.NewProc("BeginPaint")
-	procEndPaint               = user32.NewProc("EndPaint")
-	procGetClientRect          = user32.NewProc("GetClientRect")
-	procGetWindowRect          = user32.NewProc("GetWindowRect")
-	procSetWindowPos           = user32.NewProc("SetWindowPos")
-	procGetDpiForWindow        = user32.NewProc("GetDpiForWindow")
-	procLoadCursorW            = user32.NewProc("LoadCursorW")
-	procSetCursor              = user32.NewProc("SetCursor")
-	procTrackMouseEvent        = user32.NewProc("TrackMouseEvent")
-	procCreatePopupMenu        = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW            = user32.NewProc("AppendMenuW")
-	procDestroyMenu            = user32.NewProc("DestroyMenu")
-	procTrackPopupMenuEx       = user32.NewProc("TrackPopupMenuEx")
-	procClientToScreen         = user32.NewProc("ClientToScreen")
-	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
-	procSystemParametersInfoW  = user32.NewProc("SystemParametersInfoW")
-	procMonitorFromPoint       = user32.NewProc("MonitorFromPoint")
-	procGetMonitorInfoW        = user32.NewProc("GetMonitorInfoW")
-	procSetDIBitsToDevice      = gdi32.NewProc("SetDIBitsToDevice")
-	procDwmSetWindowAttribute  = dwmapi.NewProc("DwmSetWindowAttribute")
+	user32                    = windows.NewLazySystemDLL("user32.dll")
+	gdi32                     = windows.NewLazySystemDLL("gdi32.dll")
+	dwmapi                    = windows.NewLazySystemDLL("dwmapi.dll")
+	kernel32                  = windows.NewLazySystemDLL("kernel32.dll")
+	procGetModuleHandleW      = kernel32.NewProc("GetModuleHandleW")
+	procRegisterClassExW      = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW       = user32.NewProc("CreateWindowExW")
+	procDestroyWindow         = user32.NewProc("DestroyWindow")
+	procShowWindow            = user32.NewProc("ShowWindow")
+	procUpdateWindow          = user32.NewProc("UpdateWindow")
+	procDefWindowProcW        = user32.NewProc("DefWindowProcW")
+	procGetMessageW           = user32.NewProc("GetMessageW")
+	procTranslateMessage      = user32.NewProc("TranslateMessage")
+	procDispatchMessageW      = user32.NewProc("DispatchMessageW")
+	procPostMessageW          = user32.NewProc("PostMessageW")
+	procPostQuitMessage       = user32.NewProc("PostQuitMessage")
+	procInvalidateRect        = user32.NewProc("InvalidateRect")
+	procBeginPaint            = user32.NewProc("BeginPaint")
+	procEndPaint              = user32.NewProc("EndPaint")
+	procGetClientRect         = user32.NewProc("GetClientRect")
+	procGetWindowRect         = user32.NewProc("GetWindowRect")
+	procSetWindowPos          = user32.NewProc("SetWindowPos")
+	procGetDpiForWindow       = user32.NewProc("GetDpiForWindow")
+	procLoadCursorW           = user32.NewProc("LoadCursorW")
+	procSetCursor             = user32.NewProc("SetCursor")
+	procTrackMouseEvent       = user32.NewProc("TrackMouseEvent")
+	procCreatePopupMenu       = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW           = user32.NewProc("AppendMenuW")
+	procDestroyMenu           = user32.NewProc("DestroyMenu")
+	procTrackPopupMenuEx      = user32.NewProc("TrackPopupMenuEx")
+	procClientToScreen        = user32.NewProc("ClientToScreen")
+	procSetForegroundWindow   = user32.NewProc("SetForegroundWindow")
+	procSystemParametersInfoW = user32.NewProc("SystemParametersInfoW")
+	procMonitorFromPoint      = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfoW       = user32.NewProc("GetMonitorInfoW")
+	procCreateSolidBrush      = gdi32.NewProc("CreateSolidBrush")
+	procSetDIBitsToDevice     = gdi32.NewProc("SetDIBitsToDevice")
+	procDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 )
 
 const (
@@ -86,13 +88,14 @@ const (
 	wsClipChildren  = 0x02000000
 	wsExTopmost     = 0x00000008
 	wsExToolWindow  = 0x00000080
+	wsExLayered     = 0x00080000
 	csDblClks       = 0x0008
 	swShowNoActive  = 4
 	swpNoSize       = 0x0001
 	swpNoMove       = 0x0002
 	swpNoActivate   = 0x0010
-	hwndTopmost     = ^uintptr(0)     // -1
-	hwndNoTopmost   = ^uintptr(1)     // -2
+	hwndTopmost     = ^uintptr(0) // -1
+	hwndNoTopmost   = ^uintptr(1) // -2
 	idcArrow        = 32512
 	idcHand         = 32649
 	tmeLeave        = 0x00000002
@@ -104,6 +107,7 @@ const (
 	tpmReturnCmd    = 0x0100
 	tpmRightButton  = 0x0002
 	dwmwaCornerPref = 33
+	dwmwcpSquare    = 1
 	dwmwcpRound     = 2
 
 	wmDestroy       = 0x0002
@@ -123,6 +127,7 @@ const (
 	wmDpiChanged    = 0x02E0
 	wmAppSync       = 0x8001
 	wmAppClose      = 0x8002
+	wmAppWhole      = 0x8003
 
 	htClient      = 1
 	htCaption     = 2
@@ -234,6 +239,9 @@ type Manager struct {
 	lastPhysW     int
 	lastPhysH     int
 	dirtyFrame    bool
+	dock          dock
+	dockMu        sync.Mutex // serializes expand and collapse
+	shown         int        // visible height while the window grows or shrinks; 0 otherwise
 }
 
 func New(renderer Renderer, cb Callbacks) *Manager {
@@ -268,8 +276,10 @@ func (m *Manager) Sync(cfg Config) {
 	if !m.running {
 		m.running = true
 		m.done = make(chan struct{})
-		go m.runLoop(m.done)
+		created := make(chan struct{}, 1)
+		go m.runLoop(m.done, created)
 		m.mu.Unlock()
+		<-created
 		return
 	}
 	hwnd := m.hwnd
@@ -321,13 +331,15 @@ func ensureWindowClass() error {
 		classNamePtr = name
 		hInst, _, _ := procGetModuleHandleW.Call(0)
 		cursor, _, _ := procLoadCursorW.Call(0, idcArrow)
+		brush, _, _ := procCreateSolidBrush.Call(0x2b221c) // colSurface as BGR, shown until the next frame while growing
 		wc := wndClassExW{
-			Size:      uint32(unsafe.Sizeof(wndClassExW{})),
-			Style:     csDblClks,
-			WndProc:   wndProcCB,
-			Instance:  hInst,
-			Cursor:    cursor,
-			ClassName: classNamePtr,
+			Background: brush,
+			Size:       uint32(unsafe.Sizeof(wndClassExW{})),
+			Style:      csDblClks,
+			WndProc:    wndProcCB,
+			Instance:   hInst,
+			Cursor:     cursor,
+			ClassName:  classNamePtr,
 		}
 		atom, _, callErr := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 		if atom == 0 {
@@ -337,13 +349,15 @@ func ensureWindowClass() error {
 	return regErr
 }
 
-func (m *Manager) runLoop(done chan struct{}) {
+func (m *Manager) runLoop(done, created chan struct{}) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer func() {
 		m.mu.Lock()
 		m.running = false
 		m.hwnd = 0
+		m.dock.expanded, m.dock.closing = false, false
+		m.shown = 0
 		m.rgba = nil
 		m.bgra = nil
 		m.lastSVG = nil
@@ -351,6 +365,10 @@ func (m *Manager) runLoop(done chan struct{}) {
 		m.lastPhysH = 0
 		m.mu.Unlock()
 		close(done)
+		select {
+		case created <- struct{}{}:
+		default:
+		}
 	}()
 
 	if err := ensureWindowClass(); err != nil {
@@ -368,7 +386,7 @@ func (m *Manager) runLoop(done chan struct{}) {
 	}
 	x, y := computeInitialPosition(cfg.X, cfg.Y, w, h)
 
-	exStyle := uintptr(wsExToolWindow)
+	exStyle := uintptr(wsExToolWindow | wsExLayered)
 	if !cfg.Unpinned {
 		exStyle |= wsExTopmost
 	}
@@ -386,9 +404,10 @@ func (m *Manager) runLoop(done chan struct{}) {
 		return
 	}
 
+	setAlpha(hwnd, 255)
+
 	// Request Windows 11 native rounded corners and drop shadow.
-	cornerPref := uint32(dwmwcpRound)
-	_, _, _ = procDwmSetWindowAttribute.Call(hwnd, dwmwaCornerPref, uintptr(unsafe.Pointer(&cornerPref)), unsafe.Sizeof(cornerPref))
+	setCorners(hwnd, dwmwcpRound)
 
 	activeMu.Lock()
 	activeByHWND[hwnd] = m
@@ -402,15 +421,23 @@ func (m *Manager) runLoop(done chan struct{}) {
 	m.mu.Lock()
 	m.hwnd = hwnd
 	shouldClose := !m.cfg.Enabled || m.closed
+	expanded := m.dock.panel != 0 // The open main window shows the widget instead.
+	if expanded {
+		m.dock.expanded, m.dock.closing = true, false
+		m.dock.home, m.dock.placed = windowRect(hwnd), image.Rectangle{}
+	}
 	m.mu.Unlock()
+	created <- struct{}{}
 
 	if shouldClose {
 		procDestroyWindow.Call(hwnd)
 		return
 	}
 
-	procShowWindow.Call(hwnd, swShowNoActive)
-	procUpdateWindow.Call(hwnd)
+	if !expanded {
+		procShowWindow.Call(hwnd, swShowNoActive)
+		procUpdateWindow.Call(hwnd)
+	}
 
 	var msg winMsg
 	for {
@@ -421,6 +448,10 @@ func (m *Manager) runLoop(done chan struct{}) {
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
+}
+
+func setCorners(hwnd uintptr, preference uint32) {
+	procDwmSetWindowAttribute.Call(hwnd, dwmwaCornerPref, uintptr(unsafe.Pointer(&preference)), unsafe.Sizeof(preference))
 }
 
 func computeInitialPosition(savedX, savedY *int, w, h int) (int, int) {
@@ -481,6 +512,11 @@ func (m *Manager) handleMessage(hwnd uintptr, msg uint32, wParam, lParam uintptr
 		procInvalidateRect.Call(hwnd, 0, 0)
 		return 0
 
+	case wmAppWhole:
+		clearRegion(hwnd)
+		setCorners(hwnd, dwmwcpRound)
+		return 0
+
 	case wmAppClose:
 		procDestroyWindow.Call(hwnd)
 		return 0
@@ -511,7 +547,13 @@ func (m *Manager) handleMessage(hwnd uintptr, msg uint32, wParam, lParam uintptr
 		return 0
 
 	case wmExitSizeMove:
-		m.scheduleBoundsSave(hwnd)
+		m.mu.Lock()
+		docked := m.dock.expanded
+		m.mu.Unlock()
+		// While it grows or shrinks the window has the height of the main window.
+		if !docked {
+			m.scheduleBoundsSave(hwnd)
+		}
 		return 0
 
 	case wmNcHitTest:
@@ -834,6 +876,11 @@ func (m *Manager) paint(hwnd uintptr) {
 	logH := max(MinHeight, physH*96/dpi)
 
 	m.mu.Lock()
+	shownH := physH
+	if m.shown != 0 {
+		shownH = min(m.shown, physH)
+	}
+	opening := m.dock.opening
 	needRender := m.dirtyFrame || m.rgba == nil || m.rgba.Bounds().Dx() != physW || m.rgba.Bounds().Dy() != physH
 	cfg := m.cfg
 	scrollY := m.scrollY
@@ -853,6 +900,7 @@ func (m *Manager) paint(hwnd uintptr) {
 			DisplayOffHint: cfg.DisplayOffHint,
 			ScrollY:        scrollY,
 			HoverID:        hoverID,
+			Opening:        opening,
 			Data:           data,
 		})
 		if m.rgba != nil && len(m.bgra) == physW*physH*4 &&
@@ -885,19 +933,30 @@ func (m *Manager) paint(hwnd uintptr) {
 	if len(m.bgra) != physW*physH*4 {
 		return
 	}
+	// The footer stays at the bottom edge while the rest is cut off.
+	foot := min(footerHeight*dpi/96, shownH)
+	m.blit(hdc, physW, 0, 0, shownH-foot)
+	m.blit(hdc, physW, shownH-foot, physH-foot, foot)
+}
+
+// blit copies whole rows of the last frame to the window.
+func (m *Manager) blit(hdc uintptr, width, to, from, rows int) {
+	if rows <= 0 {
+		return
+	}
 	bmi := bitmapInfoHeader{
 		Size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
-		Width:       int32(physW),
-		Height:      -int32(physH), // top-down DIB
+		Width:       int32(width),
+		Height:      -int32(rows), // top-down DIB
 		Planes:      1,
 		BitCount:    32,
 		Compression: 0, // BI_RGB
 	}
 	procSetDIBitsToDevice.Call(
 		hdc,
-		0, 0, uintptr(physW), uintptr(physH),
-		0, 0, 0, uintptr(physH),
-		uintptr(unsafe.Pointer(&m.bgra[0])),
+		0, uintptr(to), uintptr(width), uintptr(rows),
+		0, 0, 0, uintptr(rows),
+		uintptr(unsafe.Pointer(&m.bgra[from*width*4])),
 		uintptr(unsafe.Pointer(&bmi)),
 		0, // DIB_RGB_COLORS
 	)

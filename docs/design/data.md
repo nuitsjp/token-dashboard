@@ -28,7 +28,7 @@ Windows 版は `%ProgramData%\io.github.nuitsjp.token-dashboard\settings.json` �
 | `awayMinutes` | 整数 | 任意 | 離席と判定する、キーボード・マウスの無操作時間（1〜240分）。既存ファイルにない場合、または範囲外の場合は 10 として扱う |
 | `roles` | オブジェクト | 任意 | デスクトップの端末と役割の設定（`nodeId`・`nodeName`・`collectorEnabled`・`collectLimits`・`hubEnabled`・`hubId`・`hubName`・`hubListen`・`firewallProfiles`・`upstreamEnabled`・`displayEnabled`）。`firewallProfiles` は Domain が 1、Private が 2、Public が 4 のビット和で、未指定は 2、0 はアプリの規則なし。`useDisplayHub` は上流 Hub の表示と送信で URL を共有することを示す |
 | `rolesSecrets` | 文字列 | 任意 | 内蔵 Hub の `hubIngestToken`・`hubReadToken` および転送先の `upstreamUrl` と送信用の `upstreamToken` をまとめた JSON を DPAPI で暗号化し Base64 にした値 |
-| `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（`enabled` 真偽値、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とウィジェットの幅 `width`・高さ `height`（未設定時は296×432）、最前面の固定を解除する `unpinned` 真偽値（未設定時は最前面に固定）） |
+| `widget` | オブジェクト | 任意 | デスクトップ常駐ミニウィジェット設定（起動時と開き直したときにウィジェットを表示するかの真偽値 `enabled`（× で隠した状態は保存しない）、`view`: `limits`（既定）・`usage`・`devices`、任意の座標 `x`・`y` とウィジェットの幅 `width`・高さ `height`（未設定時は296×432）、最前面の固定を解除する `unpinned` 真偽値（未設定時は最前面に固定）） |
 | `notifications` | オブジェクト | 任意 | 通知ルール設定（`enabled`・`limitWarnPercent`［1〜99］・`limitCriticalPercent`［1〜99］・`soundEnabled`（既定オフ）・`notifyReset`・`dailyCostLimitUsd`・`nodeOfflineMinutes`［0〜1440］） |
 
 `presentation`は実行時の`display.Presentation`と同じ構造です。
