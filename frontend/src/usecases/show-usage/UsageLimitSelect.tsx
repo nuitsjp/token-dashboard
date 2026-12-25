@@ -4,11 +4,13 @@ import { Stack, Text, Title } from '@mantine/core';
 import { getLimits, limitsKey, useSetShown } from '../../features/display/queries';
 import { UsageLimitCards } from './UsageLimitCards';
 import { ErrorNotice } from '../../shared/ErrorNotice';
+import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import { subscribeAnalytics } from '../../features/analytics/queries';
 
 export function UsageLimitSelect() {
+  const hint = useSettingsDraft()?.displayOffHint;
   const client = useQueryClient();
-  const limits = useQuery(getLimits());
+  const limits = useQuery({ ...getLimits(), enabled: !hint });
   const setShown = useSetShown();
   useEffect(() => subscribeAnalytics(() => void client.invalidateQueries({ queryKey: limitsKey })), [client]);
   const contracts = limits.data ?? [];
@@ -18,7 +20,8 @@ export function UsageLimitSelect() {
       <Text size="sm" c="dimmed">Choose which limits to show on both the USB display and the desktop widget.</Text>
     </div>
     <ErrorNotice error={limits.error ?? setShown.error} />
-    {contracts.length === 0
+    {hint ? <Text size="sm" c="dimmed">Display is off on this PC. {hint}</Text>
+      : contracts.length === 0
       ? !limits.error && <Text size="sm" c="dimmed">Waiting for usage.</Text>
       : <UsageLimitCards contracts={contracts} disabled={setShown.isPending} onShown={setShown.mutate} />}
   </Stack>;

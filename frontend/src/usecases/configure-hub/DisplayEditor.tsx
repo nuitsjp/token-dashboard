@@ -45,6 +45,7 @@ export function DisplayEditor() {
           <DisplaySettings connected={!!device?.connected} />
         </Group>
       </Group>
+      {draft.displayOffHint && <Text size="sm" c="dimmed">Display is off on this PC. {draft.displayOffHint}</Text>}
       <PresentationNotice />
       <ErrorNotice error={draft.errorFor('display') ?? settings.error} />
       <UsagePreview title="Preview" control={<>
