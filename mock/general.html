@@ -27,15 +27,40 @@ h2 { font-size:18px; margin:0 }
 .radio.selected:before { background:white; border:6px solid #7950f2; width:8px; height:8px }
 small { display:block; font-size:13px; color:#b4b4b4; margin-top:3px }
 section { border-top:1px solid #ffffff20; margin-top:26px; padding-top:22px }
-label { padding:14px 0; cursor:pointer }
-input { appearance:none; margin:0; width:44px; height:24px; border-radius:20px; background:#656565; cursor:pointer; flex:none }
-input:checked { background:#7950f2 }
-input:before { content:""; display:block; margin:3px; width:18px; height:18px; background:white; border-radius:50% }
-input:checked:before { transform:translateX(20px) }
+main { min-width:0; --mantine-color-dark-7:#242424; --mantine-color-dark-4:#474747; --mantine-color-dark-3:#5c5f66; --mantine-color-violet-5:#845ef7; --mantine-color-violet-8:#6741d9 }
+h4 { font-size:16px; margin:18px 0 10px }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr)); gap: 12px; align-items: start; }
+.card { background: var(--mantine-color-dark-7); border: 1px solid var(--mantine-color-dark-4); border-radius: 10px; padding: 12px; transition: opacity .15s; }
+.card[data-state='none'] { opacity: .55; }
+.head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.title { overflow-wrap: anywhere; flex: 1; min-width: 0; line-height: 1.25; }
+.chips { display: flex; flex-direction: column; gap: 6px; }
+.chip { overflow-wrap: anywhere; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; text-align: left; color: inherit; font: inherit; cursor: pointer; background: transparent; border: 1px solid var(--mantine-color-dark-4); border-radius: 8px; padding: 6px 10px; transition: border-color .15s, background .15s; }
+.chip[aria-checked='true'] { border-color: var(--mantine-color-violet-5); background: color-mix(in srgb, var(--mantine-color-violet-5) 12%, transparent); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mantine-color-dark-4); }
+.chip[aria-checked='true'] .dot { background: var(--mantine-color-violet-5); }
+.track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--mantine-color-dark-4); overflow: hidden; }
+.fill { display: block; height: 100%; background: #7466e0; }
+.fill[data-level='warn'] { background: #fab219; }
+.fill[data-level='bad'] { background: #f0616d; }
+.switch { position: relative; flex: none; width: 38px; height: 22px; border: 0; border-radius: 99px; background: var(--mantine-color-dark-3); cursor: pointer; transition: background .15s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
+.switch[aria-checked='true'] { background: var(--mantine-color-violet-5); }
+.switch[aria-checked='true']::after { left: 19px; }
+.switch[aria-checked='mixed'] { background: var(--mantine-color-violet-8); }
+.switch[aria-checked='mixed']::after { left: 11px; }
+.switch:disabled { opacity: .6; cursor: default; }
+.chip:hover { border-color:#b197fc }
+.chip small, .title small { margin:0; font-size:12px }
+.allowance { display:grid; grid-template-columns:54px 1fr 35px 60px; align-items:center; gap:6px; margin-top:12px; font-size:12px }
+.allowance .bar { margin:0 }
+.allowance b, .allowance time { text-align:right }
+.allowance time { color:#a3afbf; font-size:11px }
+#limits .row { border-bottom:1px solid #ffffff15; padding-bottom:8px }
 :focus-visible { outline:2px solid #b197fc; outline-offset:3px }
 aside { display:grid; grid-template-columns:24px 1fr; background:#1c222b; font-variant-numeric:tabular-nums; font-size:13px }
-button { border:0; color:#c5d1df; background:#11171e; writing-mode:vertical-rl; transform:rotate(180deg); cursor:pointer; font:600 12px "Segoe UI"; padding:0; text-align:end; padding-bottom:10px }
-button:hover { color:#62dcb7; background:#234a42 }
+aside button { border:0; color:#c5d1df; background:#11171e; writing-mode:vertical-rl; transform:rotate(180deg); cursor:pointer; font:600 12px "Segoe UI"; padding:0; text-align:end; padding-bottom:10px }
+aside button:hover { color:#62dcb7; background:#234a42 }
 #app.compact { grid-template-columns:296px; min-height:420px; justify-content:center; margin:30px auto }
 .compact main, .compact nav, [hidden] { display:none }
 .widget, #usage { display:flex; flex-direction:column }
@@ -78,10 +103,9 @@ Token Dashboard <small>Static mock</small>
 <div class="radio"><div>Windows service<small>Start with Windows and keep running when you sign out. Requires administrator privileges.</small></div></div>
 <section>
 <h2>Desktop widget</h2>
-<label class="row">
-<span>Show usage<small id="description">Include Usage in the widget’s view menu.</small></span>
-<input type="checkbox" role="switch" aria-label="Show usage" aria-describedby="description" checked>
-</label>
+<small>Choose which limits appear in the widget. USB Display settings are separate.</small>
+<h4>Usage Limits</h4>
+<div class="grid"></div>
 </section>
 </main>
 <aside aria-label="Desktop widget">
@@ -96,13 +120,9 @@ Token Dashboard <small>Static mock</small>
 <path fill="url(#fill)" d="M2 69L14 56 26 62 38 32 50 48 62 42 74 65 86 49 98 21 110 37 122 26 134 40 146 16 158 10V90H2Z"/>
 <path d="M2 69L14 56 26 62 38 32 50 48 62 42 74 65 86 49 98 21 110 37 122 26 134 40 146 16 158 10" fill="none" stroke="#62dcb7" stroke-width="2.5" stroke-linejoin="round"/>
 </svg></div>
-<div class="row">Codex · 5h <b class="mint">68%</b></div>
-<div class="bar"><div style="width:68%"></div></div>
+<div id="summary"></div>
 </div>
-<div id="limits" hidden>
-<div class="metric"><b>Codex</b><p class="row">5h <b class="mint">68%</b></p><div class="bar"><div style="width:68%"></div></div><small>Resets in 2h 14m</small>
-<p class="row">Weekly <b class="mint">82%</b></p><div class="bar"><div style="width:82%"></div></div><small>Resets in 4d 6h</small></div>
-</div>
+<div id="limits" aria-live="polite"></div>
 <div id="devices" hidden>
 <div class="metric"><div class="row">Desktop <b class="mint">Online</b></div><small>1.86M tokens</small></div>
 <div class="metric"><div class="row">Laptop <b class="mint">Online</b></div><small>620K tokens</small></div>
@@ -110,7 +130,7 @@ Token Dashboard <small>Static mock</small>
 <footer>
 <select aria-label="Widget view">
 <option value="limits">Limits</option>
-<option value="usage" selected>Usage</option>
+<option value="usage">Usage</option>
 <option value="devices">Devices</option>
 </select>
 <span hidden>2.48M tokens　<b>$18.42</b></span>
@@ -119,27 +139,94 @@ Token Dashboard <small>Static mock</small>
 </aside>
 </div>
 <script>
-const toggle = document.querySelector('input');
+// Static equivalents of LimitContract and LimitWindow from internal/display.
+const contracts = [
+  { provider:'Claude', plan:'Max', accountLabels:null, windows:[
+    {key:'claude-5h', name:'5h', remainingPercent:80, shown:true},
+    {key:'claude-week', name:'Weekly', remainingPercent:60, shown:true}
+  ]},
+  { provider:'Codex', plan:'Pro', accountLabels:null, windows:[
+    {key:'codex-5h', name:'5h', remainingPercent:70, shown:true},
+    {key:'codex-week', name:'Weekly', remainingPercent:40, shown:true}
+  ]},
+  { provider:'Cursor', plan:'Pro', accountLabels:null, windows:[
+    {key:'cursor-month', name:'Monthly', remainingPercent:18, shown:true}
+  ]}
+];
+const resets = ['2h 14m','4d 6h','1h 36m','2d 8h','12d 3h'];
+const storageKey = 'token-dashboard.mock.widget-limits';
+const saved = JSON.parse(localStorage.getItem(storageKey)) ?? {};
 const picker = document.querySelector('select');
-const usageOption = picker.options[1];
-const key = 'token-dashboard.mock.widget';
-const widget = JSON.parse(localStorage.getItem(key)) ?? {showUsage:true, view:'usage'};
-function render() {
-  toggle.checked = widget.showUsage;
-  if (!widget.showUsage) {
-    usageOption.remove();
-    if (widget.view === 'usage') widget.view = 'limits';
-  } else if (!usageOption.isConnected) {
-    picker.add(usageOption, 1);
-  }
-  picker.value = widget.view;
-  for (const panel of document.querySelectorAll('.widget > div')) panel.hidden = panel.id !== widget.view;
-  document.querySelector('footer span').hidden = widget.view === 'usage';
-  localStorage.setItem(key, JSON.stringify(widget));
+picker.value = saved.view ?? 'limits';
+const grid = document.querySelector('.grid');
+const windows = contracts.flatMap(c => c.windows);
+for (const w of windows) w.shown = saved.shown?.[w.key] ?? w.shown;
+
+const level = p => p < 25 ? 'bad' : p <= 40 ? 'warn' : 'ok';
+const color = p => p < 25 ? '#ff9393' : p <= 40 ? '#f4bf6d' : '#62dcb7';
+const bar = p => `<div class="bar"><div style="width:${p}%;background:${color(p)}"></div></div>`;
+for (const contract of contracts) {
+  const label = contract.provider + ' ' + contract.plan;
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="head">
+      <div class="title"><b>${contract.provider}</b><small>${contract.plan}</small></div>
+      <button class="switch" role="checkbox" aria-label="${label}"></button>
+    </div>
+    <div class="chips">${contract.windows.map(w => `
+      <button class="chip" role="checkbox" aria-label="${label} ${w.name}">
+        <span class="dot"></span>${w.name}<small>${w.remainingPercent}%</small>
+        <span class="track"><i class="fill" data-level="${level(w.remainingPercent)}" style="width:${w.remainingPercent}%"></i></span>
+      </button>`).join('')}
+    </div>`;
+  card.querySelector('.switch').onclick = () => {
+    const show = !contract.windows.every(w => w.shown);
+    for (const w of contract.windows) w.shown = show;
+    render();
+  };
+  card.querySelectorAll('.chip').forEach((chip,i) => {
+    const w = contract.windows[i];
+    chip.onclick = () => { w.shown = !w.shown; render(); };
+  });
+  grid.append(card);
 }
-toggle.onchange = () => { widget.showUsage = toggle.checked; render(); };
-picker.onchange = () => { widget.view = picker.value; render(); };
-const rail = document.querySelector('button');
+
+function render() {
+  const limits = document.querySelector('#limits');
+  limits.replaceChildren();
+  let lowest;
+  contracts.forEach((contract,i) => {
+    const card = grid.children[i];
+    const visible = contract.windows.filter(w => w.shown);
+    const all = visible.length === contract.windows.length;
+    card.dataset.state = all ? 'all' : visible.length ? 'some' : 'none';
+    card.querySelector('.switch').setAttribute('aria-checked', all ? 'true' : visible.length ? 'mixed' : 'false');
+    card.querySelectorAll('.chip').forEach((chip,j) => chip.setAttribute('aria-checked', contract.windows[j].shown));
+    if (!visible.length) return;
+    const article = document.createElement('article');
+    article.className = 'metric';
+    article.innerHTML = `<div class="row"><b>${contract.provider}</b><small>${contract.plan}</small></div>`;
+    for (const w of visible) {
+      const p = w.remainingPercent;
+      if (!lowest || p < lowest.p) lowest = {p, label:contract.provider + ' · ' + w.name};
+      article.insertAdjacentHTML('beforeend', `
+        <div class="allowance">${w.name}${bar(p)}<b style="color:${color(p)}">${p}%</b>
+        <time title="Resets in">◷ ${resets[windows.indexOf(w)]}</time></div>`);
+    }
+    limits.append(article);
+  });
+  if (!lowest) limits.textContent = 'No usage limits selected';
+  document.querySelector('#summary').innerHTML = lowest
+    ? `<div class="row">${lowest.label}<b style="color:${color(lowest.p)}">${lowest.p}%</b></div>${bar(lowest.p)}` : '';
+  for (const panel of document.querySelectorAll('.widget > div')) panel.hidden = panel.id !== picker.value;
+  document.querySelector('footer span').hidden = picker.value === 'usage';
+  localStorage.setItem(storageKey, JSON.stringify({
+    view:picker.value, shown:Object.fromEntries(windows.map(w => [w.key,w.shown]))
+  }));
+}
+picker.onchange = render;
+const rail = document.querySelector('aside button');
 rail.onclick = () => {
   const compact = document.querySelector('#app').classList.toggle('compact');
   rail.textContent = compact ? '‹　Open dashboard' : '›　Collapse';
