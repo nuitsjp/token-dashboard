@@ -130,6 +130,24 @@ func TestServiceAttributionPreservesMissingZeroAndExcludesReasoning(t *testing.T
 	}
 }
 
+func TestModelsStayWithTheirToolAfterAMerge(t *testing.T) {
+	raw := []byte(`{"contributions":[{"date":"2026-09-28","totals":{"cost":6},"tokenBreakdown":{"input":60},"clients":[
+ {"client":"cursor","modelId":"shared","tokens":{"input":10},"cost":1},
+ {"client":"claude","modelId":"shared","tokens":{"input":20},"cost":2},
+ {"client":"claude","modelId":"own","tokens":{"input":30},"cost":3}]}]}`)
+	days, byClient, _, err := parseGraphByClientBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := days["2026-09-28"]
+	if got := day.ClientModels; got["cursor"]["shared"].CostUSD != 1 || got["claude"]["shared"].Tokens.Input != 20 || len(got["claude"]) != 2 {
+		t.Fatalf("models of each tool: %+v", got)
+	}
+	if merged := mergeClientDays(byClient)["2026-09-28"]; !merged.Equal(day) {
+		t.Fatalf("merge changed the day: %+v", merged)
+	}
+}
+
 func TestConvertTokscaleQuotas(t *testing.T) {
 	const input = `[
   {

@@ -12,6 +12,30 @@ function todayKey(offsetDays = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const M = 1_000_000;
+const usage = (input: number, output: number, cacheRead: number, costUsd: number) =>
+  ({ tokens: { input: input * M, output: output * M, cacheRead: cacheRead * M, cacheWrite: 0, reasoning: M }, costUsd });
+type Usage = ReturnType<typeof usage>;
+function day(parts: [tool: string, model: string, usage: Usage][], split = true) {
+  const add = (into: Record<string, Usage>, key: string, part: Usage) => {
+    const old = into[key] ?? usage(0, 0, 0, 0);
+    if (!into[key]) old.tokens.reasoning = 0;
+    into[key] = {
+      tokens: Object.fromEntries(Object.entries(part.tokens).map(([kind, value]) => [kind, value + old.tokens[kind as keyof Usage['tokens']]])) as Usage['tokens'],
+      costUsd: part.costUsd + old.costUsd,
+    };
+  };
+  const total: Record<string, Usage> = {}, clients: Record<string, Usage> = {}, models: Record<string, Usage> = {};
+  const clientModels: Record<string, Record<string, Usage>> = {};
+  for (const [tool, model, part] of parts) {
+    add(total, 'all', part);
+    add(clients, tool, part);
+    add(models, model, part);
+    add(clientModels[tool] ??= {}, model, part);
+  }
+  return { ...total.all, clients, models, ...(split ? { clientModels } : {}) };
+}
+
 test('ダッシュボードで利用状況とノード構成を分析する', async ({ page }) => {
   test.setTimeout(90_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'td-dashboard-e2e-'));
@@ -20,6 +44,12 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
   const today = todayKey(0);
   const yesterday = todayKey(-1);
   const iso = new Date().toISOString();
+  const card = (name: string) => page.getByRole('group', { name: 'Period', exact: true }).getByRole('button', { name: new RegExp('^' + name) });
+  const selected = page.getByRole('group', { name: 'Selected usage' });
+  const panel = (name: string) => page.getByRole('region', { name, exact: true });
+  const bars = page.getByRole('group', { name: 'Usage over time' }).getByRole('button');
+  const selection = page.getByRole('group', { name: 'Selection' });
+  const viewBy = (name: string) => page.getByRole('group', { name: 'View by' }).getByRole('button', { name }).click();
 
   try {
     await test.step('開始条件', async () => {
@@ -32,50 +62,25 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await page.getByRole('button', { name: 'Save' }).click();
       await expect.poll(() => hub.streams()).toBe(1);
 
+      const node = { schemaVersion: 1, timezone: 'Asia/Tokyo', updatedAt: iso, lastSeenAt: iso };
       hub.sendV1('snapshot', {
-        hubId: 'home-ubuntu',
+        hubId: 'home-ubuntu', host: { nodeName: 'ubuntu', hubName: 'Home Hub' },
         generatedAt: iso,
         nodes: [
           {
-            schemaVersion: 1,
-            nodeId: 'home-win-a',
-            nodeName: 'Home Windows A',
-            timezone: 'Asia/Tokyo',
-            updatedAt: iso,
-            lastSeenAt: iso,
+            ...node, nodeId: 'home-win-a', nodeName: 'Home Windows A',
             burnRate: { tokensPerMin: 1200, costUsdPerHour: 2.5, windowMinutes: 15, computedAt: iso },
             days: {
-              [yesterday]: {
-                tokens: { input: 2000, output: 400, cacheRead: 6000, cacheWrite: 100, reasoning: 50 },
-                costUsd: 0.65,
-                clients: { claude: { tokens: { input: 2000, output: 400, cacheRead: 6000, cacheWrite: 100, reasoning: 50 }, costUsd: 0.65 } },
-                models: { 'claude-sonnet-4-5': { tokens: { input: 2000, output: 400, cacheRead: 6000, cacheWrite: 100, reasoning: 50 }, costUsd: 0.65 } },
-              },
-              [today]: {
-                tokens: { input: 1000, output: 200, cacheRead: 3000, cacheWrite: 0, reasoning: 0 },
-                costUsd: 0.35,
-                clients: { claude: { tokens: { input: 1000, output: 200, cacheRead: 3000, cacheWrite: 0, reasoning: 0 }, costUsd: 0.35 } },
-                models: { 'claude-sonnet-4-5': { tokens: { input: 1000, output: 200, cacheRead: 3000, cacheWrite: 0, reasoning: 0 }, costUsd: 0.35 } },
-              },
+              // Recorded without clientModels. The first can be split in only one way, the second cannot be split.
+              [yesterday]: day([['claude', 'claude-sonnet-5', usage(2, 1, 6, 0.65)], ['cursor', 'gpt-6', usage(1, 0, 0, 0.35)]], false),
+              [todayKey(-40)]: day([['claude', 'gpt-6', usage(5, 0, 0, 4)], ['cursor', 'gpt-6', usage(5, 0, 0, 4)]], false),
+              [today]: day([['claude', 'claude-sonnet-5', usage(1, 1, 18, 1)]]),
             },
           },
           {
-            schemaVersion: 1,
-            nodeId: 'work-win-b',
-            nodeName: 'Work Windows B',
-            timezone: 'Asia/Tokyo',
-            via: ['work-hub'],
-            updatedAt: iso,
-            lastSeenAt: iso,
+            ...node, nodeId: 'work-win-b', nodeName: 'Work Windows B', via: ['lab', 'work-hub'], viaHosts: { 'work-hub': { nodeName: 'Work Hub' } },
             burnRate: { tokensPerMin: 800, costUsdPerHour: 1.5, windowMinutes: 15, computedAt: iso },
-            days: {
-              [today]: {
-                tokens: { input: 4000, output: 500, cacheRead: 1000, cacheWrite: 0, reasoning: 100 },
-                costUsd: 1.15,
-                clients: { codex: { tokens: { input: 4000, output: 500, cacheRead: 1000, cacheWrite: 0, reasoning: 100 }, costUsd: 1.15 } },
-                models: { 'gpt-5': { tokens: { input: 4000, output: 500, cacheRead: 1000, cacheWrite: 0, reasoning: 100 }, costUsd: 1.15 } },
-              },
-            },
+            days: { [today]: day([['codex', 'gpt-6', usage(40, 5, 55, 3)], ['codex', 'gpt-6-mini', usage(10, 0, 0, 0.5)]]) },
           },
         ],
         limits: {
@@ -90,101 +95,138 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
     await test.step('手順1', async () => {
       await page.getByRole('link', { name: 'Dashboard' }).click();
       await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
-      await expect(page.getByLabel('Today usage')).toContainText('$1.50');
-      await expect(page.getByLabel('All-time usage')).toContainText('18.2K tokens');
-      await expect(page.getByLabel('All-time usage')).toContainText('$2.15');
-      await expect(page.getByLabel('Burn rate')).toContainText('2.0K/min');
-      await expect(page.getByLabel('Cache and nodes')).toContainText('Nodes online: 2 / 2');
-      await expect(page.getByLabel('Nodes topology')).toContainText('Home Windows A');
-      await expect(page.getByLabel('Nodes topology')).toContainText('Work Windows B');
-      await expect(page.getByLabel('Nodes topology')).toContainText('work-hub');
-      await expect(page.getByLabel('Models breakdown')).toContainText('claude-sonnet-4-5');
-      await expect(page.getByLabel('Models breakdown')).toContainText('gpt-5');
-      await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(2);
+      await expect(page.getByLabel('Live status')).toHaveText('2.0K tokens/min now · 2 of 2 devices online');
+      await expect(card('Today')).toContainText('130M tokens $4.50');
+      await expect(card('Today').getByTitle('130,000,000 tokens')).toBeVisible();
+      await expect(card('30 days')).toHaveAttribute('aria-pressed', 'true');
+      await expect(card('30 days')).toContainText('140M tokens $5.50');
+      await expect(card('All time')).toContainText('150M tokens $13.50');
+      await expect(selected).toContainText('140M tokens $5.50');
+      await expect(bars).toHaveCount(30);
+      await expect(panel('Usage').getByRole('row', { name: /Codex/ })).toContainText('110M');
+      await expect(panel('Models')).toContainText('claude-sonnet-5');
+      await expect(panel('Devices')).toContainText('Work Windows B');
+      await expect(panel('Hubs')).toContainText('Home Hub · Direct');
+      // Two hops still count once, under the last one.
+      await expect(panel('Hubs')).toContainText('Work Hub');
+      await expect(panel('Hubs')).not.toContainText('lab');
+      await expect(panel('Token breakdown')).toContainText('Reasoning');
     });
 
     await test.step('手順2', async () => {
-      const summary = page.getByLabel('All-time usage');
-      const models = page.getByLabel('Models breakdown');
-      await page.getByRole('button', { name: 'Hubs', exact: true }).click();
-      await expect(page.getByLabel('Nodes topology')).toContainText('home-ubuntu · Direct');
-      await page.getByRole('button', { name: 'Analyze hub work-hub' }).click();
-      await expect(summary).toContainText('$1.15');
-      await expect(page.getByLabel('Burn rate')).toContainText('800/min');
-      await expect(page.getByLabel('Nodes topology')).not.toContainText('Home Windows A');
-      await expect(models).not.toContainText('claude-sonnet-4-5');
-      await page.getByRole('textbox', { name: 'Filter by hub' }).click();
-      await page.getByRole('option', { name: 'home-ubuntu · Direct' }).click();
-      await expect(summary).toContainText('$1.00');
-      await expect(models).not.toContainText('gpt-5');
-      await expect(page.getByLabel('Tools breakdown')).toContainText('claude');
-      await page.getByRole('button', { name: 'Clear filters' }).click();
-      await page.getByRole('button', { name: 'Analyze device work-win-b' }).click();
-      await expect(summary).toContainText('5.5K tokens');
-      await page.getByRole('textbox', { name: 'Filter by device' }).click();
-      await page.getByRole('option', { name: /Home Windows A/ }).click();
-      await expect(summary).toContainText('12.7K tokens');
-      await page.getByRole('button', { name: 'Clear filters' }).click();
-      await expect(summary).toContainText('$2.15');
-      await page.getByRole('button', { name: '7d', exact: true }).click();
-      await expect(page.getByRole('group', { name: 'Daily trend' }).getByRole('img')).toHaveCount(7);
-      await page.getByRole('button', { name: 'Cost', exact: true }).click();
-      await expect(page.getByLabel('Activity', { exact: true })).toContainText('$2.15');
-      await page.getByRole('textbox', { name: 'Filter by tool' }).click();
-      await page.getByRole('option', { name: 'codex' }).click();
-      await expect(page.getByLabel('Activity', { exact: true })).toContainText('$1.15');
-      await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(2);
-      await page.locator(`[data-date="${today}"]`).hover();
-      await expect(page.getByRole('tooltip')).toContainText('5.5K tokens');
+      await card('7 days').click();
+      await expect(bars).toHaveCount(7);
+      await bars.nth(5).hover();
+      await expect(page.getByRole('tooltip')).toContainText('10.0M tokens');
+      await expect(page.getByRole('tooltip')).toContainText('Claude');
+      await bars.nth(5).click();
+      await expect(selected).toContainText('10.0M tokens $1.00');
+      await expect(selection).toContainText('Day');
+      await bars.nth(5).click();
+      await expect(selected).toContainText('140M tokens');
+      // Drag over the last two days.
+      await bars.nth(5).hover();
+      await page.mouse.down();
+      await bars.nth(6).hover();
+      await page.mouse.up();
+      await expect(page.locator('[aria-label="Usage over time"] [aria-pressed=true]')).toHaveCount(2);
+      await card('Today').click();
+      await expect(bars).toHaveCount(30);
+      await expect(selected).toContainText('Today');
+      await expect(panel('Usage')).toContainText('Far more than a usual day in this period. Codex added the most, +110M.');
+      await page.getByRole('group', { name: 'Metric' }).getByRole('button', { name: 'Cost' }).click();
+      await expect(selected).toContainText('$4.50 130M tokens');
+      await card('Today').click();
+      await expect(selected).toContainText('$5.50 140M tokens');
+      // Keyboard: the last bar takes the focus, and the arrow moves to the day before.
+      await bars.last().focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('Enter');
+      await expect(selected).toContainText('$1.00 10.0M tokens');
+      await card('30 days').click();
     });
 
     await test.step('手順3', async () => {
-      await page.getByRole('button', { name: 'Analyze device work-win-b' }).click();
-      await expect(page.getByLabel('All-time usage')).toContainText('$1.15');
-      const twoDaysAgo = todayKey(-2);
+      await panel('Hubs').getByRole('button', { name: /Work Hub/ }).click();
+      await expect(card('All time')).toContainText('$3.50 110M tokens');
+      await expect(page.getByLabel('Live status')).toHaveText('800 tokens/min now · 1 of 1 device online');
+      await expect(panel('Devices')).not.toContainText('Home Windows A');
+      await expect(panel('Models')).not.toContainText('claude-sonnet-5');
+      await panel('Hubs').getByRole('button', { name: /Home Hub/ }).click();
+      await expect(card('All time')).toContainText('$10.00 40.0M tokens');
+      await page.getByRole('button', { name: 'Remove Hub Home Hub · Direct' }).click();
+
+      await viewBy('Devices');
+      await panel('Usage').getByRole('row', { name: /Work Windows B/ }).click();
+      await expect(selected).toContainText('$3.50 110M tokens');
+      await expect(panel('Usage').getByRole('table')).toContainText('via lab → Work Hub');
+      await panel('Usage').getByRole('row', { name: /Home Windows A/ }).click();
+      await expect(selected).toContainText('$2.00 30.0M tokens');
+      await page.getByRole('button', { name: 'Clear', exact: true }).click();
+
+      // The only possible split of an older day is used. An ambiguous one is not guessed.
+      await panel('Tools').getByRole('button', { name: /Cursor/ }).click();
+      await viewBy('Models');
+      await expect(panel('Usage').getByRole('row', { name: /gpt-6/ })).toContainText('$0.35');
+      await card('90 days').click();
+      await expect(panel('Usage').getByRole('row', { name: /Not split by model/ })).toContainText('$4.00');
+      await panel('Usage').getByRole('button', { name: 'gpt-6', exact: true }).click();
+      await expect(selected).toContainText('$0.35');
+      await expect(panel('Usage')).toContainText('Up to $4.00 more may belong here.');
+      await panel('Tools').getByRole('button', { name: /Codex/ }).click();
+      await expect(selected).toContainText('$3.00 100M tokens');
+    });
+
+    await test.step('手順4', async () => {
+      await page.getByRole('button', { name: 'Remove Model gpt-6' }).click();
+      await expect(selected).toContainText('$3.50 110M tokens');
+      await page.getByRole('link', { name: 'General' }).click();
+      await page.getByRole('link', { name: 'Dashboard' }).click();
+      await expect(page.getByRole('button', { name: 'Remove Tool Codex' })).toBeVisible();
+      await page.getByRole('button', { name: 'Clear', exact: true }).click();
+      await expect(selection).toContainText('All usage.');
+      await expect(card('30 days')).toHaveAttribute('aria-pressed', 'true');
+      await expect(selected).toContainText('$5.50 140M tokens');
+      await expect(page.getByRole('group', { name: 'View by' }).getByRole('button', { name: 'Models' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    await test.step('手順5', async () => {
+      await panel('Devices').getByRole('button', { name: /Work Windows B/ }).click();
       const nextIso = new Date().toISOString();
       hub.sendV1('update', {
         hubId: 'home-ubuntu',
         generatedAt: nextIso,
         nodes: [{
-          schemaVersion: 1,
-          nodeId: 'work-win-b',
-          nodeName: 'Work Windows B',
-          via: ['work-hub'],
-          updatedAt: nextIso,
-          lastSeenAt: nextIso,
+          schemaVersion: 1, nodeId: 'work-win-b', nodeName: 'Work Windows B', via: ['lab', 'work-hub'], updatedAt: nextIso, lastSeenAt: nextIso,
           days: {
-            [twoDaysAgo]: {
-              tokens: { input: 500, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
-              costUsd: 0.25,
-              clients: { codex: { tokens: { input: 500, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, costUsd: 0.25 } },
-              models: { 'gpt-5': { tokens: { input: 500, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, costUsd: 0.25 } },
-            },
-            [today]: {
-              tokens: { input: 6000, output: 500, cacheRead: 1000, cacheWrite: 0, reasoning: 100 },
-              costUsd: 2.15,
-              clients: { codex: { tokens: { input: 6000, output: 500, cacheRead: 1000, cacheWrite: 0, reasoning: 100 }, costUsd: 2.15 } },
-              models: { 'gpt-5': { tokens: { input: 6000, output: 500, cacheRead: 1000, cacheWrite: 0, reasoning: 100 }, costUsd: 2.15 } },
-            },
+            [todayKey(-2)]: day([['codex', 'gpt-6', usage(20, 0, 0, 0.25)]]),
+            [today]: day([['codex', 'gpt-6', usage(60, 5, 55, 4)], ['codex', 'gpt-6-mini', usage(10, 0, 0, 0.5)]]),
           },
         }],
-        limits: {
-          providers: [{
-            provider: 'claude', accountLabel: 'user@example.com', planLabel: 'Max',
-            windows: [{ kind: 'session', label: '5-hour', showMeter: true, remainingPercent: 78, usedPercent: 22 }],
-          }],
-        },
+        limits: { providers: [] },
       });
-      await expect(page.getByLabel('Today usage')).toContainText('$2.15');
-      await expect(page.getByLabel('All-time usage')).toContainText('$2.40');
-      await page.getByRole('button', { name: 'Clear filters' }).click();
-      await expect(page.getByLabel('Today usage')).toContainText('$2.50');
-      await expect(page.getByLabel('Daily activity cells').getByRole('listitem')).toHaveCount(3);
+      await expect(card('Today')).toContainText('$4.50 130M tokens');
+      await expect(selected).toContainText('$4.75 150M tokens');
+      await page.getByRole('button', { name: 'Clear', exact: true }).click();
+      await expect(card('Today')).toContainText('$5.50 150M tokens');
     });
 
     await test.step('受け入れ条件', async () => {
-      await expect(page.getByLabel('Nodes topology')).toContainText('online');
-      await expect(page.getByLabel('Models breakdown')).toContainText('$2.40');
+      const calendar = page.getByRole('group', { name: 'Daily activity' }).getByRole('button');
+      await expect(calendar.and(page.locator('[data-level]'))).toHaveCount(4);
+      // A day outside the period opens the 30 days around it.
+      await calendar.and(page.locator('[data-level]')).first().click();
+      await expect(selection).toContainText('Period');
+      await expect(selected).toContainText('$8.00 10.0M tokens');
+      await expect(bars).toHaveCount(30);
+      await expect(panel('Usage').getByRole('row', { name: /gpt-6/ })).toContainText('100%');
+      await page.getByRole('button', { name: 'Clear', exact: true }).click();
+      const table = panel('Usage').getByRole('row');
+      await panel('Usage').getByRole('button', { name: 'Tokens', exact: true }).click();
+      await expect(table.nth(1)).toContainText('gpt-6');
+      await panel('Usage').getByRole('button', { name: 'Cache hit' }).click();
+      await expect(table.nth(1)).toContainText('claude-sonnet-5');
+      await expect(table.nth(1)).toContainText('89%');
     });
   } finally {
     await server.stop();

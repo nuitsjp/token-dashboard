@@ -210,7 +210,7 @@ func parseGraphByClientBytes(output []byte) (map[string]hubstore.DailyUsage, map
 
 func mergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
 	days := make(map[string]hubstore.DailyUsage)
-	for _, clientDays := range byClient {
+	for client, clientDays := range byClient {
 		for date, cd := range clientDays {
 			day := days[date]
 			day.Tokens.Input += cd.Tokens.Input
@@ -247,6 +247,12 @@ func mergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[str
 					cur.Tokens.Reasoning += v.Tokens.Reasoning
 					cur.CostUSD += v.CostUSD
 					day.Models[k] = cur
+				}
+				if client != "" {
+					if day.ClientModels == nil {
+						day.ClientModels = make(map[string]map[string]hubstore.Breakdown)
+					}
+					day.ClientModels[client] = cd.Models
 				}
 			}
 			days[date] = day
@@ -304,6 +310,7 @@ func convertGraphDays(g graph) map[string]hubstore.DailyUsage {
 		if len(c.Clients) > 0 {
 			clients := make(map[string]hubstore.Breakdown)
 			models := make(map[string]hubstore.Breakdown)
+			clientModels := make(map[string]map[string]hubstore.Breakdown)
 			for _, item := range c.Clients {
 				var tc hubstore.TokenCounts
 				if item.Tokens != nil {
@@ -339,12 +346,30 @@ func convertGraphDays(g graph) map[string]hubstore.DailyUsage {
 					cur.CostUSD += cost
 					models[item.ModelID] = cur
 				}
+				if item.Client != "" && item.ModelID != "" {
+					byModel := clientModels[item.Client]
+					if byModel == nil {
+						byModel = make(map[string]hubstore.Breakdown)
+						clientModels[item.Client] = byModel
+					}
+					cur := byModel[item.ModelID]
+					cur.Tokens.Input += tc.Input
+					cur.Tokens.Output += tc.Output
+					cur.Tokens.CacheRead += tc.CacheRead
+					cur.Tokens.CacheWrite += tc.CacheWrite
+					cur.Tokens.Reasoning += tc.Reasoning
+					cur.CostUSD += cost
+					byModel[item.ModelID] = cur
+				}
 			}
 			if len(clients) > 0 {
 				day.Clients = clients
 			}
 			if len(models) > 0 {
 				day.Models = models
+			}
+			if len(clientModels) > 0 {
+				day.ClientModels = clientModels
 			}
 		}
 		days[c.Date] = day

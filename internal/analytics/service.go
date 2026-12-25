@@ -2,7 +2,7 @@
 package analytics
 
 import (
-	"slices"
+	"cmp"
 	"time"
 
 	"token-monitor-turzx/internal/display"
@@ -37,36 +37,34 @@ func (s *Service) GetConnection() usage.Connection {
 	return s.state.Connection()
 }
 
-// Dashboard combines the device picker and its filtered results from a single
-// generation. Per-device histories stay in Go, outside the widget and tray payloads.
+// Dashboard is everything the analysis screen shows, from a single generation. The screen
+// filters and regroups History itself. Limits stay in the widget column.
 type Dashboard struct {
-	Pending string              `json:"pending,omitempty"`
-	Source  string              `json:"source"`
-	HubID   string              `json:"hubId"`
-	Devices []usage.NodeSummary `json:"devices"`
-	Stats   *usage.Stats        `json:"stats"`
+	Pending  string              `json:"pending,omitempty"`
+	Source   string              `json:"source"`
+	Ready    bool                `json:"ready"`
+	HubID    string              `json:"hubId"`
+	Periods  usage.Periods       `json:"periods"`
+	HubNames map[string]string   `json:"hubNames"`
+	Devices  []usage.NodeSummary `json:"devices"`
+	History  *usage.History      `json:"history,omitempty"`
 }
 
-func (s *Service) GetDashboard(hub, device string) Dashboard {
+func (s *Service) GetDashboard() Dashboard {
 	stats, source, pending := s.state.DashboardSnapshot()
-	now := time.Now()
-	result := Dashboard{Source: source, Pending: pending}
-	if scoped := stats.Scope(hub, device, now); scoped != nil {
-		// Scope can return the shared snapshot. Annotate only the dashboard's copy.
-		view := *scoped
-		view.Limits.Providers = slices.Clone(scoped.Limits.Providers)
-		for i := range view.Limits.Providers {
-			p := &view.Limits.Providers[i]
-			p.Windows = slices.Clone(p.Windows)
-			for j, w := range p.Windows {
-				p.Windows[j].Tone = display.LimitTone(w, now)
-			}
-		}
-		result.Stats = &view
+	result := Dashboard{Source: source, Pending: pending, Ready: stats != nil}
+	if stats == nil {
+		return result
 	}
-	if stats != nil && stats.Details != nil {
-		result.HubID = stats.Details.HubID
-		result.Devices = stats.Details.Nodes
+	result.Periods = stats.Periods
+	if d := stats.Details; d != nil {
+		result.HubID, result.Devices, result.History = d.HubID, d.Nodes, d.History()
+	}
+	result.HubNames = make(map[string]string)
+	for id, host := range s.state.Connection().Hubs {
+		if name := cmp.Or(host.HubName, host.NodeName); name != "" {
+			result.HubNames[id] = name
+		}
 	}
 	return result
 }
