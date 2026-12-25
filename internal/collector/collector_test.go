@@ -41,14 +41,17 @@ func TestChangedDaysRetainsCorrectionsAndSkipsUnchangedDates(t *testing.T) {
 	tokens.Tokens.Output = 1
 	current["2026-04-05"] = tokens
 	current["2026-04-07"] = hubstore.DailyUsage{}
+	split := old
+	split.ClientModels = map[string]map[string]hubstore.Breakdown{"agent": {"model": {CostUSD: 1}}}
+	current["2026-04-06"] = split
 	if initial := changedDays(nil, current); len(initial) != len(current) {
 		t.Fatalf("initial publication omitted days: %v", initial)
 	}
 	delta := changedDays(previous, current)
-	if len(delta) != 5 {
-		t.Fatalf("expected four corrections and a new day: %v", delta)
+	if len(delta) != 6 {
+		t.Fatalf("expected five corrections and a new day: %v", delta)
 	}
-	for _, date := range []string{"2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-07"} {
+	for _, date := range []string{"2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-06", "2026-04-07"} {
 		if _, ok := delta[date]; !ok {
 			t.Errorf("missing correction or new day: %s", date)
 		}
@@ -93,6 +96,9 @@ func TestParseGraphPreservesTokensClientsModels(t *testing.T) {
 	}
 	if day.Clients["claude"].Tokens.CacheRead != 500 || day.Clients["codex"].Tokens.Reasoning != 30 {
 		t.Fatalf("unexpected clients breakdown: %+v", day.Clients)
+	}
+	if day.ClientModels["codex"]["gpt-5"] != day.Models["gpt-5"] || len(day.ClientModels["claude"]) != 1 {
+		t.Fatalf("unexpected models of each client: %+v", day.ClientModels)
 	}
 	if day.Models["claude-sonnet-4-5"].CostUSD != 0.25 || day.Models["gpt-5"].Tokens.Input != 400 {
 		t.Fatalf("unexpected models breakdown: %+v", day.Models)
@@ -471,7 +477,8 @@ func TestParseGraphByClientAndMergeMatchesParseGraph(t *testing.T) {
       "tokenBreakdown": { "input": 1000, "output": 200, "cacheRead": 500, "cacheWrite": 50, "reasoning": 30 },
       "clients": [
         { "client": "claude", "modelId": "claude-sonnet-4-5", "tokens": { "input": 600, "output": 100, "cacheRead": 500, "cacheWrite": 50, "reasoning": 0 }, "cost": 0.25 },
-        { "client": "codex", "modelId": "gpt-5", "tokens": { "input": 400, "output": 100, "cacheRead": 0, "cacheWrite": 0, "reasoning": 30 }, "cost": 0.20 }
+        { "client": "codex", "modelId": "gpt-5", "tokens": { "input": 300, "output": 100, "cacheRead": 0, "cacheWrite": 0, "reasoning": 30 }, "cost": 0.20 },
+        { "client": "codex", "modelId": "claude-sonnet-4-5", "tokens": { "input": 100 }, "cost": 0 }
       ]
     }
   ]
@@ -485,10 +492,8 @@ func TestParseGraphByClientAndMergeMatchesParseGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := MergeClientDays(byClient)
-	if len(got) != len(want) || got["2026-12-10"].Tokens != want["2026-12-10"].Tokens ||
-		got["2026-12-10"].CostUSD != want["2026-12-10"].CostUSD ||
-		!maps.Equal(got["2026-12-10"].Clients, want["2026-12-10"].Clients) ||
-		!maps.Equal(got["2026-12-10"].Models, want["2026-12-10"].Models) {
+	if len(got) != len(want) || !got["2026-12-10"].Equal(want["2026-12-10"]) ||
+		len(want["2026-12-10"].ClientModels) != 2 {
 		t.Fatalf("MergeClientDays mismatch:\ngot:  %+v\nwant: %+v", got, want)
 	}
 }

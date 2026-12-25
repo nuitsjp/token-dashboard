@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -788,8 +787,7 @@ func changedDays(previous, current map[string]hubstore.DailyUsage) map[string]hu
 	changes := make(map[string]hubstore.DailyUsage)
 	for date, day := range current {
 		old, ok := previous[date]
-		if !ok || old.Tokens != day.Tokens || old.CostUSD != day.CostUSD ||
-			!maps.Equal(old.Clients, day.Clients) || !maps.Equal(old.Models, day.Models) {
+		if !ok || !old.Equal(day) {
 			changes[date] = day
 		}
 	}

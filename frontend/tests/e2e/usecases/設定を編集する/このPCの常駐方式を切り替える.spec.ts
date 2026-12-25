@@ -153,7 +153,7 @@ test('このPCの常駐方式を切り替える @background', async () => {
       native(app.pid, 'Click');
       page = await app.attach();
       await app.widget(false);
-      await expect(page.getByLabel('All-time usage')).toContainText('294 tokens', { timeout: 20_000 });
+      await expect(page.getByRole('button', { name: /^All time/ }).getByTitle('294 tokens', { exact: true })).toBeVisible({ timeout: 20_000 });
       await page.getByRole('link', { name: 'Desktop Widget' }).click();
       await expect(showWidget()).toHaveAttribute('aria-checked', 'true');
       await openSettings();
@@ -180,7 +180,7 @@ test('このPCの常駐方式を切り替える @background', async () => {
     await test.step('手順10', async () => {
       native(app!.pid, 'Open');
       page = await app!.attach();
-      await expect(page.getByLabel('All-time usage')).toContainText('455 tokens', { timeout: 20_000 });
+      await expect(page.getByRole('button', { name: /^All time/ }).getByTitle('455 tokens', { exact: true })).toBeVisible({ timeout: 20_000 });
       await expect(column()).toBeVisible();
       await app!.widget(false);
     });

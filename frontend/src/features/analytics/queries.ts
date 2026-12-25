@@ -33,10 +33,10 @@ export function useConnection(generation: number, enabled: boolean) {
   });
 }
 
-export const getDashboard = (hub: string, device: string) =>
+export const getDashboard = () =>
   queryOptions({
-    queryKey: [...analyticsKey, 'dashboard', hub, device],
-    queryFn: () => Analytics.GetDashboard(hub, device),
+    queryKey: [...analyticsKey, 'dashboard'],
+    queryFn: () => Analytics.GetDashboard(),
     refetchInterval: 5_000,
   });
 

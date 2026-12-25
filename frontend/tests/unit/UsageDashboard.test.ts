@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { belongsTo, cacheHit, dailySeries, hubGroups, totalVisibleTokens } from '../../src/features/analytics/metrics';
 import type { NodeSummary } from '@bindings/token-monitor-turzx/internal/usage/models';
+import { totalVisibleTokens } from '../../src/features/analytics/metrics';
+import { assignColors } from '../../src/usecases/analyze-usage/brands';
+import {
+  ago, axis, barsOf, byDay, change, compare, dayOf, group, initialView, mega, money, previousOf, rangeOf, readHistory, sum, undecided,
+  type Filter, type Row,
+} from '../../src/usecases/analyze-usage/usage';
 
 describe('totalVisibleTokens', () => {
   it('includes unclassified historical tokens in the daily total', () => {
@@ -12,33 +17,102 @@ describe('totalVisibleTokens', () => {
   });
 });
 
-it('preserves calendar gaps and distinguishes missing attribution from a reported zero', () => {
-  const tokens = { reasoning: 7, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  const days = [
-    { date: '2024-02-28', tokens, costUsd: 0, clients: { editor: { tokens, costUsd: 0 } } },
-    { date: '2024-03-01', tokens: { ...tokens, unclassified: 5 }, costUsd: 1 },
-  ];
-  expect(dailySeries(days, 'editor', '2024-03-01', 3)).toEqual([
-    { date: '2024-02-28', tokens: 0, costUsd: 0, recorded: true },
-    { date: '2024-02-29', tokens: 0, costUsd: 0, recorded: false },
-    { date: '2024-03-01', tokens: 0, costUsd: 0, recorded: false },
+const D = dayOf('2026-12-10');
+const row = (day: number, tool: string, model: string, cost: number, by: Row['by'] = 'both', device = 'pc'): Row => ({
+  day, tool, model, device, hub: 'root', by, cost, tokens: cost * 10, input: cost * 10, output: 0, read: 0, write: 0, reasoning: 0, unclassified: 0,
+});
+const costs = (rows: Row[], dim: 'tool' | 'model' | 'device', filter: Filter = {}) =>
+  Object.fromEntries([...group(rows, dim, [D - 99, D], filter)].map(([name, entry]) => [name, entry.cost]));
+
+it('reads the compact table and counts a multi-hop device under its last hub', () => {
+  const node = (nodeId: string, via?: string[]) => ({ nodeId, via }) as NodeSummary;
+  const rows = readHistory({
+    dates: ['2026-12-10'], devices: ['a', 'b'], tools: ['codex'], models: ['gpt'],
+    rows: [[0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 0, -1, 1, 1, 0, 0, 0, 0, 0, 2]],
+  }, [node('a'), node('b', ['lab', 'office'])], 'root');
+  expect(rows).toMatchObject([
+    { day: D, device: 'a', hub: 'root', tool: 'codex', model: 'gpt', by: 'both', tokens: 16, reasoning: 5, cost: 7 },
+    { device: 'b', hub: 'office', tool: 'codex', model: 'Unattributed', by: 'tool', cost: 2 },
   ]);
-  expect(dailySeries(days, '', '2024-03-01', 1)[0]).toMatchObject({ tokens: 5, costUsd: 1 });
-  expect(cacheHit(tokens)).toBe('—');
-  expect(cacheHit({ ...tokens, cacheRead: 3, input: 1 })).toBe('75%');
+  expect(readHistory(null, [], '')).toEqual([]);
 });
 
-it('groups multi-hop devices once and still accepts any hub in their route', () => {
-  const device = (via: string[]): NodeSummary => ({
-    nodeId: 'id', nodeName: '', via, updatedAt: '', lastSeenAt: '', status: 'online',
-    todayCostUsd: 3, todayTokens: 9, monthTokens: 12, monthCostUsd: 4, allTimeCostUsd: 8, allTimeTokens: 24,
-  });
-  const nested = device(['lab', 'office']);
-  expect(belongsTo(nested, 'root', 'root')).toBe(false);
-  expect(belongsTo(nested, 'lab', 'root')).toBe(true);
-  expect(belongsTo(device([]), 'root', 'root')).toBe(true);
-  expect(hubGroups([device([]), device(['office']), nested], 'root')).toMatchObject([
-    { id: 'office', count: 2, online: 2, todayTokens: 18, monthCostUsd: 8, allTimeTokens: 48 },
-    { id: 'root', count: 1, online: 1, todayCostUsd: 3 },
-  ]);
+it('counts days without a joint breakdown once in every view and never guesses the combination', () => {
+  const rows = [
+    row(D, 'codex', 'gpt', 4), row(D, 'claude', 'opus', 1),
+    // Yesterday only the separate totals are known.
+    row(D - 1, 'codex', 'Unattributed', 6, 'tool'), row(D - 1, 'cursor', 'Unattributed', 2, 'tool'),
+    row(D - 1, 'Unattributed', 'gpt', 5, 'model'), row(D - 1, 'Unattributed', 'opus', 3, 'model'),
+  ];
+  expect(costs(rows, 'tool')).toEqual({ codex: 10, claude: 1, cursor: 2 });
+  expect(costs(rows, 'model')).toEqual({ gpt: 9, opus: 4 });
+  expect(costs(rows, 'device')).toEqual({ pc: 13 });
+  expect(costs(rows, 'model', { tool: 'codex' })).toEqual({ gpt: 4, 'Not split by model': 6 });
+  expect(costs(rows, 'tool', { model: 'gpt' })).toEqual({ codex: 4, 'Not split by tool': 5 });
+  expect(costs(rows, 'device', { model: 'gpt' })).toEqual({ pc: 9 });
+  const both = { tool: 'codex', model: 'gpt' };
+  expect(costs(rows, 'device', both)).toEqual({ pc: 4 });
+  expect(undecided(rows, [D - 9, D], both, 'cost')).toBe(5);
+  expect(undecided(rows, [D, D], both, 'cost')).toBe(0);
+  expect(undecided(rows, [D - 9, D], { tool: 'codex' }, 'cost')).toBe(0);
+  expect(byDay(rows, {}).get(D - 1)?.cost).toBe(8);
+});
+
+it('compares periods of the same length and the same days of the previous month', () => {
+  const day = (key: string) => dayOf(key), first = day('2025-01-01');
+  const of = (period: '7d' | '30d' | 'month' | 'all', today: string) => {
+    const view = { period, custom: null }, range = rangeOf(view, day(today), first);
+    return [range, previousOf(view, range)];
+  };
+  expect(of('7d', '2026-12-10')).toEqual([[D - 6, D], [D - 13, D - 7]]);
+  expect(of('month', '2026-12-10')).toEqual([[day('2026-12-01'), D], [day('2026-11-01'), day('2026-11-10')]]);
+  // February is shorter than the first 31 days of March.
+  expect(of('month', '2026-03-31')[1]).toEqual([day('2026-02-01'), day('2026-02-28')]);
+  expect(of('all', '2026-12-10')[0]).toEqual([first, D]);
+});
+
+it('compares picked days with a usual day, and leaves out what the history cannot answer', () => {
+  const rows = [row(D, 'codex', 'gpt', 30), ...Array.from({ length: 29 }, (_, i) => row(D - 1 - i, 'codex', 'gpt', 2))];
+  const range: [number, number] = [D - 29, D], view = { ...initialView, metric: 'cost' as const, days: [D, D] as [number, number] };
+  const base = (days: [number, number] | null, first: number) => compare(rows, { ...view, days }, range, first, 'tool', {}).base;
+  expect(base([D, D], D - 29)?.get('codex')).toBe(2);
+  expect(base(null, D - 29)).toBeNull();
+  expect(base(null, D - 59)?.size).toBe(0);
+  // Only days since the first record count as usual days.
+  const recent = rows.filter(row => row.day > D - 3);
+  expect(compare(recent, view, range, D - 2, 'tool', {}).base?.get('codex')).toBe(2);
+  expect(base([D - 29, D], D - 29)).toBeNull();
+});
+
+it('draws long periods by month', () => {
+  expect(barsOf([D - 1, D]).map(bar => bar.name)).toEqual(['Dec 9', 'Dec 10']);
+  const months = barsOf([dayOf('2026-07-15'), D]);
+  expect(months.map(bar => bar.name)).toEqual(['Jul 2026', 'Aug 2026', 'Sep 2026', 'Oct 2026', 'Nov 2026', 'Dec 2026']);
+  expect(months[0].range).toEqual([dayOf('2026-07-15'), dayOf('2026-07-31')]);
+  expect(months[5]).toMatchObject({ range: [dayOf('2026-12-01'), D], month: true });
+  expect(axis(0)).toEqual([0]);
+  expect(axis(43)).toEqual([0, 10, 20, 30, 40, 50]);
+});
+
+it('writes tokens in millions and changes in words', () => {
+  expect([0, 4_000, 60_000, 3_240_000, 12_836_400_000].map(mega)).toEqual(['0M', '<0.01M', '0.06M', '3.2M', '12,836M']);
+  expect([0, 4.5, 1234.5].map(money)).toEqual(['$0.00', '$4.50', '$1,235']);
+  expect([change(15, 10), change(9, 10), change(10, 10), change(26, 10), change(5, 0), change(0, 5)])
+    .toEqual(['↑ 50%', '↓ 10%', '±0%', '↑ 2.6×', 'new', '—']);
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  expect([ago('2026-12-07T11:00:00Z', now), ago('2026-12-10T11:00:00Z', now), ago('0001-01-01T00:00:00Z', now)]).toEqual([' 3 days', ' 1 hour', '']);
+});
+
+it('keeps the color of an item and never repeats one', () => {
+  const before = assignColors('model', ['gpt-a', 'claude-a', 'gpt-b']);
+  const after = assignColors('model', ['gpt-c', 'gpt-b', 'Unattributed', 'Not split by model', 'gpt-a']);
+  expect(after.get('gpt-a')).toBe(before.get('gpt-a'));
+  expect(after.get('gpt-b')).toBe(before.get('gpt-b'));
+  expect([...after.keys()].sort()).toEqual(['gpt-a', 'gpt-b', 'gpt-c']);
+  expect(new Set(after.values()).size).toBe(3);
+  expect(assignColors('tool', ['codex']).get('codex')).toBe('#6d8dd5');
+});
+
+it('adds up groups', () => {
+  expect(sum(group([row(D, 'a', 'x', 1), row(D, 'b', 'y', 2)], 'tool', [D, D], {}))).toMatchObject({ cost: 3, tokens: 30, last: D });
 });

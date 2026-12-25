@@ -1,115 +1,52 @@
-import type { Details } from '@bindings/token-monitor-turzx/internal/usage/models';
-import { useMemo, useState } from 'react';
-import { Select, Tooltip } from '@mantine/core';
-import { dailySeries, formatCost, formatTokens, localDate, offsetDay, type Day, type Metric } from '../../features/analytics/metrics';
+import { useMemo, useState, type KeyboardEvent } from 'react';
+import { byDay, long, mega, money, short, weekday, dateOf, type Filter, type Metric, type Range, type Row } from './usage';
 import styles from './Dashboard.module.css';
 
-const periods = [7, 30, 90];
-const dayLabel = (day: Day) => day.date + (day.recorded
-  ? ` · ${formatTokens(day.tokens)} tokens · ${formatCost(day.costUsd)}`
-  : ' · No usage reported');
-const shortDate = (key: string) => new Date(key).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const valueLabel = (metric: Metric, value: number) => metric === 'costUsd' ? formatCost(value) : formatTokens(value);
+type Props = { rows: Row[]; filter: Filter; metric: Metric; today: number; days: Range | null; onPick: (day: number) => void };
 
-function Trend({ series, metric }: { series: Day[]; metric: Metric }) {
-  const max = Math.max(...series.map(day => day[metric]));
-  const [focus, setFocus] = useState('');
-  const selected = series.find(day => day.date === focus);
-  const total = series.reduce((sum, day) => sum + day[metric], 0);
-  return <>
-    <div className={styles.chartReadout} aria-live="polite">
-      <strong>{valueLabel(metric, selected ? selected[metric] : total)}</strong>
-      <span>{selected ? selected.date + (selected.recorded ? '' : ' · No usage reported') :
-        (metric === 'tokens' ? 'tokens' : 'estimated cost') + ' in ' + series.length + ' days'}</span>
-    </div>
-    <div className={styles.chart} role="group" aria-label="Daily trend"
-      onPointerLeave={() => setFocus('')} onBlur={() => setFocus('')}>
-      <div className={styles.ticks}>
-        <span>{valueLabel(metric, max)}</span>
-        <span>{max > 0 ? valueLabel(metric, max / 2) : ''}</span>
-        <span>0</span>
-      </div>
-      <div className={styles.bars} data-metric={metric}>
-        {series.map((day, i) =>
-          <div key={day.date} role="img" aria-label={dayLabel(day)}
-            tabIndex={day.date === (selected?.date ?? series.at(-1)?.date) ? 0 : -1}
-            onPointerEnter={() => setFocus(day.date)} onFocus={() => setFocus(day.date)}
-            onKeyDown={event => {
-              if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-              event.preventDefault();
-              const target = event.key === 'ArrowRight' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-              if (target instanceof HTMLElement) target.focus();
-            }}>
-            <span style={{ height: (max ? day[metric] * 100 / max : 0) + '%' }}
-              data-empty={!day[metric]} data-current={i === series.length - 1} />
-          </div>)}
-      </div>
-    </div>
-    <div className={styles.axis}>
-      {[0, 1, 2, 3].map(tick => <span key={tick}>{shortDate(series[Math.round(tick * (series.length - 1) / 3)].date)}</span>)}
-    </div>
-  </>;
-}
-
-function Calendar({ details, tool, metric, today }: { details: Details; tool: string; metric: Metric; today: string }) {
-  const [offset, setOffset] = useState(0);
-  const end = offset ? offsetDay(today, -offset * 364 + (6 - new Date(today).getUTCDay())) : today;
-  const length = 364 - (6 - new Date(end).getUTCDay());
-  const series = useMemo(() => dailySeries(details.daily ?? [], tool, end, length), [details, tool, end, length]);
-  const recorded = new Set(details.daily?.map(day => day.date));
-  const max = Math.max(...series.map(day => day[metric]));
-  const canGoBack = (details.daily?.[0]?.date ?? today) < series[0].date;
-  return <section className={styles.calendar} aria-label="Activity heatmap">
-    <div className={styles.calendarHead}>
-      <span>Activity history · {series[0].date} – {end}</span>
-      <div className={styles.legend} aria-hidden>
-        Less {[0, 1, 2, 3, 4].map(value => <i key={value} data-level={value} />)} More
-      </div>
-      {(canGoBack || offset > 0) && <div className={styles.segment}>
-        <button disabled={!canGoBack} onClick={() => setOffset(offset + 1)}>Earlier</button>
-        <button disabled={!offset} onClick={() => setOffset(offset - 1)}>Later</button>
+export function Activity({ rows, filter, metric, today, days, onPick }: Props) {
+  const [page, setPage] = useState(0);
+  const end = page ? today - page * 364 + 6 - weekday(today) : today;
+  const start = end - weekday(end) - 51 * 7;
+  const used = useMemo(() => byDay(rows, filter), [rows, filter]);
+  const cells = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  // Quartiles keep ordinary days readable next to an extreme one.
+  const sorted = cells.map(day => used.get(day)?.[metric] ?? 0).filter(Boolean).sort((a, b) => a - b);
+  const cut = (part: number) => sorted[Math.floor(sorted.length * part)] ?? 0;
+  const level = (value: number) => !value ? 0 : value <= cut(.25) ? 1 : value <= cut(.5) ? 2 : value <= cut(.8) ? 3 : 4;
+  const canGoBack = [...used.keys()].some(day => day < start);
+  const focusable = days && days[0] >= start && days[0] <= end ? days[0] : end;
+  function move(event: KeyboardEvent<HTMLElement>, day: number) {
+    const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[event.key];
+    const target = step && event.currentTarget.parentElement?.querySelector(`[data-day="${day + step}"]`);
+    if (!(target instanceof HTMLButtonElement)) return;
+    event.preventDefault();
+    target.focus();
+  }
+  return <section className={styles.panel} aria-label="Activity">
+    <div className={styles.row}>
+      <h3>Activity</h3>
+      <span className={styles.muted}>{page ? long(start) + ' – ' + long(end) : 'Last 12 months'}. Click a day to go there.</span>
+      {(canGoBack || page > 0) && <div className={styles.segment + ' ' + styles.push}>
+        <button disabled={!canGoBack} onClick={() => setPage(page + 1)}>Earlier</button>
+        <button disabled={!page} onClick={() => setPage(page - 1)}>Later</button>
       </div>}
     </div>
-    <div className={styles.calendarBody}>
+    <div className={styles.calendar}>
+      <div className={styles.months} aria-hidden>
+        {cells.filter(day => dateOf(day).getUTCDate() === 1).map(day => <span key={day} style={{ left: Math.floor((day - start) / 7) / 52 * 100 + '%' }}>
+          {short(day).split(' ')[0]}</span>)}
+      </div>
       <div className={styles.weekdays} aria-hidden><span>Mon</span><span>Wed</span><span>Fri</span></div>
-      <div className={styles.cells} role="list" aria-label="Daily activity cells">
-        {series.map(day => !recorded.has(day.date)
-          ? <i key={day.date} aria-hidden />
-          : <Tooltip key={day.date} label={dayLabel(day)} openDelay={50}>
-              <i role="listitem" aria-label={dayLabel(day)} data-date={day.date}
-                data-level={max ? Math.ceil(day[metric] * 4 / max) : 0} />
-            </Tooltip>)}
+      <div className={styles.cells} role="group" aria-label="Daily activity">
+        {cells.map(day => {
+          const entry = used.get(day);
+          const text = short(day) + ' · ' + (entry ? mega(entry.tokens) + ' tokens · ' + money(entry.cost) : 'No usage recorded');
+          return <button key={day} data-day={day} title={text} aria-label={text} tabIndex={day === focusable ? 0 : -1}
+            data-level={entry && level(entry[metric])} data-on={!!days && day >= days[0] && day <= days[1]}
+            onKeyDown={event => move(event, day)} onClick={() => onPick(day)} />;
+        })}
       </div>
     </div>
-  </section>;
-}
-
-export function Activity({ details }: { details: Details }) {
-  const [metric, setMetric] = useState<Metric>('tokens');
-  const [days, setDays] = useState(30);
-  const [filter, setFilter] = useState('');
-  const tools = (details.clients ?? []).map(c => c.client);
-  const tool = tools.includes(filter) ? filter : '';
-  const today = localDate(new Date());
-  const series = useMemo(() => dailySeries(details.daily ?? [], tool, today, days), [details, tool, today, days]);
-  return <section className={styles.panel} aria-label="Activity">
-    <div className={styles.panelHead}>
-      <h3>Daily usage</h3>
-      <div className={styles.controls}>
-        <Select aria-label="Filter by tool" size="xs" w={134} data={[{ value: '', label: 'All tools' }, ...tools]}
-          value={tool} allowDeselect={false} onChange={value => setFilter(value ?? '')} />
-        <div className={styles.segment} role="group" aria-label="Metric">
-          <button aria-pressed={metric === 'tokens'} onClick={() => setMetric('tokens')}>Tokens</button>
-          <button aria-pressed={metric === 'costUsd'} onClick={() => setMetric('costUsd')}>Cost</button>
-        </div>
-        <div className={styles.segment} role="group" aria-label="Trend period">
-          {periods.map(n => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n}d</button>)}
-        </div>
-      </div>
-    </div>
-    {details.daily?.length ? <>
-      <Trend series={series} metric={metric} />
-      <Calendar details={details} tool={tool} metric={metric} today={today} />
-    </> : <p className={styles.empty}>No daily history recorded yet.</p>}
   </section>;
 }
