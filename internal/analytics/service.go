@@ -24,8 +24,9 @@ type View struct {
 
 // Service is bound to Wails to serve analytics, tray popover, widget, and alert views.
 type Service struct {
-	state  *usage.State
-	alerts *notifications.Engine
+	WidgetHiddenLimits func() ([]string, error)
+	state              *usage.State
+	alerts             *notifications.Engine
 }
 
 func New(state *usage.State, alerts *notifications.Engine) *Service {
@@ -100,12 +101,14 @@ func (s *Service) Get() View {
 }
 
 type WidgetView struct {
-	Loading  bool                    `json:"loading,omitempty"` // the first collection is still running
-	Tray     tray.Summary            `json:"tray"`
-	Plans    []display.ThemeContract `json:"plans"`
-	Daily    []usage.DayPoint        `json:"daily"`
-	BurnRate *usage.BurnRate         `json:"burnRate,omitempty"`
-	Nodes    []usage.NodeSummary     `json:"nodes"`
+	Contracts   []display.LimitContract `json:"contracts"`
+	LimitsError string                  `json:"limitsError,omitempty"`
+	Loading     bool                    `json:"loading,omitempty"` // the first collection is still running
+	Tray        tray.Summary            `json:"tray"`
+	Plans       []display.ThemeContract `json:"plans"`
+	Daily       []usage.DayPoint        `json:"daily"`
+	BurnRate    *usage.BurnRate         `json:"burnRate,omitempty"`
+	Nodes       []usage.NodeSummary     `json:"nodes"`
 }
 
 func (s *Service) GetWidget() WidgetView {
@@ -115,15 +118,28 @@ func (s *Service) GetWidget() WidgetView {
 		// The limits can arrive before the first full history. "cached" is an old snapshot.
 		initial, _, pending := s.state.DashboardSnapshot()
 		view.Loading = pending != ""
-		if initial != nil && pending != "cached" {
-			view.Plans = display.WidgetPlans(initial.Limits, time.Now())
+		if pending != "cached" {
+			stats = initial
 		}
 	} else {
-		view.Plans = display.WidgetPlans(stats.Limits, time.Now())
 		if d := stats.Details; d != nil {
 			view.Daily = d.Daily[max(0, len(d.Daily)-12):]
 			view.BurnRate, view.Nodes = d.BurnRate, d.Nodes
 		}
+	}
+	if stats != nil {
+		var hidden []string
+		if s.WidgetHiddenLimits != nil {
+			var err error
+			hidden, err = s.WidgetHiddenLimits()
+			if err != nil {
+				view.LimitsError = "Could not read widget settings."
+				return view
+			}
+		}
+		contracts, visible := display.WidgetLimits(stats, hidden)
+		view.Contracts = contracts
+		view.Plans = display.WidgetPlans(visible, time.Now())
 	}
 	return view
 }

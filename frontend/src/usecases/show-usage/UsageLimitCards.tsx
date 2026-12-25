@@ -10,10 +10,12 @@ export function UsageLimitCards({
   contracts,
   serviceLayout,
   onShown,
+  disabled,
 }: {
   contracts: LimitContract[];
   serviceLayout: boolean;
   onShown: (change: { keys: string[]; shown: boolean }) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className={styles.grid}>
@@ -42,6 +44,7 @@ export function UsageLimitCards({
                 <SwitchButton
                   role="checkbox"
                   label={label}
+                  disabled={disabled}
                   checked={state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false'}
                   onClick={() => onShown({ keys: windows.map((w) => w.key), shown: state !== 'all' })}
                 />
@@ -54,6 +57,7 @@ export function UsageLimitCards({
                   type="button"
                   role="checkbox"
                   aria-label={`${label} ${w.name}`}
+                  disabled={disabled}
                   aria-checked={w.shown}
                   className={styles.chip}
                   onClick={() => onShown({ keys: [w.key], shown: !w.shown })}

@@ -251,7 +251,7 @@ function LimitsView({ analytics }: { analytics?: AnalyticsView }) {
 
   return (
     <Panel view="limits">
-      {!plans?.length ? <EmptyState>{analytics?.loading ? 'Loading usage limits…' : 'No usage limits reported'}</EmptyState> : <>
+      {!plans?.length ? <EmptyState>{analytics?.limitsError ?? (analytics?.contracts?.length ? 'No usage limits selected' : analytics?.loading ? 'Loading usage limits…' : 'No usage limits reported')}</EmptyState> : <>
         <div className={styles.scrollArea} ref={list} aria-label="Usage limits list" tabIndex={0}>
           {plans.map((plan, i) => <ProviderCard key={plan.provider + plan.plan + i} plan={plan} />)}
         </div>

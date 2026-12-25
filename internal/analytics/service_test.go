@@ -56,6 +56,30 @@ func TestDashboardSendsAStableHistoryOfEveryDevice(t *testing.T) {
 	}
 }
 
+func TestWidgetHidesMergedLimitAcrossAccounts(t *testing.T) {
+	state := usage.NewState()
+	api := New(state, nil)
+	api.WidgetHiddenLimits = func() ([]string, error) {
+		return []string{"Cursor\x1fPro\x1fMonthly"}, nil
+	}
+	provider := func(account string, remaining float64) usage.Provider {
+		return usage.Provider{Provider: "Cursor", PlanLabel: "Pro", AccountLabel: account,
+			Windows: []usage.Window{{Label: "Monthly", ShowMeter: true, RemainingPercent: &remaining}}}
+	}
+	for _, remaining := range []float64{10, 90} {
+		state.Set(&usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{
+			provider("first", remaining), provider("second", 50),
+		}}})
+		view := api.GetWidget()
+		if len(view.Plans) != 0 || len(view.Contracts) != 1 || len(view.Contracts[0].Windows) != 1 || view.Contracts[0].Windows[0].Shown {
+			t.Fatalf("unexpected widget selection: %+v", view)
+		}
+		if len(state.Latest().Limits.Providers[0].Windows) != 1 {
+			t.Fatal("widget selection changed the shared limits")
+		}
+	}
+}
+
 func TestWidgetColorsLimitsWithoutChangingSnapshot(t *testing.T) {
 	state := usage.NewState()
 	api := New(state, nil)
