@@ -214,3 +214,15 @@ func TestSharedLimitSelectionAcrossAccounts(t *testing.T) {
 		t.Fatalf("cards=%v widget=%v usb=%v", cards, widget, usb)
 	}
 }
+
+func TestLimitSelectionBeforeHistory(t *testing.T) {
+	state := usage.NewState()
+	service := Service{State: state, Hidden: func() ([]string, error) { return nil, nil }}
+	stats := &usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{themeProvider("Codex", 45)}}}
+	for pending, want := range map[string]int{"cached": 0, "periods": 1} {
+		state.SetInitial(stats, pending)
+		if got, err := service.Limits(); err != nil || len(got) != want {
+			t.Fatalf("%s: contracts=%v, error=%v", pending, got, err)
+		}
+	}
+}
