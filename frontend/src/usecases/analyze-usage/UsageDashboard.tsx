@@ -24,7 +24,7 @@ const periodNames = Object.entries(periods) as [Period, string][];
 let saved = initialView;
 
 function Figures({ entry, metric }: { entry: Pick<Entry, Metric>; metric: Metric }) {
-  const tokens = <>{mega(entry.tokens)}<em> tokens</em></>, cost = money(entry.cost);
+  const tokens = <span title={entry.tokens.toLocaleString('en-US') + ' tokens'}>{mega(entry.tokens)}<em> tokens</em></span>, cost = money(entry.cost);
   return <><strong>{metric === 'tokens' ? tokens : cost}</strong> <b>{metric === 'tokens' ? cost : tokens}</b></>;
 }
 

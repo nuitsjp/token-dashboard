@@ -97,6 +97,7 @@ test('ダッシュボードで利用状況とノード構成を分析する', as
       await expect(page.getByRole('heading', { name: 'Dashboard', level: 2 })).toBeVisible();
       await expect(page.getByLabel('Live status')).toHaveText('2.0K tokens/min now · 2 of 2 devices online');
       await expect(card('Today')).toContainText('130M tokens $4.50');
+      await expect(card('Today').getByTitle('130,000,000 tokens')).toBeVisible();
       await expect(card('30 days')).toHaveAttribute('aria-pressed', 'true');
       await expect(card('30 days')).toContainText('140M tokens $5.50');
       await expect(card('All time')).toContainText('150M tokens $13.50');
