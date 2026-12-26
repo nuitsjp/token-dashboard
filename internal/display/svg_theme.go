@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 )
@@ -33,9 +34,9 @@ type ThemeManifest struct {
 
 // CompiledTheme is a validated, self-contained SVG theme ready to render with resvg.
 type CompiledTheme struct {
-	Meta       Theme
-	Template   *template.Template
-	Stylesheet string
+	Meta     Theme
+	Template *template.Template
+	styleTag []byte
 }
 
 var allowedImageMIME = map[string]string{
@@ -142,7 +143,10 @@ func CompileThemeFiles(files map[string][]byte, agentIcons map[string]string, fu
 	if err != nil {
 		return nil, err
 	}
-	resolvedCSS = expandCSSVars(resolvedCSS)
+	var styleTag []byte
+	if css := strings.TrimSpace(expandCSSVars(resolvedCSS)); css != "" {
+		styleTag = []byte("<style><![CDATA[" + strings.ReplaceAll(css, "]]>", "]]]]><![CDATA[>") + "]]></style>")
+	}
 
 	resolvedTpl, err := resolveTemplateAssets(string(rawTpl), files, agentIcons)
 	if err != nil {
@@ -154,9 +158,9 @@ func CompileThemeFiles(files map[string][]byte, agentIcons map[string]string, fu
 		return nil, fmt.Errorf("parse template %s: %w", meta.ID, err)
 	}
 	return &CompiledTheme{
-		Meta:       meta,
-		Template:   parsed,
-		Stylesheet: resolvedCSS,
+		Meta:     meta,
+		Template: parsed,
+		styleTag: styleTag,
 	}, nil
 }
 
@@ -344,10 +348,9 @@ func expandCSSVars(css string) string {
 	})
 }
 
-// InjectStylesheet inserts <style>...</style> right after the opening <svg ...> tag.
-func InjectStylesheet(svg []byte, css string) []byte {
-	trimmed := strings.TrimSpace(css)
-	if trimmed == "" {
+// insertStyleTag inserts the compiled CSS immediately after the opening <svg ...> tag.
+func insertStyleTag(svg, tag []byte) []byte {
+	if len(tag) == 0 {
 		return svg
 	}
 	idx := bytes.Index(svg, []byte("<svg"))
@@ -358,15 +361,7 @@ func InjectStylesheet(svg []byte, css string) []byte {
 	if end < 0 {
 		return svg
 	}
-	pos := idx + end + 1
-	var buf bytes.Buffer
-	buf.Grow(len(svg) + len(trimmed) + 32)
-	buf.Write(svg[:pos])
-	buf.WriteString("<style><![CDATA[")
-	buf.WriteString(strings.ReplaceAll(trimmed, "]]>", "]]]]><![CDATA[>"))
-	buf.WriteString("]]></style>")
-	buf.Write(svg[pos:])
-	return buf.Bytes()
+	return slices.Insert(svg, idx+end+1, tag...)
 }
 
 // ArcPath builds the 270-degree circular gauge SVG path centered at (cx, cy) starting at 135 deg.

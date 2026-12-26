@@ -13,8 +13,9 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-// There is one worker per PC. The SID identifies the interactive owner.
-const serviceName = "TokenDashboard"
+// The widget-only E2E build sets a private name at link time so its worker
+// does not share the installed application's service or mutex.
+var serviceName = "TokenDashboard"
 
 // Stable service SID from "sc.exe showsid TokenDashboard". The data directory
 // must have its ACL even before the service is installed or can be looked up.

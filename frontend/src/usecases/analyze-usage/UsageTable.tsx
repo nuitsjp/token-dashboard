@@ -26,7 +26,7 @@ export function UsageTable({ dim, view, now, base, colors, today, describe, onTo
   const [sort, setSort] = useState<Sort>('value');
   const { metric } = view, other = otherMetric(metric), selected = view.filter[dim];
   if (!now.size) return <p className={styles.empty}>Remove a filter above or pick another day.</p>;
-  const total = sum(now)[metric], top = Math.max(...[...now.values()].map(entry => entry[metric]));
+  const total = sum(now)[metric];
   const keys: Record<Sort, (entry: Entry, name: string) => number> = {
     value: entry => entry[metric],
     change: (entry, name) => base ? entry[metric] - (base.get(name) ?? 0) : entry.last,
@@ -35,6 +35,7 @@ export function UsageTable({ dim, view, now, base, colors, today, describe, onTo
     cache: entry => entry.input + entry.read ? entry.read / (entry.input + entry.read) : -1,
   };
   const rows = [...now].sort((a, b) => keys[sort](b[1], b[0]) - keys[sort](a[1], a[0]) || a[0].localeCompare(b[0]));
+  const top = rows.reduce((largest, [, entry]) => Math.max(largest, entry[metric]), 0);
   const head = (id: Sort, text: string, className?: string) => <th className={className} aria-sort={sort === id ? 'descending' : undefined}>
     <button aria-pressed={sort === id} onClick={() => setSort(id)}>{text}{sort === id && ' ↓'}</button>
   </th>;

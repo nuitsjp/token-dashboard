@@ -62,6 +62,10 @@
 
 - TURZX 9.2インチ（USB `1CBE:0092`、WinUSB bulk IN/OUT、DES-CBC 鍵 `slv3tuzx` による512バイト制御ヘッダー、462×1920 JPEG/PNG 送信、再起動コマンド `11`、`GUID_DEVINTERFACE_USB_DEVICE` による列挙）の確認済み仕様は [TURZX 操作アーキテクチャ](turzx-architecture.md) と一致しています。
 - `github.com/wailsapp/wails/v3 v3.0.0-beta.23` は Windows のタスクトレイ（`SystemTray`）と多重起動防止（`SingleInstanceOptions`）を提供し、Windows 11 標準の游ゴシック（`YuGothM.ttc`・`YuGothB.ttc`）を描画に使用できます（[テーマ描画方式の調査結果](research/theme-rendering.md) 参照）。
+- Windows 版の WebView2 は [起動時](../main.go)に `--enable-low-end-device-mode` と `--disable-gpu` を指定し、ソフトウェア描画で GPU の常駐メモリを抑えます。操作時の CPU 負荷が増えることがあります。[ブラウザーフラグ](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags)は長期サポートが保証されないため、ランタイム更新時に表示と負荷を再確認します。
+- デスクトップ版とその E2E では、[ビルド時](../scripts/build-webview.mjs)に一時的なモジュール定義とオーバーレイで Wails に次の変更を適用します。共有モジュールは変更しません。Wails 更新時は両方の適用箇所を確認します。`go build` の直接実行には適用されません。
+  - リクエストの中断検出に使う `Network.enable` で、記録する応答本文をセッションごとに合計64 KiB、1件16 KiBまでに制限します。
+  - [表示状態の変更時](../build/windows/_webview2/memory_windows.go)に、[ICoreWebView2_19](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2_19) の `MemoryUsageTargetLevel` を非表示時は Low、再表示時は Normal にします。Low ではメモリがページアウトされることがあり、確保済みのメモリ全体を解放する保証はありません。
 
 <a id="commands"></a>
 <a id="execution"></a>

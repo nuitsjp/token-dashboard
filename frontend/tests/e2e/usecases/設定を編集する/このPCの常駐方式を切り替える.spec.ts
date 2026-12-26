@@ -66,7 +66,7 @@ test('このPCの常駐方式を切り替える @background', async () => {
   };
 
   try {
-    const exe = buildDesktop(work, id);
+    const exe = buildDesktop(work, id, 'service');
     await test.step('分岐条件', async () => {
       // Let the application create its own protected folder before seeding it.
       app = await launchBackground(exe);

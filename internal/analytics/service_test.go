@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -13,11 +14,11 @@ func TestDashboardDropsInitialLocalDataOnSourceChange(t *testing.T) {
 	state := usage.NewState()
 	api := New(state, nil)
 	state.SetInitial(&usage.Stats{}, "limits")
-	if got := api.GetDashboard(); !got.Ready || got.Pending != "limits" || api.Get().Ready {
+	if got := api.GetDashboard(""); !got.Ready || got.Pending != "limits" || api.Get().Tray.Ready {
 		t.Fatal("only Dashboard should see the initial periods")
 	}
 	state.SetSource("Hub")
-	if got := api.GetDashboard(); got.Ready || got.Pending != "" || got.Source != "Hub" {
+	if got := api.GetDashboard(""); got.Ready || got.Pending != "" || got.Source != "Hub" {
 		t.Fatal("local data persisted after switching to Hub")
 	}
 }
@@ -35,7 +36,7 @@ func TestDashboardSendsAStableHistoryOfEveryDevice(t *testing.T) {
 	nodes := []hubstore.NodeSnapshot{node("b"), node("a")}
 	state := usage.NewState()
 	api := New(state, nil)
-	if got := api.GetDashboard(); got.Ready || got.History != nil {
+	if got := api.GetDashboard(""); got.Ready || got.History != nil {
 		t.Fatal("waiting for data showed a result")
 	}
 	state.SetSource("Hub")
@@ -43,16 +44,67 @@ func TestDashboardSendsAStableHistoryOfEveryDevice(t *testing.T) {
 	// The next receiver update must not mutate the previous snapshot.
 	nodes[0].Days[date] = hubstore.DailyUsage{}
 	// The desktop receives the records from the background service separately from the stats.
-	sent, connection := state.Publish(), state.Connection()
+	sent, connection := state.Publish(""), state.Connection()
+	data, err := json.Marshal(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire usage.Publication
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
 	received := usage.NewState()
-	received.Receive(&sent, &connection)
+	received.Receive(&wire, &connection)
+	if wire.HistoryVersion == "" || state.Publish(wire.HistoryVersion).History != nil {
+		t.Fatal("service resent the same history")
+	}
 	for _, api := range []*Service{api, New(received, nil)} {
-		got := api.GetDashboard()
-		want := [][]float64{{0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}}
+		got := api.GetDashboard("")
+		if again := api.GetDashboard(got.HistoryVersion); again.History != nil || again.HistoryVersion != wire.HistoryVersion || len(again.Devices) != 2 {
+			t.Fatal("repeat poll must only send metadata")
+		}
+		want := [][12]float64{{0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}}
 		if got.HubID != "root" || got.HubNames["root"] != "Home" || len(got.Devices) != 2 || got.Devices[0].BurnRate.TokensPerMin != 9 ||
 			!reflect.DeepEqual(got.History.Devices, []string{"a", "b"}) || !reflect.DeepEqual(got.History.Rows, want) {
 			t.Fatalf("unexpected history: %+v", got)
 		}
+	}
+}
+
+func TestDashboardPatchesOnlyAnExactBase(t *testing.T) {
+	state := usage.NewState()
+	api := New(state, nil)
+	publish := func(version, model string, counts ...float64) {
+		h := &usage.History{Dates: []string{"2026-12-26"}, Devices: []string{"pc"}, Tools: []string{"tool"}, Models: []string{model}}
+		for _, count := range counts {
+			h.Rows = append(h.Rows, [12]float64{5: count})
+		}
+		state.Receive(&usage.Publication{Latest: &usage.Stats{Details: &usage.Details{}}, HistoryVersion: version, History: h}, nil)
+	}
+	publish("a", "model", 1, 2, 3)
+	first := api.GetDashboard("")
+	publish("b", "model", 1, 4, 5, 3)
+	next := api.GetDashboard(first.HistoryVersion)
+	want := &HistoryPatch{Start: 1, Remove: 1, Rows: [][12]float64{{5: 4}, {5: 5}}}
+	if next.History != nil || !reflect.DeepEqual(next.HistoryPatch, want) || first.History.Rows[1][5] != 2 {
+		t.Fatalf("middle edit changed the base or resent history: %+v", next)
+	}
+	if stale := api.GetDashboard("a"); stale.HistoryPatch != nil || len(stale.History.Rows) != 4 {
+		t.Fatal("a client that missed an edit must receive the full snapshot")
+	}
+	publish("c", "model", 1, 3)
+	remove := api.GetDashboard("b").HistoryPatch
+	if remove == nil || remove.Start != 1 || remove.Remove != 2 || len(remove.Rows) != 0 {
+		t.Fatalf("deleted rows = %+v", remove)
+	}
+	publish("d", "different", 1, 9)
+	if updated := api.GetDashboard("c"); updated.History == nil || updated.HistoryPatch != nil {
+		t.Fatal("changed dictionary must replace the table")
+	}
+	ReleaseHistory(api)
+	publish("e", "different", 1, 10)
+	if updated := api.GetDashboard("d"); updated.History == nil || updated.HistoryPatch != nil {
+		t.Fatal("released cache must not be used as a patch base")
 	}
 }
 

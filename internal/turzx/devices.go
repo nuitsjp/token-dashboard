@@ -15,8 +15,6 @@ type Device struct {
 	Name string
 }
 
-const target = "vid_1cbe&pid_0092"
-
 // deviceID converts an interface path such as
 // \?\USB#VID_1CBE&PID_0092#633a6e01a48a0706#{guid} to its device instance ID.
 func deviceID(path string) (string, error) {

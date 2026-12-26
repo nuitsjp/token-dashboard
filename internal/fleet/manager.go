@@ -113,7 +113,7 @@ func New(ctx context.Context, cfg Config) *Manager {
 		m.path = filepath.Join(cfg.Dir, "hub", "last-update.json")
 		m.restore()
 		if cfg.Store != nil {
-			m.rememberHistory(cfg.Store.Snapshot())
+			m.rememberHistory(cfg.Store.ReadOnlySnapshot())
 		}
 	}
 	return m
@@ -359,7 +359,7 @@ func (m *Manager) UpdateSelf(nodeID, hubID, name string, parent bool) {
 			m.path = filepath.Join(m.cfg.Dir, "hub", "last-update.json")
 			m.restore()
 			if m.cfg.Store != nil {
-				m.rememberHistory(m.cfg.Store.Snapshot())
+				m.rememberHistory(m.cfg.Store.ReadOnlySnapshot())
 			}
 		}
 	} else if m.path != "" {

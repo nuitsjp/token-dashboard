@@ -20,11 +20,10 @@ type FrameRequest struct {
 	ShiftY int `json:"shiftY"`
 }
 
-// Frame contains the rendered device image and optional preview PNG.
+// Frame contains the rendered device image and optional preview PNG. Both are read-only.
 type Frame struct {
 	Request      FrameRequest
 	PNG          []byte
-	JPEG         []byte
 	DeviceImage  []byte
 	OutputFormat string
 	// Pages is how many pages the style has; the frame is one of them.
@@ -43,15 +42,4 @@ func (f Frame) presenceCurrent() bool {
 	default:
 		return true
 	}
-}
-
-type frameResult struct {
-	frame Frame
-	err   error
-}
-
-type pendingFrame struct {
-	request  FrameRequest
-	result   chan frameResult
-	presence <-chan struct{}
 }

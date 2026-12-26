@@ -80,7 +80,10 @@ func TestRunSendsBlackWhileAway(t *testing.T) {
 	frame := canvasFrame(t)
 	s := canvasService()
 	s.Hidden = func() ([]string, error) { return nil, nil }
-	state := usage.NewState()
+	s.State = usage.NewState()
+	s.Configuration = func() (Configuration, error) {
+		return Configuration{Source: "Local", TargetConnected: true, Theme: Theme{ID: "gauges", Width: Width, Height: Height, DataLayout: "gauges"}}, nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	r := funcRenderer(func(_ context.Context, req FrameRequest, pages int, presence <-chan struct{}) (Frame, error) {
@@ -89,10 +92,10 @@ func TestRunSendsBlackWhileAway(t *testing.T) {
 			return Frame{}, errPresenceChanged
 		default:
 		}
-		return Frame{Request: req, PNG: frame.PNG, JPEG: frame.JPEG, DeviceImage: frame.JPEG, OutputFormat: req.OutputFormat, Pages: pages, presence: presence}, nil
+		return Frame{Request: req, PNG: frame.PNG, DeviceImage: frame.DeviceImage, OutputFormat: req.OutputFormat, Pages: pages, presence: presence}, nil
 	})
 	out := make(chan []byte, 64)
-	go Run(ctx, s, r, state, 100*time.Millisecond, func() Style { return Gauges }, func(j []byte) { out <- j }, func(string, any) {}, s.Logger)
+	go RunPresentation(ctx, s, r, 100*time.Millisecond, func(f Frame) { out <- f.DeviceImage }, func(string, any) {})
 	next := func() []byte {
 		select {
 		case j := <-out:
@@ -102,13 +105,13 @@ func TestRunSendsBlackWhileAway(t *testing.T) {
 			return nil
 		}
 	}
-	if !bytes.Equal(next(), frame.JPEG) {
+	if !bytes.Equal(next(), frame.DeviceImage) {
 		t.Fatal("the first image was not the drawn one")
 	}
 	SetAway(s, true)
 	for !bytes.Equal(next(), black()) {
 	}
-	state.Touch()
+	s.State.Touch()
 	select {
 	case j := <-out:
 		if !bytes.Equal(j, black()) {
@@ -119,7 +122,7 @@ func TestRunSendsBlackWhileAway(t *testing.T) {
 	}
 	SetAway(s, false)
 	for i := 0; i < 20; i++ {
-		if bytes.Equal(next(), frame.JPEG) {
+		if bytes.Equal(next(), frame.DeviceImage) {
 			return
 		}
 	}

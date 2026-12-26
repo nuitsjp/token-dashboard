@@ -96,7 +96,7 @@ func TestHistoryIndexesNames(t *testing.T) {
 	}, hubstore.Limits{}, time.Now()).Details
 	want := &History{
 		Dates: []string{"2026-12-02", "2026-12-01"}, Devices: []string{"one", "two"}, Tools: []string{"a"}, Models: []string{"x"},
-		Rows: [][]float64{
+		Rows: [][12]float64{
 			{0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1},
 			{1, 1, -1, -1, 0, 5, 0, 0, 0, 0, 0, 1},
 			{0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1},

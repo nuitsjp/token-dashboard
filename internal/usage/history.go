@@ -2,8 +2,9 @@ package usage
 
 import (
 	"cmp"
-	"maps"
+	"crypto/rand"
 	"slices"
+	"sync"
 
 	"token-monitor-turzx/internal/hubstore"
 )
@@ -18,7 +19,7 @@ type History struct {
 	// Rows hold indexes of the date, device, tool and model, the kind of row, the six token
 	// counts (input, output, cache read, cache write, reasoning, unclassified) and the cost.
 	// A tool or model of -1 was not reported.
-	Rows [][]float64 `json:"rows"`
+	Rows [][12]float64 `json:"rows"`
 }
 
 const (
@@ -51,19 +52,62 @@ func (x *index) of(name string) float64 {
 	return float64(i)
 }
 
-// History returns nil when no daily records have arrived.
+// Shared across liveness and limit updates. The once function releases its
+// reference to the source maps as soon as the table has been built.
+type historyTable struct {
+	version string
+	get     func() *History
+}
+
+// HistoryVersion identifies the table independently of liveness or quota changes.
+func (d *Details) HistoryVersion() string {
+	if d == nil || d.history == nil {
+		return ""
+	}
+	return d.history.version
+}
+
+// History returns the immutable table for this generation.
 func (d *Details) History() *History {
-	if d == nil {
+	if d == nil || d.history == nil {
 		return nil
 	}
-	h := &History{Dates: []string{}, Devices: []string{}, Tools: []string{}, Models: []string{}, Rows: [][]float64{}}
+	return d.history.get()
+}
+
+// The changed day is kept separately so previous views stay readable while
+// later updates replace that same day. The rest of the year remains shared.
+func newHistory(nodes []hubstore.NodeSnapshot, date string, changed map[string]hubstore.DailyUsage) *historyTable {
+	return &historyTable{version: rand.Text(), get: sync.OnceValue(func() *History { return buildHistory(nodes, date, changed) })}
+}
+
+func buildHistory(nodes []hubstore.NodeSnapshot, updated string, changed map[string]hubstore.DailyUsage) *History {
+	count := len(changed)
+	for _, n := range nodes {
+		count += len(n.Days)
+	}
+	h := &History{Dates: []string{}, Devices: make([]string, 0, len(nodes)), Tools: []string{}, Models: []string{}, Rows: make([][12]float64, 0, count)}
 	var dates, tools, models index
-	for device, node := range d.nodes {
+	var keys []string
+	for device, node := range nodes {
 		h.Devices = append(h.Devices, node.NodeID)
-		for _, date := range slices.Sorted(maps.Keys(node.Days)) {
-			splitDay(node.Days[date], func(kind int, tool, model string, b hubstore.Breakdown) {
+		keys = keys[:0]
+		for date := range node.Days {
+			keys = append(keys, date)
+		}
+		part, ok := changed[node.NodeID]
+		if ok {
+			keys = append(keys, updated)
+		}
+		slices.Sort(keys)
+		for _, date := range keys {
+			day := node.Days[date]
+			if ok && date == updated {
+				day = part
+			}
+			splitDay(day, func(kind int, tool, model string, b hubstore.Breakdown) {
 				t := b.Tokens
-				h.Rows = append(h.Rows, []float64{
+				h.Rows = append(h.Rows, [12]float64{
 					dates.of(date), float64(device), tools.of(tool), models.of(model), float64(kind),
 					float64(t.Input), float64(t.Output), float64(t.CacheRead), float64(t.CacheWrite), float64(t.Reasoning), float64(t.Unclassified),
 					b.CostUSD,
@@ -77,8 +121,18 @@ func (d *Details) History() *History {
 	return h
 }
 
+func sortedNames[V any](items map[string]V, scratch []string) []string {
+	names := scratch[:0]
+	for name := range items {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // splitDay emits the usage of a day by tool and model. The rows of either view add up to the day.
 func splitDay(day hubstore.DailyUsage, emit func(kind int, tool, model string, b hubstore.Breakdown)) {
+	var toolNames, modelNames [4]string
 	total := hubstore.Breakdown{Tokens: day.Tokens, CostUSD: day.CostUSD}
 	byTool := day.ClientModels
 	if len(byTool) == 0 {
@@ -86,10 +140,10 @@ func splitDay(day hubstore.DailyUsage, emit func(kind int, tool, model string, b
 	}
 	if len(byTool) > 0 || len(day.Clients) == 0 && len(day.Models) == 0 {
 		rest := total
-		for _, tool := range slices.Sorted(maps.Keys(day.Clients)) {
+		for _, tool := range sortedNames(day.Clients, toolNames[:]) {
 			toolRest := day.Clients[tool]
 			rest = subtract(rest, toolRest)
-			for _, model := range slices.Sorted(maps.Keys(byTool[tool])) {
+			for _, model := range sortedNames(byTool[tool], modelNames[:]) {
 				emit(bothRow, tool, model, byTool[tool][model])
 				toolRest = subtract(toolRest, byTool[tool][model])
 			}
@@ -103,7 +157,7 @@ func splitDay(day hubstore.DailyUsage, emit func(kind int, tool, model string, b
 		return
 	}
 	rest := total
-	for _, tool := range slices.Sorted(maps.Keys(day.Clients)) {
+	for _, tool := range sortedNames(day.Clients, toolNames[:]) {
 		emit(toolRow, tool, "", day.Clients[tool])
 		rest = subtract(rest, day.Clients[tool])
 	}
@@ -111,7 +165,7 @@ func splitDay(day hubstore.DailyUsage, emit func(kind int, tool, model string, b
 		emit(toolRow, "", "", rest)
 	}
 	rest = total
-	for _, model := range slices.Sorted(maps.Keys(day.Models)) {
+	for _, model := range sortedNames(day.Models, modelNames[:]) {
 		emit(modelRow, "", model, day.Models[model])
 		rest = subtract(rest, day.Models[model])
 	}

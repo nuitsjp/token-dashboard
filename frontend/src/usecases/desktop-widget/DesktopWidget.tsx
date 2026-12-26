@@ -5,7 +5,7 @@ import type { WidgetView as AnalyticsView } from '@bindings/token-monitor-turzx/
 import type { NodeSummary } from '@bindings/token-monitor-turzx/internal/usage/models';
 import type { ThemeContract, ThemeWindow } from '@bindings/token-monitor-turzx/internal/display/models';
 import type { Summary as TraySummary } from '@bindings/token-monitor-turzx/internal/tray/models';
-import { analyticsKey, getWidget, subscribeAnalytics } from '../../features/analytics/queries';
+import { getWidget, subscribeUsage } from '../../features/analytics/queries';
 import { formatCost as cost, formatTokens as compact, totalVisibleTokens } from '../../features/analytics/metrics';
 import { useSettingsDraft } from '../configure-hub/SettingsDraft';
 import styles from './DesktopWidget.module.css';
@@ -341,7 +341,10 @@ export function DesktopWidget({ onCollapse, onDrawn }: { onCollapse?: () => void
   const view = normalizeWidgetView(draft?.widget.view);
   const { data: analytics, isPending } = useQuery({ ...getWidget(), enabled: !hint });
 
-  useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey })), [queryClient]);
+  useEffect(() => {
+    if (hint) return;
+    return subscribeUsage(() => void queryClient.invalidateQueries({ queryKey: getWidget().queryKey }));
+  }, [queryClient, hint]);
 
   const drawn = !!hint || !isPending;
   useEffect(() => { if (drawn) onDrawn?.(); }, [drawn, onDrawn]);

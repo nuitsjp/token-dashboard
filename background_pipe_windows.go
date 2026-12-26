@@ -216,6 +216,7 @@ func (s *pipeServer) watch(ctx context.Context, conn net.Conn) {
 	defer heartbeat.Stop()
 	out := json.NewEncoder(conn)
 	sendUsage, sendLinks := true, true
+	var historyVersion string
 	for {
 		var msg workerReply
 		var install *installRequest
@@ -238,7 +239,8 @@ func (s *pipeServer) watch(ctx context.Context, conn net.Conn) {
 			}
 		}
 		if sendUsage {
-			data := state.Publish()
+			data := state.Publish(historyVersion)
+			historyVersion = data.HistoryVersion
 			msg.Usage = &data
 			sendUsage = false
 		}
@@ -352,6 +354,8 @@ func (b *background) receive(ctx context.Context, report func(error)) error {
 		return err
 	}
 	in := json.NewDecoder(conn)
+	// This cache belongs to one ordered pipe. A reconnect starts with a full table.
+	var history *usage.History
 	var stopPersonal func()
 	defer func() {
 		if stopPersonal != nil {
@@ -363,6 +367,12 @@ func (b *background) receive(ctx context.Context, report func(error)) error {
 		var event workerReply
 		if err := in.Decode(&event); err != nil {
 			return err
+		}
+		if p := event.Usage; p != nil {
+			if p.HistoryVersion != "" && p.History == nil {
+				p.History = history
+			}
+			history = p.History
 		}
 		b.worker.state.Receive(event.Usage, event.Connection)
 		if !b.connected.Swap(true) {

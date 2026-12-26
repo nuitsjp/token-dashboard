@@ -52,20 +52,21 @@ tasks:
   # bin/ のデスクトップ版からインストーラーだけを作る。
   package:prepared:
     cmds: [node scripts/build.mjs package]
-  test:core:
-    cmds: [go test ./internal/... ./cmd/release/... ./cmd/token-dashboard-agent/...]
   # 画面の検査と検証用サーバーのビルドは frontend/ を書き換えるため、この順に1本で実行する。
   # 型検査は検証用サーバーの画面ビルドに含まれる。
   check:frontend:
-    # go vet は main.go から frontend/dist を参照する。Vite が出力先を空にする前に両方終える。
-    deps: [check:vet, check:vet-server]
+    # main.go は frontend/dist を埋め込む。Vite が出力先を空にする前に検査を終える。
+    deps: [check:vet, check:vet-server, check:main]
     cmds:
       - npm --prefix frontend run lint
       - npm --prefix frontend run test
       - task: build:server
       - node scripts/build.mjs test-tokscale
   check:go:
+    aliases: [test:core]
     cmds: [go test ./internal/... ./cmd/release/... ./cmd/token-dashboard-agent/...]
+  check:main:
+    cmds: [go test .]
   check:vet:
     cmds: [go vet ./...]
   check:vet-server:

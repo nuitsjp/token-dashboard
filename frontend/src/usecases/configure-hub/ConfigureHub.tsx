@@ -91,7 +91,7 @@ export function NotificationSettings() {
     }
   }, [notif, saving]);
 
-  useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey })), [queryClient]);
+  useEffect(() => subscribeAnalytics(() => void queryClient.invalidateQueries({ queryKey: analyticsKey, exact: true })), [queryClient]);
 
   if (!draft) return null;
   const number = (raw: string) => /\d/.test(raw) ? Number(raw.replace(/\D/g, '')) : NaN;

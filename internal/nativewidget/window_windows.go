@@ -233,15 +233,13 @@ type Manager struct {
 	hoverID       string
 	trackingMouse bool
 	layout        Layout
-	rgba          *image.RGBA
-	bgra          []byte
-	lastSVG       []byte
-	lastPhysW     int
-	lastPhysH     int
-	dirtyFrame    bool
-	dock          dock
-	dockMu        sync.Mutex // serializes expand and collapse
-	shown         int        // visible height while the window grows or shrinks; 0 otherwise
+	// The widget thread owns this bitmap. resvg fills it as RGBA, then
+	// swapRedBlue converts it in place for every subsequent GDI paint.
+	bitmap     *image.RGBA
+	dirtyFrame bool
+	dock       dock
+	dockMu     sync.Mutex // serializes expand and collapse
+	shown      int        // visible height while the window grows or shrinks; 0 otherwise
 }
 
 func New(renderer Renderer, cb Callbacks) *Manager {
@@ -358,11 +356,8 @@ func (m *Manager) runLoop(done, created chan struct{}) {
 		m.hwnd = 0
 		m.dock.expanded, m.dock.closing = false, false
 		m.shown = 0
-		m.rgba = nil
-		m.bgra = nil
-		m.lastSVG = nil
-		m.lastPhysW = 0
-		m.lastPhysH = 0
+		m.bitmap = nil
+		m.layout = Layout{}
 		m.mu.Unlock()
 		close(done)
 		select {
@@ -872,8 +867,6 @@ func (m *Manager) paint(hwnd uintptr) {
 		return
 	}
 	dpi := windowDPI(hwnd)
-	logW := max(MinWidth, physW*96/dpi)
-	logH := max(MinHeight, physH*96/dpi)
 
 	m.mu.Lock()
 	shownH := physH
@@ -881,7 +874,10 @@ func (m *Manager) paint(hwnd uintptr) {
 		shownH = min(m.shown, physH)
 	}
 	opening := m.dock.opening
-	needRender := m.dirtyFrame || m.rgba == nil || m.rgba.Bounds().Dx() != physW || m.rgba.Bounds().Dy() != physH
+	needRender := m.dirtyFrame || !m.matchesSize(physW, physH)
+	// Consume this update before rendering. A concurrent Refresh or Sync
+	// will set the flag for the following paint.
+	m.dirtyFrame = false
 	cfg := m.cfg
 	scrollY := m.scrollY
 	hoverID := m.hoverID
@@ -893,8 +889,8 @@ func (m *Manager) paint(hwnd uintptr) {
 			data = m.cb.FetchData()
 		}
 		layout := Build(State{
-			Width:          logW,
-			Height:         logH,
+			Width:          physW,
+			Height:         physH,
 			View:           cfg.View,
 			Pinned:         !cfg.Unpinned,
 			DisplayOffHint: cfg.DisplayOffHint,
@@ -902,35 +898,21 @@ func (m *Manager) paint(hwnd uintptr) {
 			HoverID:        hoverID,
 			Opening:        opening,
 			Data:           data,
-		})
-		if m.rgba != nil && len(m.bgra) == physW*physH*4 &&
-			m.lastPhysW == physW && m.lastPhysH == physH &&
-			bytes.Equal(layout.SVG, m.lastSVG) {
-			m.mu.Lock()
+		}, dpi)
+		ok := m.prepareBitmap(layout, physW, physH)
+		m.mu.Lock()
+		if ok {
 			m.layout = layout
-			m.scrollY = layout.ScrollY
-			m.dirtyFrame = false
-			m.mu.Unlock()
-		} else {
-			if m.rgba == nil || m.rgba.Bounds().Dx() != physW || m.rgba.Bounds().Dy() != physH {
-				m.rgba = image.NewRGBA(image.Rect(0, 0, physW, physH))
-				m.bgra = make([]byte, physW*physH*4)
-			}
-			if err := m.renderer.RenderSVGInto(layout.SVG, physW, physH, m.rgba); err == nil {
-				rgbaToBGRA(m.rgba.Pix, m.bgra)
-				m.lastSVG = append(m.lastSVG[:0], layout.SVG...)
-				m.lastPhysW = physW
-				m.lastPhysH = physH
-				m.mu.Lock()
-				m.layout = layout
+			if m.cfg.View == cfg.View {
 				m.scrollY = layout.ScrollY
-				m.dirtyFrame = false
-				m.mu.Unlock()
 			}
+		} else {
+			m.dirtyFrame = true
 		}
+		m.mu.Unlock()
 	}
 
-	if len(m.bgra) != physW*physH*4 {
+	if !m.matchesSize(physW, physH) {
 		return
 	}
 	// The footer stays at the bottom edge while the rest is cut off.
@@ -956,7 +938,7 @@ func (m *Manager) blit(hdc uintptr, width, to, from, rows int) {
 		hdc,
 		0, uintptr(to), uintptr(width), uintptr(rows),
 		0, 0, 0, uintptr(rows),
-		uintptr(unsafe.Pointer(&m.bgra[from*width*4])),
+		uintptr(unsafe.Pointer(&m.bitmap.Pix[from*width*4])),
 		uintptr(unsafe.Pointer(&bmi)),
 		0, // DIB_RGB_COLORS
 	)
@@ -966,11 +948,29 @@ func lparamPtr(v uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&v))
 }
 
-func rgbaToBGRA(src, dst []byte) {
-	for i := 0; i+3 < len(src); i += 4 {
-		dst[i] = src[i+2]
-		dst[i+1] = src[i+1]
-		dst[i+2] = src[i]
-		dst[i+3] = src[i+3]
+func (m *Manager) matchesSize(w, h int) bool {
+	return m.bitmap != nil && m.bitmap.Rect.Size() == image.Pt(w, h)
+}
+
+// Only the widget thread paints and replaces the current layout. A failed
+// parse or size check leaves the previous native bitmap readable.
+func (m *Manager) prepareBitmap(layout Layout, width, height int) bool {
+	dst := m.bitmap
+	if !m.matchesSize(width, height) {
+		dst = image.NewRGBA(image.Rect(0, 0, width, height))
+	} else if bytes.Equal(layout.SVG, m.layout.SVG) {
+		return true
+	}
+	if err := m.renderer.RenderSVGInto(layout.SVG, width, height, dst); err != nil {
+		return false
+	}
+	swapRedBlue(dst.Pix)
+	m.bitmap = dst
+	return true
+}
+
+func swapRedBlue(pixels []byte) {
+	for i := 0; i+3 < len(pixels); i += 4 {
+		pixels[i], pixels[i+2] = pixels[i+2], pixels[i]
 	}
 }

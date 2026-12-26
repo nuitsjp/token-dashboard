@@ -39,8 +39,21 @@ function displayOffHint(saved: View) {
   return 'In Connection → This PC, turn on Display.';
 }
 
-function useDraft(saved: View) {
+function useDraft(data: View | undefined) {
   const save = useSaveSettings();
+  const client = useQueryClient();
+  const firewall = useMutation({
+    mutationFn: () => getHubAccess(true),
+    onSuccess: async access => {
+      await client.cancelQueries({ queryKey: ['hub-access'] });
+      client.setQueryData(['hub-access'], access);
+    },
+  });
+  const [pending, setPending] = useState<DisplayChange>({});
+  const [failed, setFailed] = useState<Scope | null>(null);
+
+  if (!data) return null;
+  const saved = data;
   const r = saved.roles;
   const upstreamUrl = r?.upstreamUrl || saved.url || '';
   const local: RemoteConfigView = {
@@ -54,17 +67,6 @@ function useDraft(saved: View) {
     displayEnabled: r?.displayEnabled ?? true, displaySource: saved.source,
   };
   const profiles = r?.firewallProfiles ?? 2;
-  const client = useQueryClient();
-  const firewall = useMutation({
-    mutationFn: () => getHubAccess(true),
-    onSuccess: async access => {
-      await client.cancelQueries({ queryKey: ['hub-access'] });
-      client.setQueryData(['hub-access'], access);
-    },
-  });
-  const [pending, setPending] = useState<DisplayChange>({});
-  const [failed, setFailed] = useState<Scope | null>(null);
-
   async function saveConnection(next: RemoteConfigSave, firewallProfiles = profiles) {
     const roles: RolesSave = {
       nodeId: r?.nodeId ?? '', nodeName: next.nodeName,
@@ -157,17 +159,17 @@ function useDraft(saved: View) {
   };
 }
 
-export type Draft = ReturnType<typeof useDraft>;
+export type Draft = NonNullable<ReturnType<typeof useDraft>>;
 const Context = createContext<Draft | null>(null);
-
-function Provider({ saved, children }: { saved: View; children: ReactNode }) {
-  return <Context.Provider value={useDraft(saved)}>{children}</Context.Provider>;
-}
 
 export function SettingsDraftProvider({ children }: { children: ReactNode }) {
   const settings = useQuery(getSettings());
-  if (settings.data) return <Provider saved={settings.data}>{children}</Provider>;
-  return <Context.Provider value={null}><ErrorNotice error={settings.error} />{children}</Context.Provider>;
+  const draft = useDraft(settings.data);
+  // Keep the shell mounted when the first settings request completes.
+  return <Context.Provider value={draft}>
+    {!draft && <ErrorNotice error={settings.error} />}
+    {children}
+  </Context.Provider>;
 }
 
 export const useSettingsDraft = () => useContext(Context);

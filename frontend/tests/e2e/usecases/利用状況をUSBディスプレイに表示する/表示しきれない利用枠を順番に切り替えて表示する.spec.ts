@@ -114,7 +114,8 @@ test('Cycle を入れると、表示しきれない契約をページとして C
       await selection.goto(server.url + '/#/usage-limits');
       const contractSwitch = selection.getByRole('checkbox', { name: 'c0 Pro', exact: true });
       const design = (el: Locator) => el.evaluate(e => { const s = getComputedStyle(e); return [s.width, s.height, s.borderRadius]; });
-      expect(await design(cycle())).toEqual(await design(contractSwitch));
+      // The newly opened limit list can replace its first set of controls as usage arrives.
+      await expect.poll(() => design(contractSwitch)).toEqual(await design(cycle()));
       const background = (el: Locator) => el.evaluate(e => getComputedStyle(e).backgroundColor);
       await cycle().click();
       await expect(cycle()).toHaveAttribute('aria-checked', 'true');

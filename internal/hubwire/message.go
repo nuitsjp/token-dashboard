@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	fastjson "github.com/segmentio/encoding/json"
 )
 
 const (
@@ -61,8 +62,18 @@ func Read(ctx context.Context, c *websocket.Conn) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	return decodeMessage(kind, data)
+}
+
+func decodeMessage(kind websocket.MessageType, data []byte) (Message, error) {
+	if kind != websocket.MessageText {
+		return Message{}, errors.New("invalid message")
+	}
 	var m Message
-	if kind != websocket.MessageText || json.Unmarshal(data, &m) != nil || m.Type == "" {
+	// Read owns this frame, so the raw payload can reference it until dispatch
+	// instead of copying the complete history into another byte slice.
+	rest, err := fastjson.Parse(data, &m, fastjson.DontCopyRawMessage)
+	if err != nil || len(rest) != 0 || m.Type == "" {
 		return Message{}, errors.New("invalid message")
 	}
 	return m, nil

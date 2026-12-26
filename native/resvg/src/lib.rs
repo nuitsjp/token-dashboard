@@ -1,4 +1,6 @@
 use std::ffi::c_void;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::slice;
 
@@ -8,6 +10,40 @@ use resvg::usvg;
 pub struct Context {
     font_resolver: usvg::FontdbResolver,
     default_family: String,
+    // Dropped after the resolver and its shared mappings.
+    #[cfg(windows)]
+    _font_files: Vec<std::fs::File>,
+}
+
+// usvg copies a File source in full for every SVG. Share the mapping of each
+// explicitly requested core font, including all faces in a TrueType collection.
+#[cfg(windows)]
+fn load_shared_font(db: &mut usvg::fontdb::Database, path: &Path) -> Result<std::fs::File, String> {
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_DELETE: u32 = 4;
+    let open = |share| {
+        std::fs::File::options()
+            .read(true)
+            .share_mode(share)
+            .open(path)
+            .map_err(|e| format!("open font {}: {e}", path.display()))
+    };
+    // Keep the path stable only while fontdb reopens it for mapping. After
+    // that Windows can rename or replace the file, including during updates.
+    let _loading = open(FILE_SHARE_READ)?;
+    let guard = open(FILE_SHARE_READ | FILE_SHARE_DELETE)?;
+    db.load_font_file(path)
+        .map_err(|e| format!("load font {}: {e}", path.display()))?;
+    let id = db.faces().find_map(|face| match &face.source {
+        usvg::fontdb::Source::File(file) if file == path => Some(face.id),
+        _ => None,
+    });
+    if let Some(id) = id {
+        // SAFETY: guard prevents in-place writes until the resolver drops.
+        unsafe { db.make_shared_face_data(id) }
+            .ok_or_else(|| format!("map font {}", path.display()))?;
+    }
+    Ok(guard)
 }
 
 fn write_error(err_buf: *mut u8, err_cap: usize, msg: &str) {
@@ -39,11 +75,16 @@ pub extern "C" fn td_resvg_create(
         if load_system != 0 {
             db.load_system_fonts();
         }
+        #[cfg(windows)]
+        let mut font_files = Vec::new();
         if !font_paths_ptr.is_null() && font_paths_len > 0 {
             let raw = unsafe { slice::from_raw_parts(font_paths_ptr, font_paths_len) };
             let text = std::str::from_utf8(raw).map_err(|e| format!("invalid font paths: {e}"))?;
             for path in text.split('\0').filter(|s| !s.is_empty()) {
                 if Path::new(path).is_file() {
+                    #[cfg(windows)]
+                    font_files.push(load_shared_font(&mut db, Path::new(path))?);
+                    #[cfg(not(windows))]
                     db.load_font_file(path)
                         .map_err(|e| format!("load font {path}: {e}"))?;
                 }
@@ -62,6 +103,8 @@ pub extern "C" fn td_resvg_create(
         let ctx = Box::new(Context {
             font_resolver: usvg::FontdbResolver::new(move || db),
             default_family,
+            #[cfg(windows)]
+            _font_files: font_files,
         });
         Ok(Box::into_raw(ctx) as *mut c_void)
     });
@@ -107,7 +150,6 @@ pub extern "C" fn td_resvg_render(
         let ctx = unsafe { &*(ctx_ptr as *const Context) };
         let svg_data = unsafe { slice::from_raw_parts(svg_ptr, svg_len) };
         let out_slice = unsafe { slice::from_raw_parts_mut(out_rgba, out_len) };
-        out_slice.fill(0);
 
         let mut opt = usvg::Options {
             font_family: ctx.default_family.clone(),
@@ -133,6 +175,8 @@ pub extern "C" fn td_resvg_render(
             ));
         }
 
+        // The widget reuses its last frame. Reject invalid input before clearing it.
+        out_slice.fill(0);
         let mut pixmap = tiny_skia::PixmapMut::from_bytes(out_slice, width, height)
             .ok_or_else(|| "create pixmap failed".to_string())?;
         resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap);

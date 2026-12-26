@@ -50,7 +50,7 @@ vi.mock('@wailsio/runtime', () => ({ Events: { Emit: mocks.emit } }));
 vi.mock('../../src/features/analytics/queries', () => ({
   analyticsKey: ['analytics'],
   getWidget: () => ({ queryKey: ['analytics'], queryFn: () => Promise.resolve(mocks.analytics) }),
-  subscribeAnalytics: () => () => {},
+  subscribeUsage: () => () => {},
 }));
 vi.mock('../../src/usecases/configure-hub/SettingsDraft', async () => {
   const { useState } = await import('react');

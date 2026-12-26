@@ -3,7 +3,6 @@ package display
 import (
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"maps"
 	"strings"
 	"time"
@@ -16,34 +15,6 @@ type Theme struct {
 	Width      int    `json:"width"`
 	Height     int    `json:"height"`
 	DataLayout string `json:"dataLayout"`
-}
-
-func ReadThemes(files fs.FS) (map[string]Theme, error) {
-	paths, err := fs.Glob(files, "themes/*/theme.json")
-	if err != nil {
-		return nil, err
-	}
-	services, err := fs.Glob(files, "themes/services/*/theme.json")
-	if err != nil {
-		return nil, err
-	}
-	paths = append(paths, services...)
-	themes := map[string]Theme{}
-	for _, path := range paths {
-		contents, err := fs.ReadFile(files, path)
-		if err != nil {
-			return nil, err
-		}
-		var theme Theme
-		if err := json.Unmarshal(contents, &theme); err != nil {
-			return nil, err
-		}
-		if theme.ID == "" || themes[theme.ID].ID != "" {
-			return nil, fmt.Errorf("invalid or duplicate style in %s", path)
-		}
-		themes[theme.ID] = theme
-	}
-	return themes, nil
 }
 
 type ServiceContent struct {

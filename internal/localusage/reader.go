@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,7 +75,7 @@ type result struct {
 	started     time.Time
 	periods     usage.Periods
 	days        map[string]hubstore.DailyUsage
-	byClient    map[string]map[string]hubstore.DailyUsage
+	byClient    tokscale.ClientDays
 	incremental bool
 	sinceDate   string
 	targets     []string
@@ -106,14 +107,15 @@ type loop struct {
 	results chan result
 	worker  *tokscale.Worker
 
-	periods       *usage.Periods
-	details       *usage.Details
-	byClient      map[string]map[string]hubstore.DailyUsage
-	lastFullDate  string
-	limits        *usage.Limits
-	published     *usage.Stats
-	preview       usage.Periods
-	pending       string
+	periods      *usage.Periods
+	details      *usage.Details
+	days         map[string]hubstore.DailyUsage
+	byClient     tokscale.ClientDays
+	lastFullDate string
+	limits       *usage.Limits
+	published    *usage.Stats
+	preview      usage.Periods
+	pending      string
 
 	changed      chan struct{}
 	dirtyMu      sync.Mutex
@@ -271,41 +273,31 @@ func (r *Reader) Run(ctx context.Context) {
 					l.recordDirty()
 					graphRetry = time.After(r.intervals.Poll)
 				} else {
-					var periods usage.Periods
-					var days map[string]hubstore.DailyUsage
-					if res.incremental && l.byClient != nil {
-						for _, cl := range res.targets {
-							existing := l.byClient[cl]
-							if existing == nil {
-								existing = make(map[string]hubstore.DailyUsage)
-								l.byClient[cl] = existing
-							}
-							for date := range existing {
-								if date >= res.sinceDate {
-									delete(existing, date)
-								}
-							}
-							for date, day := range res.byClient[cl] {
-								if date >= res.sinceDate {
-									existing[date] = day
-								}
-							}
-						}
-						days = mergeClientDays(l.byClient)
-						periods = periodsFromDays(days, time.Now())
+					now := time.Now()
+					days := res.days
+					if res.incremental {
+						days = l.byClient.Replace(l.days, res.byClient, res.targets, res.sinceDate)
 					} else {
-						periods = res.periods
-						days = res.days
 						l.byClient = res.byClient
-						l.lastFullDate = time.Now().Format(time.DateOnly)
+						l.lastFullDate = now.Format(time.DateOnly)
 					}
-					if l.periods == nil || !reflect.DeepEqual(*l.periods, periods) {
-						if err := saveSummary(cachePath, periods, time.Now()); err != nil {
-							r.logger.Warn("dashboard_summary_save_failed", "cause", err)
+					standalone := !res.incremental && res.byClient == nil
+					if l.details == nil || l.details.GeneratedAt.In(now.Location()).Format(time.DateOnly) != now.Format(time.DateOnly) ||
+						standalone && !reflect.DeepEqual(*l.periods, res.periods) ||
+						!maps.EqualFunc(l.days, days, hubstore.DailyUsage.Equal) {
+						built := localStats(days, now)
+						l.days, l.details = days, built.Details
+						// The standalone graph also distinguishes missing client totals from zeroes.
+						if standalone {
+							built.Periods = res.periods
 						}
+						if l.periods == nil || !reflect.DeepEqual(*l.periods, built.Periods) {
+							if err := saveSummary(cachePath, built.Periods, now); err != nil {
+								r.logger.Warn("dashboard_summary_save_failed", "cause", err)
+							}
+						}
+						l.periods = &built.Periods
 					}
-					l.periods = &periods
-					l.details = localDetails(days)
 					if l.limits != nil {
 						r.state.ReadResult(true)
 					}
@@ -452,7 +444,7 @@ func (l *loop) dispatch() {
 			if parseErr != nil {
 				return result{job: graphJob, started: started, err: parseErr}
 			}
-			return result{job: graphJob, started: started, periods: periodsFromDays(days, time.Now()), days: days, byClient: byClient, clients: clients}
+			return result{job: graphJob, started: started, days: days, byClient: byClient, clients: clients}
 		} else if !errors.Is(err, tokscale.ErrUnsupported) {
 			return result{job: graphJob, started: started, err: err}
 		}
@@ -579,24 +571,19 @@ func (l *loop) handleSync(res result) {
 	}
 }
 
-func localDetails(days map[string]hubstore.DailyUsage) *usage.Details {
-	if days == nil {
-		return nil
-	}
-	now := time.Now()
+func localStats(days map[string]hubstore.DailyUsage, now time.Time) *usage.Stats {
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "local"
 	}
-	built := usage.BuildStatsFromHub("", []hubstore.NodeSnapshot{{
+	return usage.BuildStatsFromView(hubstore.StreamSnapshot{Nodes: []hubstore.NodeSnapshot{{
 		SchemaVersion: hubstore.SchemaVersion,
 		NodeID:        "local",
 		NodeName:      host,
 		UpdatedAt:     now.UTC(),
 		LastSeenAt:    now.UTC(),
 		Days:          days,
-	}}, hubstore.Limits{}, now)
-	return built.Details
+	}}}, now, nil)
 }
 
 // Only the dashboard can show a previous reading while live data is pending.
@@ -650,27 +637,7 @@ func samePublished(a, b *usage.Stats) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if !reflect.DeepEqual(a.Periods, b.Periods) || !reflect.DeepEqual(a.Limits, b.Limits) {
-		return false
-	}
-	if (a.Details == nil) != (b.Details == nil) {
-		return false
-	}
-	if a.Details == nil {
-		return true
-	}
-	da, db := *a.Details, *b.Details
-	da.GeneratedAt, db.GeneratedAt = time.Time{}, time.Time{}
-	if len(da.Nodes) == len(db.Nodes) {
-		na := append([]usage.NodeSummary(nil), da.Nodes...)
-		nb := append([]usage.NodeSummary(nil), db.Nodes...)
-		for i := range na {
-			na[i].UpdatedAt, na[i].LastSeenAt = time.Time{}, time.Time{}
-			nb[i].UpdatedAt, nb[i].LastSeenAt = time.Time{}, time.Time{}
-		}
-		da.Nodes, db.Nodes = na, nb
-	}
-	return reflect.DeepEqual(da, db)
+	return a.Details == b.Details && reflect.DeepEqual(a.Periods, b.Periods) && reflect.DeepEqual(a.Limits, b.Limits)
 }
 
 func (l *loop) start(run func(context.Context) result) {

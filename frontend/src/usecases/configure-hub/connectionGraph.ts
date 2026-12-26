@@ -15,7 +15,7 @@ export type GraphNode = {
   targetId?: string;
   remote?: RemoteDevice;
   roles: Partial<Record<Role, number | null>>;
-  children: GraphNode[];
+  children?: GraphNode[];
   x: number;
   y: number;
 };
@@ -32,25 +32,11 @@ export type Edge = {
 
 export const cardWidth = 206;
 const column = cardWidth + 86;
-export const cardHeight = (item: GraphNode) => 108 + 30 * Object.keys(item.roles).length;
+export const cardHeight = ({ roles }: GraphNode) =>
+  108 + 30 * (Number(roles.Hub !== undefined) + Number(roles.Collector !== undefined) + Number(roles.Display !== undefined));
 
 function node(id: string, title: string, edit?: EditTarget, targetId?: string): GraphNode {
-  return { id, title, edit, targetId, roles: {}, children: [], x: 0, y: 0 };
-}
-
-function matchRemote(item: GraphNode, devices: RemoteDevice[]): RemoteDevice | undefined {
-  if (!item.targetId) return undefined;
-  const exact = devices.find(d => d.id === item.targetId);
-  if (exact) return exact;
-  if (item.targetId.startsWith('node:')) {
-    const id = item.targetId.slice(5);
-    return devices.find(d => d.nodeId === id);
-  }
-  if (item.targetId.startsWith('hub:')) {
-    const id = item.targetId.slice(4);
-    return devices.find(d => d.hubId === id);
-  }
-  return undefined;
+  return { id, title, edit, targetId, roles: {}, version: undefined, status: undefined, remote: undefined, x: 0, y: 0 };
 }
 
 export type TokenPeriod = 'todayTokens' | 'monthTokens' | 'allTimeTokens';
@@ -95,7 +81,7 @@ export function connectionGraph(
 
   const routes = new Map<GraphNode, Edge>();
   function attach(child: GraphNode, parent: GraphNode, upload: Result) {
-    parent.children.push(child);
+    (parent.children ??= []).push(child);
     routes.set(child, { child, parent, upload, offset: 0 });
   }
   const hubs = new Map<string, GraphNode>();
@@ -117,7 +103,8 @@ export function connectionGraph(
     }
     let parent = root;
     // The wire format lists the nearest Hub first.
-    for (const hop of [...via].reverse()) {
+    for (let i = via.length - 1; i >= 0; i--) {
+      const hop = via[i];
       const path = parent.id + '/' + hop;
       let relay = hubs.get(path);
       if (!relay) {
@@ -172,10 +159,19 @@ export function connectionGraph(
   }
 
   const fleetDevices = fleetStatus?.devices ?? [];
+  // Prefer an exact device ID over any alias. The first match wins for each ID.
+  const remotes = new Map<string, RemoteDevice>();
+  for (const device of fleetDevices) {
+    if (!remotes.has(device.id)) remotes.set(device.id, device);
+  }
+  for (const device of fleetDevices) {
+    if (device.nodeId && !remotes.has('node:' + device.nodeId)) remotes.set('node:' + device.nodeId, device);
+    if (device.hubId && !remotes.has('hub:' + device.hubId)) remotes.set('hub:' + device.hubId, device);
+  }
   const matched = new Set([fleetStatus?.localId]);
   function decorate(item: GraphNode) {
     if (!item.local) {
-      const info = matchRemote(item, fleetDevices);
+      const info = item.targetId && remotes.get(item.targetId);
       if (info) {
         matched.add(info.id);
         item.remote = info;
@@ -203,12 +199,15 @@ export function connectionGraph(
         } else if (info.state === 'offline') item.status = 'offline';
       }
     }
-    for (const child of item.children) decorate(child);
+    if (item.children) for (let i = 0; i < item.children.length; i++) decorate(item.children[i]);
   }
   decorate(pc);
   if (upstream) decorate(upstream);
 
-  const edges = [...routes.values()].filter(edge => edge.upload !== undefined || edge.stream !== undefined);
+  const edges: Edge[] = [];
+  routes.forEach(edge => {
+    if (edge.upload !== undefined || edge.stream !== undefined) edges.push(edge);
+  });
   if (upstream) {
     edges.push({
       child: pc, parent: upstream, offset: 0,
@@ -226,20 +225,21 @@ export function connectionGraph(
     right = Math.max(right, level);
     item.x = level * column;
     let height = 0;
-    const count = item.children.length;
-    const step = count > 1 ? Math.min(36, (cardHeight(item) - 32) / (count - 1)) : 0;
-    for (const [index, child] of item.children.entries()) {
+    const count = item.children?.length ?? 0, ownHeight = cardHeight(item);
+    const step = count > 1 ? Math.min(36, (ownHeight - 32) / (count - 1)) : 0;
+    for (let index = 0; index < count; index++) {
+      const child = item.children![index];
       routes.get(child)!.offset = (index - (count - 1) / 2) * step;
       if (height) height += 18;
       height += place(child, level + direction, direction, top + height);
     }
-    height = Math.max(cardHeight(item), height);
-    item.y = top + (height - cardHeight(item)) / 2;
+    height = Math.max(ownHeight, height);
+    item.y = top + (height - ownHeight) / 2;
     nodes.push(item);
     return height;
   }
   // The two Hubs' branches grow away from their shared link.
-  const pcOnRight = upstream && (stream || upstream.children.length > 0);
+  const pcOnRight = upstream && (stream || !!upstream.children);
   const first = pcOnRight && upstream ? upstream : pc;
   const second = pcOnRight ? pc : upstream;
   const firstHeight = place(first, 0, -1, 0);

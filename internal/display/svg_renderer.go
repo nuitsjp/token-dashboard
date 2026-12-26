@@ -12,13 +12,12 @@ import (
 	"image/png"
 	"io/fs"
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"text/template"
-	"time"
 
 	"token-monitor-turzx/internal/resvg"
-	"token-monitor-turzx/internal/usage"
 )
 
 // RenderContext is passed as the root data object to SVG theme templates.
@@ -45,6 +44,30 @@ type measureKey struct {
 	text   string
 }
 
+// png keeps the last image in its encoder buffer. Let the GC release both when previews go idle.
+type pngBuffers struct{ pool sync.Pool }
+
+func (p *pngBuffers) Get() *png.EncoderBuffer {
+	buf, _ := p.pool.Get().(*png.EncoderBuffer)
+	return buf
+}
+
+func (p *pngBuffers) Put(buf *png.EncoderBuffer) { p.pool.Put(buf) }
+
+type renderedSVG struct {
+	theme *CompiledTheme
+	svg   []byte
+}
+
+func (s *renderedSVG) set(ct *CompiledTheme, svg []byte) {
+	s.theme = ct
+	s.svg = append(s.svg[:0], svg...)
+}
+
+func (s renderedSVG) matches(ct *CompiledTheme, svg []byte) bool {
+	return s.theme == ct && bytes.Equal(s.svg, svg)
+}
+
 // SVGRenderer renders display frames natively in Go using resvg without WebView2.
 type SVGRenderer struct {
 	ctx        *resvg.Context
@@ -58,16 +81,19 @@ type SVGRenderer struct {
 
 	mu            sync.Mutex
 	externals     map[string]*CompiledTheme
-	cacheKey      string
+	cacheKey      renderedSVG
+	cacheData     ThemeData
 	cacheRGBA     *image.RGBA
+	cacheRGB565   []byte
 	cachePNG      []byte
-	cacheWidth    int
-	cacheHeight   int
+	previewKey    renderedSVG
+	previewURL    string
 	shiftBuf      *image.RGBA
 	rotatedBuf    *image.RGBA
+	templateBuf   bytes.Buffer
 	jpegBuf       bytes.Buffer
 	pngBuf        bytes.Buffer
-	rgb565Buf     []byte
+	pngEncoder    png.Encoder
 	previewActive func() bool
 }
 
@@ -88,6 +114,7 @@ func NewSVGRenderer(builtinFS fs.FS, loadExt ThemeLoader) (*SVGRenderer, error) 
 		loadExt:      loadExt,
 		measureCache: map[measureKey]float64{},
 		externals:    map[string]*CompiledTheme{},
+		pngEncoder:   png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &pngBuffers{}},
 	}
 	r.funcs = r.buildFuncMap()
 	if builtinFS != nil {
@@ -103,12 +130,31 @@ func NewSVGRenderer(builtinFS fs.FS, loadExt ThemeLoader) (*SVGRenderer, error) 
 	return r, nil
 }
 
-// SetPreviewActive configures a predicate telling whether any UI window currently needs a PNG preview.
-// When false, PNG encoding for the preview is skipped during background rendering.
+// SetPreviewActive controls whether device frames also include a PNG for recording.
+// Interactive previews can still be rendered on demand.
 func (r *SVGRenderer) SetPreviewActive(fn func() bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.previewActive = fn
+}
+
+// ReleasePreview drops UI-only buffers while preserving the device raster and
+// the last request, so Preview can reconstruct the same image on reopening.
+func ReleasePreview(s *Service) {
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	s.mu.Lock()
+	s.preview = ""
+	s.mu.Unlock()
+
+	r := s.Renderer
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.previewKey = renderedSVG{}
+	r.previewURL = ""
+	r.cachePNG = nil
+	r.pngBuf = bytes.Buffer{}
+	r.pngEncoder.BufferPool = &pngBuffers{}
 }
 
 // Close releases the underlying native resvg context.
@@ -123,8 +169,12 @@ func (r *SVGRenderer) InvalidateExternals() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	clear(r.externals)
-	r.cacheKey = ""
+	r.cacheKey = renderedSVG{}
+	r.cacheData = ThemeData{}
+	r.cacheRGB565 = nil
 	r.cachePNG = nil
+	r.previewKey = renderedSVG{}
+	r.previewURL = ""
 }
 
 // ValidateThemeFiles checks whether raw files form a valid, compilable SVG theme that renders cleanly.
@@ -142,7 +192,7 @@ func (r *SVGRenderer) ValidateThemeFiles(files map[string][]byte) (Theme, error)
 		ServiceMessage: "Waiting for Hub",
 		Icons:          r.agentIcons,
 	}
-	svg, err := executeTheme(ct, rc)
+	svg, err := executeTheme(&bytes.Buffer{}, ct, rc)
 	if err != nil {
 		return Theme{}, err
 	}
@@ -210,34 +260,11 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	rc := r.prepareContext(ct, request.Data)
-	svgBytes, err := executeTheme(ct, rc)
-	if err != nil {
-		return Frame{}, &StyleFailure{Cause: err}
+	if err := r.prepareUpright(ct, request.Data); err != nil {
+		return Frame{}, err
 	}
-
-	// Reuse the upright RGBA raster when only shiftX/shiftY changed (e.g., 3-minute burn-in shift).
-	svgKey := request.Theme + "\x00" + string(svgBytes)
-	var upright *image.RGBA
-	if r.cacheKey == svgKey && r.cacheRGBA != nil && r.cacheWidth == request.Width && r.cacheHeight == request.Height {
-		upright = r.cacheRGBA
-	} else {
-		if r.cacheRGBA == nil || r.cacheWidth != request.Width || r.cacheHeight != request.Height {
-			r.cacheRGBA = image.NewRGBA(image.Rect(0, 0, request.Width, request.Height))
-			r.cacheWidth, r.cacheHeight = request.Width, request.Height
-		}
-		if err := r.ctx.RenderInto(svgBytes, request.Width, request.Height, r.cacheRGBA); err != nil {
-			r.cacheKey = ""
-			r.cachePNG = nil
-			if errors.Is(err, resvg.ErrInvalidSVG) {
-				return Frame{}, &StyleFailure{Cause: err}
-			}
-			return Frame{}, err
-		}
-		r.cacheKey = svgKey
-		r.cachePNG = nil
-		upright = r.cacheRGBA
-	}
+	upright := r.cacheRGBA
+	needPreview := r.previewActive == nil || r.previewActive()
 
 	frame := Frame{
 		Request:      request,
@@ -248,45 +275,105 @@ func (r *SVGRenderer) RenderPrepared(ctx context.Context, request FrameRequest, 
 
 	// Build shifted upright image for device output (preview stays unshifted).
 	deviceUpright := upright
-	if request.ShiftX != 0 || request.ShiftY != 0 {
+	shifted := request.ShiftX != 0 || request.ShiftY != 0
+	if shifted && request.OutputFormat != "rgb565" {
 		deviceUpright = r.applyShift(upright, request.ShiftX, request.ShiftY)
 	}
 
-	fastPNG := png.Encoder{CompressionLevel: png.BestSpeed}
 	switch request.OutputFormat {
 	case "jpeg":
+		// JPEG and the optional upright preview use separate output buffers.
+		// Join the encoder before returning or releasing r.mu.
+		var previewDone chan error
+		if needPreview && len(r.cachePNG) == 0 {
+			previewDone = make(chan error, 1)
+			go func() { previewDone <- r.encodePreview(upright) }()
+		}
 		rot := r.rotate90CW(deviceUpright)
 		r.jpegBuf.Reset()
-		if err := jpeg.Encode(&r.jpegBuf, rot, &jpeg.Options{Quality: 85}); err != nil {
+		err := jpeg.Encode(&r.jpegBuf, rot, &jpeg.Options{Quality: 85})
+		if previewDone != nil {
+			if err := <-previewDone; err != nil {
+				return Frame{}, err
+			}
+		}
+		if err != nil {
 			return Frame{}, fmt.Errorf("encode jpeg: %w", err)
 		}
 		frame.DeviceImage = append([]byte(nil), r.jpegBuf.Bytes()...)
-		frame.JPEG = frame.DeviceImage
 	case "rgb565":
-		rgb := r.rgbaToRGB565(deviceUpright)
-		frame.DeviceImage = append([]byte(nil), rgb...)
+		// Packing is independent of translation. Keep the upright pixels packed
+		// so a burn-in shift only copies rows into the queued device frame.
+		if len(r.cacheRGB565) == 0 {
+			r.cacheRGB565 = rgbaToRGB565(r.cacheRGB565, upright)
+		}
+		if shifted {
+			frame.DeviceImage = make([]byte, len(r.cacheRGB565))
+			shiftPixels(frame.DeviceImage, r.cacheRGB565, request.Width*2, request.Width, request.Height, 2, request.ShiftX, request.ShiftY)
+		} else {
+			frame.DeviceImage = bytes.Clone(r.cacheRGB565)
+		}
 	case "png":
 		r.pngBuf.Reset()
-		if err := fastPNG.Encode(&r.pngBuf, deviceUpright); err != nil {
+		if err := r.pngEncoder.Encode(&r.pngBuf, deviceUpright); err != nil {
 			return Frame{}, fmt.Errorf("encode device png: %w", err)
 		}
 		frame.DeviceImage = append([]byte(nil), r.pngBuf.Bytes()...)
+		if deviceUpright == upright {
+			r.cachePNG = frame.DeviceImage
+		}
 	}
 
 	// Only encode preview PNG when UI preview is active (or in server mode).
-	needPreview := r.previewActive == nil || r.previewActive()
 	if needPreview {
 		if len(r.cachePNG) == 0 {
-			r.pngBuf.Reset()
-			if err := fastPNG.Encode(&r.pngBuf, upright); err != nil {
-				return Frame{}, fmt.Errorf("encode preview png: %w", err)
+			if err := r.encodePreview(upright); err != nil {
+				return Frame{}, err
 			}
-			r.cachePNG = append([]byte(nil), r.pngBuf.Bytes()...)
 		}
-		frame.PNG = append([]byte(nil), r.cachePNG...)
+		frame.PNG = r.cachePNG
 	}
 
 	return frame, nil
+}
+
+func (r *SVGRenderer) encodePreview(img *image.RGBA) error {
+	r.pngBuf.Reset()
+	if err := r.pngEncoder.Encode(&r.pngBuf, img); err != nil {
+		return fmt.Errorf("encode preview png: %w", err)
+	}
+	r.cachePNG = bytes.Clone(r.pngBuf.Bytes())
+	return nil
+}
+
+// FrameRequest snapshots are immutable. A shift alone needs neither template
+// execution nor rasterization. Changed inputs can still produce the same SVG.
+func (r *SVGRenderer) prepareUpright(ct *CompiledTheme, data ThemeData) error {
+	if r.cacheKey.theme == ct && reflect.DeepEqual(r.cacheData, data) {
+		return nil
+	}
+	svg, err := executeTheme(&r.templateBuf, ct, r.prepareContext(ct, data))
+	if err != nil {
+		return &StyleFailure{Cause: err}
+	}
+	if !r.cacheKey.matches(ct, svg) {
+		bounds := image.Rect(0, 0, ct.Meta.Width, ct.Meta.Height)
+		if r.cacheRGBA == nil || r.cacheRGBA.Bounds() != bounds {
+			r.cacheRGBA = image.NewRGBA(bounds)
+		}
+		r.cachePNG = nil
+		r.cacheRGB565 = r.cacheRGB565[:0]
+		if err := r.ctx.RenderInto(svg, ct.Meta.Width, ct.Meta.Height, r.cacheRGBA); err != nil {
+			r.cacheKey = renderedSVG{}
+			if errors.Is(err, resvg.ErrInvalidSVG) {
+				return &StyleFailure{Cause: err}
+			}
+			return err
+		}
+		r.cacheKey.set(ct, svg)
+	}
+	r.cacheData = data
+	return nil
 }
 
 // RenderPreviewPNG renders an upright PNG data URL for any style ID (used by Preview and Styles list).
@@ -298,20 +385,33 @@ func (r *SVGRenderer) RenderPreviewPNG(themeID string, data ThemeData) (string, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rc := r.prepareContext(ct, data)
-	svgBytes, err := executeTheme(ct, rc)
+	svgBytes, err := executeTheme(&r.templateBuf, ct, rc)
 	if err != nil {
 		return "", err
 	}
-	img, err := r.ctx.Render(svgBytes, ct.Meta.Width, ct.Meta.Height)
-	if err != nil {
-		return "", err
+	if r.previewKey.matches(ct, svgBytes) {
+		return r.previewURL, nil
 	}
-	var buf bytes.Buffer
-	fastPNG := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := fastPNG.Encode(&buf, img); err != nil {
-		return "", err
+	// Reuse the device's upright raster when opening Preview. Browsing another
+	// style must not evict that raster or its unshifted PNG.
+	img, encoded := r.cacheRGBA, r.cachePNG
+	if !r.cacheKey.matches(ct, svgBytes) {
+		img, err = r.ctx.Render(svgBytes, ct.Meta.Width, ct.Meta.Height)
+		if err != nil {
+			return "", err
+		}
+		encoded = nil
 	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+	if len(encoded) == 0 {
+		r.pngBuf.Reset()
+		if err := r.pngEncoder.Encode(&r.pngBuf, img); err != nil {
+			return "", err
+		}
+		encoded = r.pngBuf.Bytes()
+	}
+	r.previewKey.set(ct, svgBytes)
+	r.previewURL = "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded)
+	return r.previewURL, nil
 }
 
 // RenderRGBA renders an upright RGBA image directly (useful for testing and pixel comparison).
@@ -323,7 +423,7 @@ func (r *SVGRenderer) RenderRGBA(themeID string, data ThemeData) (*image.RGBA, e
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rc := r.prepareContext(ct, data)
-	svgBytes, err := executeTheme(ct, rc)
+	svgBytes, err := executeTheme(&r.templateBuf, ct, rc)
 	if err != nil {
 		return nil, err
 	}
@@ -338,19 +438,17 @@ func (r *SVGRenderer) RenderSVGInto(svg []byte, width, height int, dst *image.RG
 func (r *SVGRenderer) prepareContext(ct *CompiledTheme, data ThemeData) RenderContext {
 	// Adjust token font sizes using real font metrics from resvg (mirrors previous Canvas measureText rule).
 	w, h := ct.Meta.Width, ct.Meta.Height
-	tokens := append([]ThemeToken(nil), data.Tokens...)
-	var svc *ServicePage
-	if data.Service != nil {
-		copied := *data.Service
-		copied.Tokens = append([]ThemeToken(nil), data.Service.Tokens...)
-		svc = &copied
-	}
+	tokens, svc := data.Tokens, data.Service
 	shrink := ct.Meta.DataLayout == "bars" || strings.HasPrefix(ct.Meta.DataLayout, "service-")
 	if shrink {
 		var list []ThemeToken
 		if svc != nil {
+			copied := *svc
+			copied.Tokens = append([]ThemeToken(nil), svc.Tokens...)
+			svc = &copied
 			list = svc.Tokens
 		} else {
+			tokens = append([]ThemeToken(nil), tokens...)
 			list = tokens
 		}
 		available := 290.0
@@ -402,12 +500,14 @@ func (r *SVGRenderer) prepareContext(ct *CompiledTheme, data ThemeData) RenderCo
 	}
 }
 
-func executeTheme(ct *CompiledTheme, rc RenderContext) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := ct.Template.Execute(&buf, rc); err != nil {
+// The returned SVG is valid until the next use of buf.
+func executeTheme(buf *bytes.Buffer, ct *CompiledTheme, rc RenderContext) ([]byte, error) {
+	buf.Reset()
+	if err := ct.Template.Execute(buf, rc); err != nil {
 		return nil, fmt.Errorf("execute theme %s: %w", ct.Meta.ID, err)
 	}
-	return InjectStylesheet(buf.Bytes(), ct.Stylesheet), nil
+	buf.Grow(len(ct.styleTag))
+	return insertStyleTag(buf.Bytes(), ct.styleTag), nil
 }
 
 // applyShift translates src by (shiftX, shiftY), filling exposed edges with the top-left pixel color.
@@ -417,21 +517,25 @@ func (r *SVGRenderer) applyShift(src *image.RGBA, shiftX, shiftY int) *image.RGB
 	if r.shiftBuf == nil || r.shiftBuf.Bounds().Dx() != w || r.shiftBuf.Bounds().Dy() != h {
 		r.shiftBuf = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
-	dst := r.shiftBuf
+	shiftPixels(r.shiftBuf.Pix, src.Pix, src.Stride, w, h, 4, shiftX, shiftY)
+	return r.shiftBuf
+}
+
+func shiftPixels(dst, src []byte, stride, w, h, pixelBytes, shiftX, shiftY int) {
 	// Only paint the exposed strips. Interior pixels are overwritten by copy.
 	shiftX, shiftY = max(-w, min(w, shiftX)), max(-h, min(h, shiftY))
-	left, right := max(0, shiftX)*4, (w+min(0, shiftX))*4
+	left, right := max(0, shiftX)*pixelBytes, (w+min(0, shiftX))*pixelBytes
 	fill := func(row []byte) {
 		if len(row) == 0 {
 			return
 		}
-		copy(row, src.Pix[:4])
-		for n := 4; n < len(row); n *= 2 {
+		copy(row, src[:pixelBytes])
+		for n := pixelBytes; n < len(row); n *= 2 {
 			copy(row[n:], row[:n])
 		}
 	}
 	for y := 0; y < h; y++ {
-		row := dst.Pix[y*dst.Stride : y*dst.Stride+w*4]
+		row := dst[y*w*pixelBytes : (y+1)*w*pixelBytes]
 		sy := y - shiftY
 		if sy < 0 || sy >= h {
 			fill(row)
@@ -439,10 +543,9 @@ func (r *SVGRenderer) applyShift(src *image.RGBA, shiftX, shiftY int) *image.RGB
 		}
 		fill(row[:left])
 		fill(row[right:])
-		start := sy*src.Stride + max(0, -shiftX)*4
-		copy(row[left:right], src.Pix[start:start+right-left])
+		start := sy*stride + max(0, -shiftX)*pixelBytes
+		copy(row[left:right], src[start:start+right-left])
 	}
-	return dst
 }
 
 // rotate90CW rotates an upright WxH image 90 degrees clockwise into an HxW image for TURZX 9.2-inch.
@@ -539,24 +642,31 @@ func (r *SVGRenderer) rotate90CW(src *image.RGBA) *image.RGBA {
 }
 
 // rgbaToRGB565 converts an upright RGBA image directly into little-endian RGB565 bytes for 3.5-inch TURZX.
-func (r *SVGRenderer) rgbaToRGB565(src *image.RGBA) []byte {
+func rgbaToRGB565(buf []byte, src *image.RGBA) []byte {
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	need := w * h * 2
-	if cap(r.rgb565Buf) < need {
-		r.rgb565Buf = make([]byte, need)
+	if cap(buf) < w*h*2 {
+		buf = make([]byte, w*h*2)
 	}
-	out := r.rgb565Buf[:need]
-	sPix := src.Pix
-	sStride := src.Stride
-	i := 0
+	out := buf[:w*h*2]
+	// Apply the same RGB masks to two independent 32-bit RGBA lanes, then
+	// place the resulting 16-bit pixels next to each other in little-endian order.
+	pack := func(rgba uint64) uint32 {
+		const lanes = 1 | 1<<32
+		pixels := (rgba&(0xf8*lanes))<<8 |
+			(rgba&(0xfc00*lanes))>>5 |
+			(rgba&(0xf80000*lanes))>>19
+		return uint32(pixels | pixels>>16)
+	}
 	for y := 0; y < h; y++ {
-		row := y * sStride
-		for x := 0; x < w; x++ {
-			si := row + x*4
-			pixel := uint16(sPix[si]>>3)<<11 | uint16(sPix[si+1]>>2)<<5 | uint16(sPix[si+2]>>3)
-			out[i] = byte(pixel)
-			out[i+1] = byte(pixel >> 8)
-			i += 2
+		row := src.Pix[y*src.Stride : y*src.Stride+w*4]
+		dst := out[y*w*2 : (y+1)*w*2]
+		x := 0
+		for ; x+1 < w; x += 2 {
+			binary.LittleEndian.PutUint32(dst[x*2:], pack(binary.LittleEndian.Uint64(row[x*4:])))
+		}
+		if x < w {
+			last := binary.LittleEndian.Uint32(row[x*4:])
+			binary.LittleEndian.PutUint16(dst[x*2:], uint16(pack(uint64(last))))
 		}
 	}
 	return out
@@ -707,22 +817,3 @@ func loadAgentIconDataURLs() (map[string]string, error) {
 	}
 	return icons, nil
 }
-
-// Render is a compatibility helper for unit tests rendering a single large style.
-func (r *SVGRenderer) Render(ctx context.Context, stats *usage.Stats, now time.Time, source string, style Style, page int) (Frame, error) {
-	data := themeData(stats, now, source, page)
-	pages := data.GaugePages
-	if style == Bars {
-		pages = data.BarPages
-	}
-	req := FrameRequest{
-		Theme:        strings.ToLower(string(style)),
-		Data:         data,
-		Width:        Width,
-		Height:       Height,
-		OutputFormat: "jpeg",
-	}
-	return r.RenderPrepared(ctx, req, pages, nil)
-}
-
-var _ = errors.New

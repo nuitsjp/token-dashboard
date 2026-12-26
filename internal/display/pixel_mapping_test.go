@@ -1,6 +1,8 @@
 package display
 
 import (
+	"bytes"
+	"encoding/binary"
 	"image"
 	"testing"
 )
@@ -14,9 +16,15 @@ func TestDisplayPixelMapping(t *testing.T) {
 			src.Pix[i] = byte((i*71 + i/13) % 256)
 		}
 		rot := r.rotate90CW(src)
+		rgb := rgbaToRGB565(nil, src)
+		packed := make([]byte, len(rgb))
 		for y := 0; y < h; y++ {
 			for x := 0; x < w; x++ {
 				want := src.RGBAAt(x+3, y+2)
+				pixel := uint16(want.R>>3)<<11 | uint16(want.G>>2)<<5 | uint16(want.B>>3)
+				if binary.LittleEndian.Uint16(rgb[(y*w+x)*2:]) != pixel {
+					t.Fatalf("RGB565 mismatch at %d,%d for %v", x, y, size)
+				}
 				want.A = 255
 				if rot.RGBAAt(h-y-1, x) != want {
 					t.Fatalf("rotation mismatch at %d,%d for %v", x, y, size)
@@ -26,6 +34,10 @@ func TestDisplayPixelMapping(t *testing.T) {
 		for _, shift := range shiftSteps {
 			dx, dy := shift[0], shift[1]
 			shifted := r.applyShift(src, dx, dy)
+			shiftPixels(packed, rgb, w*2, w, h, 2, dx, dy)
+			if !bytes.Equal(packed, rgbaToRGB565(nil, shifted)) {
+				t.Fatalf("packed shift %v mismatch for %v", shift, size)
+			}
 			for y := 0; y < h; y++ {
 				for x := 0; x < w; x++ {
 					p := image.Pt(x-dx+3, y-dy+2)

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/tokscale"
 	"token-monitor-turzx/internal/usage"
 )
 
@@ -81,7 +83,7 @@ func TestConvertTokscalePeriods(t *testing.T) {
   {"date": "2026-09-01", "totals": {"cost": 11.25}, "tokenBreakdown": {"input": 900, "output": 1800, "cacheRead": 2700, "cacheWrite": 3600, "reasoning": 5}},
   {"date": "2026-09-28", "totals": {"cost": 1.25}, "tokenBreakdown": {"input": 101, "output": 202, "cacheRead": 303, "cacheWrite": 404, "reasoning": 5}}
 ]}`
-	var raw graph
+	var raw tokscale.Graph
 	if err := json.Unmarshal([]byte(input), &raw); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +108,7 @@ func TestConvertTokscalePeriods(t *testing.T) {
 }
 
 func TestServiceAttributionPreservesMissingZeroAndExcludesReasoning(t *testing.T) {
-	var raw graph
+	var raw tokscale.Graph
 	if err := json.Unmarshal([]byte(`{"contributions":[
  {"date":"2026-09-28","totals":{"cost":99},"clients":[{"client":"claude","tokens":{"input":10,"reasoning":999},"cost":0},{"client":"codex","cost":1.25}]},
  {"date":"2026-09-01","clients":[{"client":"claude","tokens":{"input":100},"cost":2}]},
@@ -143,7 +145,7 @@ func TestModelsStayWithTheirToolAfterAMerge(t *testing.T) {
 	if got := day.ClientModels; got["cursor"]["shared"].CostUSD != 1 || got["claude"]["shared"].Tokens.Input != 20 || len(got["claude"]) != 2 {
 		t.Fatalf("models of each tool: %+v", got)
 	}
-	if merged := mergeClientDays(byClient)["2026-09-28"]; !merged.Equal(day) {
+	if merged := (tokscale.ClientDays{}).Replace(map[string]hubstore.DailyUsage{}, byClient, []string{"cursor", "claude"}, "")["2026-09-28"]; !merged.Equal(day) {
 		t.Fatalf("merge changed the day: %+v", merged)
 	}
 }

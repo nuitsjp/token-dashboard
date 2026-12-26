@@ -1,6 +1,10 @@
 package turzx
 
-import "image"
+import (
+	"bytes"
+	"encoding/binary"
+	"image"
+)
 
 // rgb565Regions returns the smallest rectangles covering changed pixels in
 // each run of consecutive rows.
@@ -10,46 +14,27 @@ func rgb565Regions(data, previous []byte, width, height int) []image.Rectangle {
 	}
 
 	var regions []image.Rectangle
-	inRegion := false
-	regionMinX, regionMaxX, regionStartY := 0, 0, 0
+	stride := width * 2
 	for y := 0; y < height; y++ {
-		rowMinX, rowMaxX := width, -1
-		rowOffset := y * width * 2
-		for x := 0; x < width; x++ {
-			offset := rowOffset + x*2
-			if data[offset] == previous[offset] && data[offset+1] == previous[offset+1] {
-				continue
-			}
-			if x < rowMinX {
-				rowMinX = x
-			}
-			if x > rowMaxX {
-				rowMaxX = x
-			}
-		}
-
-		if rowMaxX == -1 {
-			if inRegion {
-				regions = append(regions, image.Rect(regionMinX, regionStartY, regionMaxX+1, y))
-				inRegion = false
-			}
+		row := data[y*stride : (y+1)*stride]
+		old := previous[y*stride : (y+1)*stride]
+		if bytes.Equal(row, old) {
 			continue
 		}
-
-		if !inRegion {
-			regionMinX, regionMaxX, regionStartY = rowMinX, rowMaxX, y
-			inRegion = true
-			continue
+		// A changed row only needs its first and last differing pixels.
+		left, right := 0, stride-2
+		for binary.LittleEndian.Uint16(row[left:]) == binary.LittleEndian.Uint16(old[left:]) {
+			left += 2
 		}
-		if rowMinX < regionMinX {
-			regionMinX = rowMinX
+		for binary.LittleEndian.Uint16(row[right:]) == binary.LittleEndian.Uint16(old[right:]) {
+			right -= 2
 		}
-		if rowMaxX > regionMaxX {
-			regionMaxX = rowMaxX
+		bounds := image.Rect(left/2, y, right/2+1, y+1)
+		if last := len(regions) - 1; last >= 0 && regions[last].Max.Y == y {
+			regions[last] = regions[last].Union(bounds)
+		} else {
+			regions = append(regions, bounds)
 		}
-	}
-	if inRegion {
-		regions = append(regions, image.Rect(regionMinX, regionStartY, regionMaxX+1, height))
 	}
 	return regions
 }

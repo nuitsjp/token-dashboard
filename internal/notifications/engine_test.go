@@ -190,3 +190,22 @@ func TestResetGuardIgnoresUnscheduledRecoveryBeforeResetsAt(t *testing.T) {
 		t.Fatalf("expected limit_reset when a new resetsAt is present, got %+v", got)
 	}
 }
+
+func TestQuotaIdentityAndReadingsFollowAccountChanges(t *testing.T) {
+	e := New(nil, nil)
+	cfg := settings.NotificationConfig{Enabled: true, LimitWarnPercent: 20, LimitCriticalPercent: 5}
+	stats := &usage.Stats{Limits: usage.Limits{Providers: []usage.Provider{{
+		Provider: "p", Windows: []usage.Window{{Label: "week", ShowMeter: true, RemainingPercent: fptr(15)}},
+	}}}}
+	for _, account := range []string{"first", "second"} {
+		stats.Limits.Providers[0].AccountLabel = account
+		events := e.Evaluate(stats, cfg, time.Now())
+		if len(events) != 1 || !strings.Contains(events[0].Body, account) {
+			t.Fatalf("expected a separate warning for %s, got %v", account, events)
+		}
+	}
+	stats.Limits.Providers[0].Windows[0].RemainingPercent = fptr(3)
+	if events := e.Evaluate(stats, cfg, time.Now()); len(events) != 1 || events[0].Kind != "limit_critical" {
+		t.Fatalf("missed new reading: %v", events)
+	}
+}
