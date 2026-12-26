@@ -62,3 +62,23 @@ func BenchmarkHubSync(b *testing.B) {
 		})
 	}
 }
+
+// No graph has run since the previous successful publication. The heartbeat
+// still advances the rate window and must deliver no daily records.
+func BenchmarkIdleHeartbeat(b *testing.B) {
+	now := time.Now()
+	days := make(map[string]hubstore.DailyUsage)
+	for i := range 365 {
+		part := hubstore.Breakdown{Tokens: hubstore.TokenCounts{Input: 100 + int64(i)}}
+		days[now.AddDate(0, 0, -i).Format(time.DateOnly)] = hubstore.DailyUsage{Tokens: part.Tokens, Clients: map[string]hubstore.Breakdown{"codex": part}, Models: map[string]hubstore.Breakdown{"gpt-5": part}}
+	}
+	samples := recordBurnSample(nil, now, days)
+	pending := changedDays(days, days)
+	for b.Loop() {
+		now = now.Add(time.Minute)
+		samples = repeatBurnSample(samples, now)
+		if rate := computeBurnRate(samples, now); rate.TokensPerMin != 0 || len(pending) != 0 {
+			b.Fatal("unexpected idle update")
+		}
+	}
+}

@@ -11,6 +11,8 @@ import (
 var (
 	blackOnce sync.Once
 	blackJPEG []byte
+	// Both supported serial orientations have the same number of pixels.
+	blackRGB565 [480 * 320 * 2]byte
 )
 
 // black is the all-black image, in the orientation the TURZX takes, that switches the display off.
@@ -28,10 +30,10 @@ func blackFrame(request FrameRequest) (Frame, error) {
 	frame := Frame{Request: request, OutputFormat: request.OutputFormat, away: true}
 	switch request.OutputFormat {
 	case "jpeg":
-		frame.DeviceImage, frame.JPEG = black(), black()
+		frame.DeviceImage = black()
 		return frame, nil
 	case "rgb565":
-		frame.DeviceImage = make([]byte, request.Width*request.Height*2)
+		frame.DeviceImage = blackRGB565[:request.Width*request.Height*2]
 		return frame, nil
 	default:
 		var buf bytes.Buffer

@@ -1,10 +1,8 @@
 package display
 
 import (
-	"context"
 	"encoding/base64"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -34,9 +32,6 @@ type Service struct {
 	Hidden func() ([]string, error)
 	Show   func(keys []string, shown bool) error
 	Logger *slog.Logger
-	// Cycle returns whether the contracts that do not fit the first page are shown in turn, and how long
-	// each page stays.
-	Cycle func() (on bool, every time.Duration)
 	// ShiftEvery is how long the image for the TURZX stays at one offset; zero means 3 minutes.
 	ShiftEvery           time.Duration
 	PreviewConfiguration func(string) (Configuration, error)
@@ -46,13 +41,11 @@ type Service struct {
 	Renderer             *SVGRenderer
 	RecordFrames         bool
 
+	previewMu   sync.Mutex // serialize UI requests with cache release
 	mu          sync.Mutex
 	preview     string
 	lastRequest *FrameRequest
 	nextFrame   uint64
-	pending     *pendingFrame
-	shiftX      int
-	shiftY      int
 	// away is whether the user is away, and awayCh wakes Run when it changes.
 	away     bool
 	awayCh   chan struct{}
@@ -68,13 +61,6 @@ func (s *Service) shiftEvery() time.Duration {
 		return 3 * time.Minute
 	}
 	return s.ShiftEvery
-}
-
-// setShift is the offset of the image for the TURZX; Render reads it when it asks for a frame.
-func (s *Service) setShift(step int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.shiftX, s.shiftY = shiftSteps[step][0], shiftSteps[step][1]
 }
 
 // hiddenSet is the saved hidden windows as a set.
@@ -114,40 +100,31 @@ func (s *Service) SetShown(keys []string, shown bool) (list []LimitContract, err
 	return s.Limits()
 }
 
-// cycleSetting is the saved cycling; without one the pages do not cycle.
-func (s *Service) cycleSetting() (bool, time.Duration) {
-	if s.Cycle == nil {
-		return false, 10 * time.Second
-	}
-	on, every := s.Cycle()
-	return on, every
-}
-
 // Preview returns the latest image as a PNG data URL, or "" before the first image.
-// When background rendering skipped PNG encoding while the window was closed, this encodes it on demand.
 func (s *Service) Preview() string {
-	s.mu.Lock()
-	preview := s.preview
-	req := s.lastRequest
-	renderer := s.Renderer
-	s.mu.Unlock()
-	if preview != "" || req == nil || renderer == nil {
-		return preview
-	}
-	rendered, err := renderer.RenderPreviewPNG(req.Theme, req.Data)
-	if err != nil {
-		if s.Logger != nil {
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
+	for {
+		s.mu.Lock()
+		preview, req := s.preview, s.lastRequest
+		s.mu.Unlock()
+		if preview != "" || req == nil || s.Renderer == nil {
+			return preview
+		}
+		rendered, err := s.Renderer.RenderPreviewPNG(req.Theme, req.Data)
+		s.mu.Lock()
+		// A page change while rasterizing supersedes this image.
+		if s.lastRequest != req {
+			s.mu.Unlock()
+			continue
+		}
+		s.preview = rendered
+		s.mu.Unlock()
+		if err != nil && s.Logger != nil {
 			s.Logger.Warn("preview_render_failed", "cause", err)
 		}
-		return ""
+		return rendered
 	}
-	s.mu.Lock()
-	if s.lastRequest == req && s.preview == "" {
-		s.preview = rendered
-	}
-	out := s.preview
-	s.mu.Unlock()
-	return out
 }
 
 // StylePreview renders an independent first-page PNG data URL for any style ID without changing the cursor.
@@ -160,6 +137,8 @@ func (s *Service) StylePreview(id string) (dataURL string, err error) {
 	if err != nil {
 		return "", err
 	}
+	s.previewMu.Lock()
+	defer s.previewMu.Unlock()
 	return s.Renderer.RenderPreviewPNG(id, data)
 }
 
@@ -225,17 +204,4 @@ func (s *Service) recordError(req FrameRequest, err error) {
 	if len(s.recorded) > 64 {
 		s.recorded = s.recorded[len(s.recorded)-64:]
 	}
-}
-
-// Run retains the existing large-display entry point and uses the shared scheduler.
-func Run(ctx context.Context, s *Service, renderer FrameRenderer, state *usage.State, redraw time.Duration, style func() Style, output func([]byte), emit func(string, any), logger *slog.Logger) {
-	s.State = state
-	s.Logger = logger
-	configuration := func() (Configuration, error) {
-		_, source := state.Snapshot()
-		cycle, every := s.cycleSetting()
-		selected := style()
-		return Configuration{Theme: Theme{ID: strings.ToLower(string(selected)), Width: Width, Height: Height, DataLayout: strings.ToLower(string(selected))}, Source: source, Cycle: cycle, CycleEvery: every}, nil
-	}
-	runPresentation(ctx, s, renderer, redraw, configuration, func(frame Frame) { output(frame.JPEG) }, emit)
 }

@@ -289,11 +289,10 @@ func (f *Forwarder) outgoing(nodes []hubstore.NodeSnapshot) []hubstore.NodeSnaps
 			continue
 		}
 		if id := f.cfg.HubID; id != "" {
-			n.Via = append(slices.Clone(n.Via), id)
-			n.ViaHosts = maps.Clone(n.ViaHosts)
-			if n.ViaHosts == nil {
-				n.ViaHosts = make(map[string]hubstore.Host)
-			}
+			n.Via = append(slices.Clip(n.Via), id)
+			hosts := make(map[string]hubstore.Host, len(n.ViaHosts)+1)
+			maps.Copy(hosts, n.ViaHosts)
+			n.ViaHosts = hosts
 			n.ViaHosts[id] = f.host
 		}
 		out = append(out, n)

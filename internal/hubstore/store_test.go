@@ -516,6 +516,28 @@ func TestModelsOfEachClientAreStoredAndSent(t *testing.T) {
 	}
 }
 
+func TestMergeReplayIsolatesStoredDaysAndPublishedDelta(t *testing.T) {
+	now := time.Now().UTC()
+	old := NodeSnapshot{Days: map[string]DailyUsage{
+		"2026-05-18": {CostUSD: 1}, "2026-05-19": {CostUSD: 2},
+	}}
+	in := old.clone()
+	models := map[string]Breakdown{"model": {CostUSD: 3}}
+	in.Days["2026-05-19"] = DailyUsage{CostUSD: 3, ClientModels: map[string]map[string]Breakdown{"tool": models}}
+	in.Limits, in.LimitsUpdatedAt = &Limits{}, &now
+	merged, delta, changed := mergeNode(old, true, in, now)
+	if !changed || len(delta.Days) != 1 || !delta.Days["2026-05-19"].Equal(in.Days["2026-05-19"]) {
+		t.Fatalf("unexpected delta: %+v", delta)
+	}
+	delete(models, "model")
+	delete(delta.Days["2026-05-19"].ClientModels["tool"], "model")
+	*delta.LimitsUpdatedAt = time.Time{}
+	if old.Days["2026-05-19"].CostUSD != 2 || merged.Days["2026-05-18"].CostUSD != 1 ||
+		merged.Days["2026-05-19"].ClientModels["tool"]["model"].CostUSD != 3 || !merged.LimitsUpdatedAt.Equal(now) {
+		t.Fatal("merging or modifying the delta changed a stored snapshot")
+	}
+}
+
 func TestImportedDaySurvivesIncompleteRescan(t *testing.T) {
 	const date = "2026-05-19"
 	old := NodeSnapshot{Days: map[string]DailyUsage{date: {Tokens: TokenCounts{Unclassified: 100}, CostUSD: 2}}}

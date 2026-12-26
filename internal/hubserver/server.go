@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	fastjson "github.com/segmentio/encoding/json"
 	"token-monitor-turzx/internal/fleet"
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
@@ -153,8 +154,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ingest(m hubwire.Message) string {
-	var req hubstore.IngestRequest
-	if m.ID == "" || json.Unmarshal(m.Payload, &req) != nil {
+	req := hubstore.IngestRequest{Nodes: make([]hubstore.NodeSnapshot, 0, 1)}
+	if m.ID == "" || fastjson.Unmarshal(m.Payload, &req) != nil {
 		return "invalid"
 	}
 	_, err := s.store.Ingest(req)

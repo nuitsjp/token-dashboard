@@ -101,15 +101,16 @@ func (l Layout) HitTest(x, y int) string {
 	return ""
 }
 
-// Build generates the SVG and interactive hit targets for the current widget state.
-func Build(s State) Layout {
-	w := max(MinWidth, s.Width)
-	h := max(MinHeight, s.Height)
+// Build sizes the SVG raster in physical pixels. Layout and hit targets
+// use the same 96 DPI coordinates as the window's input handlers.
+func Build(s State, dpi int) Layout {
+	w := max(MinWidth, s.Width*96/dpi)
+	h := max(MinHeight, s.Height*96/dpi)
 	view := NormalizeView(s.View)
 
 	var b bytes.Buffer
 	b.Grow(8192)
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">`, w, h, w, h)
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">`, s.Width, s.Height, w, h)
 	fmt.Fprintf(&b, `<defs><clipPath id="bodyClip"><rect x="0" y="%d" width="%d" height="%d"/></clipPath></defs>`,
 		headerHeight, w, h-headerHeight-footerHeight)
 
@@ -332,22 +333,16 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 		return 0, 0, "", Rect{}
 	}
 
-	// Compute natural card positions
-	type cardLayout struct {
-		y, h int
-		plan display.ThemeContract
-	}
-	cards := make([]cardLayout, len(plans))
-	curY := 0
-	for i, plan := range plans {
-		ch := 9 + 22 + len(plan.Windows)*34 + 8
-		if len(plan.Windows) == 0 {
-			ch = 44
+	cardHeight := func(windows int) int {
+		if windows == 0 {
+			return 44
 		}
-		cards[i] = cardLayout{y: curY, h: ch, plan: plan}
-		curY += ch
+		return 9 + 22 + windows*34 + 8
 	}
-	totalH := curY
+	totalH := 0
+	for i := range plans {
+		totalH += cardHeight(len(plans[i].Windows))
+	}
 	viewportH := bodyH
 	if totalH > bodyH {
 		viewportH = max(40, bodyH-moreHeight)
@@ -361,17 +356,31 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 	fmt.Fprintf(b, `<defs><clipPath id="limitsClip"><rect x="0" y="%d" width="%d" height="%d"/></clipPath></defs>`, bodyTop, w, viewportH)
 	fmt.Fprintf(b, `<g clip-path="url(#limitsClip)"><g transform="translate(0,%d)">`, bodyTop-scrollY)
 
-	for i, card := range cards {
-		y := card.y
+	// Skip clipped cards before building their SVG. Include the separator at the bottom edge.
+	nextY, hiddenPlans := 0, 0
+	edge := scrollY + viewportH
+	for i := range plans {
+		y := nextY
+		plan := &plans[i]
+		nextY += cardHeight(len(plan.Windows))
+		if nextY <= scrollY {
+			continue
+		}
+		if y+26 > edge && hiddenPlans == 0 {
+			hiddenPlans = len(plans) - i
+		}
+		if y > edge {
+			break
+		}
 		if i > 0 {
 			fmt.Fprintf(b, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1"/>`, padX, y, padX+bodyW, y, colEdge)
 		}
 		hy := y + 23
-		provName := truncateChars(card.plan.Provider, 18)
+		provName := truncateChars(plan.Provider, 18)
 		fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="13" font-weight="600" fill="%s">%s</text>`,
 			padX, hy, colInk, esc(provName))
-		if card.plan.Plan != "" {
-			planText := truncateChars(strings.ReplaceAll(card.plan.Plan, "_", " "), 18)
+		if plan.Plan != "" {
+			planText := truncateChars(strings.ReplaceAll(plan.Plan, "_", " "), 18)
 			px := padX + int(float64(len(provName))*7.5) + 10
 			if px < padX+bodyW-30 {
 				fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="11" fill="%s">%s</text>`,
@@ -382,7 +391,14 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 		ry := y + 34
 		valColW := 44
 		barW := max(40, bodyW-valColW-10)
-		for _, win := range card.plan.Windows {
+		for _, win := range plan.Windows {
+			if ry-34 > edge {
+				break
+			}
+			if ry+34 < scrollY {
+				ry += 34
+				continue
+			}
 			toneCol := toneColor(win.Tone)
 			valCol := colInk
 			if win.Tone == "warning" {
@@ -428,13 +444,6 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 			moreCol = colSub
 			moreLabel = "Back to top"
 		} else {
-			hiddenPlans := 0
-			edge := scrollY + viewportH
-			for _, card := range cards {
-				if card.y+26 > edge {
-					hiddenPlans++
-				}
-			}
 			if hiddenPlans == 1 {
 				moreLabel = "1 more plan"
 			} else if hiddenPlans > 1 {
@@ -555,7 +564,8 @@ func drawDevicesView(b *bytes.Buffer, padX, bodyTop, bodyW, bodyH, scrollY int, 
 		scrollY = maxScroll
 	}
 	fmt.Fprintf(b, `<g clip-path="url(#bodyClip)"><g transform="translate(0,%d)">`, bodyTop-scrollY)
-	for i, n := range nodes {
+	for i := scrollY / rowH; i < len(nodes) && i*rowH <= scrollY+bodyH; i++ {
+		n := &nodes[i]
 		y := i * rowH
 		if i > 0 {
 			fmt.Fprintf(b, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1"/>`, padX, y, padX+bodyW, y, colEdge)

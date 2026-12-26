@@ -5,9 +5,11 @@ package display
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"math"
 	"os"
@@ -17,6 +19,182 @@ import (
 
 	"token-monitor-turzx/internal/usage"
 )
+
+func BenchmarkDisplay(b *testing.B) {
+	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Close()
+	now := time.Unix(1800000000, 0)
+	stats := scheduledServices("Claude", "Codex", "Gemini")
+	for _, id := range []string{"gauges", "bars", "gauges-35-landscape", "bars-35-portrait"} {
+		cfg := Configuration{Theme: r.builtins[id].Meta, Source: "Hub"}
+		req := presentationRequest(cfg, 0)
+		var data [2]ThemeData
+		for i := range data {
+			stats.Limits.Providers[0].Windows[0].RemainingPercent = number(float64(50 + i))
+			if cfg.Theme.ServiceLayout() {
+				pages, _ := ServicePages(stats, now, cfg, nil)
+				data[i] = ThemeData{Available: true, Service: &pages[0]}
+			} else {
+				data[i] = themeData(stats, now, cfg.Source, 0)
+			}
+		}
+		for _, mode := range []string{"update", "with-preview", "shift"} {
+			b.Run(id+"/"+mode, func(b *testing.B) {
+				r.SetPreviewActive(func() bool { return mode == "with-preview" })
+				request := req
+				request.Data = data[0]
+				i := 0
+				for b.Loop() {
+					i++
+					if mode == "shift" {
+						step := shiftSteps[i%len(shiftSteps)]
+						request.ShiftX, request.ShiftY = step[0], step[1]
+					} else {
+						request.Data = data[i%2]
+					}
+					if _, err := r.RenderPrepared(b.Context(), request, 1, nil); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+		if id == "gauges" || id == "gauges-35-landscape" {
+			b.Run(id+"/away", func(b *testing.B) {
+				for b.Loop() {
+					if _, err := blackFrame(req); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+		if id == "gauges" {
+			b.Run("preview", func(b *testing.B) {
+				for b.Loop() {
+					if _, err := r.RenderPreviewPNG(id, data[0]); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestDevicePreviewOnDemandSurvivesRelease(t *testing.T) {
+	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.SetPreviewActive(func() bool { return false })
+	req := presentationRequest(Configuration{Theme: r.builtins["gauges"].Meta}, 2)
+	frame, err := r.RenderPrepared(t.Context(), req, 1, nil)
+	if err != nil || len(frame.DeviceImage) == 0 || len(frame.PNG) != 0 {
+		t.Fatalf("expected device output without a preview, err=%v", err)
+	}
+	s := &Service{Renderer: r, lastRequest: &req}
+	raster := r.cacheRGBA
+	got := s.Preview()
+	if got == "" || r.previewURL != got {
+		t.Fatal("expected an on-demand preview")
+	}
+	ReleasePreview(s)
+	if s.preview != "" || r.previewURL != "" || r.pngBuf.Cap() != 0 || r.cacheRGBA != raster || s.Preview() != got {
+		t.Fatal("must release preview buffers without changing the device image or next preview")
+	}
+}
+
+func TestPreviewFollowsRequestChangedDuringRendering(t *testing.T) {
+	s := &Service{lastRequest: &FrameRequest{Theme: "removed"}}
+	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), func(string) (map[string][]byte, error) {
+		s.mu.Lock()
+		s.lastRequest = &FrameRequest{Theme: "gauges"}
+		s.mu.Unlock()
+		return nil, os.ErrNotExist
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	s.Renderer = r
+	if got := s.Preview(); got == "" || got != s.preview || got != r.previewURL {
+		t.Fatal("preview lost a page change during rendering")
+	}
+}
+
+func TestJPEGAndPreviewMatchIndependentEncodes(t *testing.T) {
+	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	req := presentationRequest(Configuration{Theme: r.builtins["gauges"].Meta}, 2)
+	for _, message := range []string{"Waiting for Hub", "Waiting for local usage"} {
+		req.Data.WaitingMessage = message
+		frame, err := r.RenderPrepared(t.Context(), req, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := r.RenderRGBA(req.Theme, req.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var preview, device bytes.Buffer
+		enc := png.Encoder{CompressionLevel: png.BestSpeed}
+		if err := enc.Encode(&preview, img); err != nil {
+			t.Fatal(err)
+		}
+		rotated := r.rotate90CW(r.applyShift(img, req.ShiftX, req.ShiftY))
+		if err := jpeg.Encode(&device, rotated, &jpeg.Options{Quality: 85}); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(preview.Bytes(), frame.PNG) || !bytes.Equal(device.Bytes(), frame.DeviceImage) {
+			t.Fatalf("preview or device frame differs for %q", message)
+		}
+	}
+}
+
+func TestIndependentPreviewDoesNotChangeDeviceOrQueuedFrames(t *testing.T) {
+	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	req := presentationRequest(Configuration{Theme: r.builtins["gauges-35-landscape"].Meta}, 0)
+	req.Data = ThemeData{WaitingMessage: "Waiting for Hub", ServiceMessage: "Waiting for Hub"}
+	first, err := r.RenderPrepared(t.Context(), req, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, preview := bytes.Clone(first.DeviceImage), bytes.Clone(first.PNG)
+	wantURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(preview)
+	for _, id := range []string{req.Theme, req.Theme, "bars", req.Theme} {
+		got, err := r.RenderPreviewPNG(id, req.Data)
+		if err != nil || (got == wantURL) != (id == req.Theme) {
+			t.Fatalf("preview of %s, matches device = %t, err = %v", id, got == wantURL, err)
+		}
+	}
+	req.ShiftX = 4
+	shifted, err := r.RenderPrepared(t.Context(), req, 1, nil)
+	if err != nil || !bytes.Equal(shifted.PNG, preview) || bytes.Equal(shifted.DeviceImage, device) {
+		t.Fatalf("expected only device pixels to shift, err = %v", err)
+	}
+	req.Data.ServiceMessage = "Waiting for local usage"
+	req.Data.WaitingMessage = req.Data.ServiceMessage
+	changed, err := r.RenderPreviewPNG(req.Theme, req.Data)
+	if err != nil || changed == wantURL {
+		t.Fatalf("stale style preview after data changed, err = %v", err)
+	}
+	next, err := r.RenderPrepared(t.Context(), req, 1, nil)
+	if err != nil || changed != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(next.PNG) {
+		t.Fatalf("new device preview did not match the new data, err = %v", err)
+	}
+	if !bytes.Equal(first.DeviceImage, device) || !bytes.Equal(first.PNG, preview) {
+		t.Fatal("subsequent rendering altered a queued frame")
+	}
+}
 
 func TestDisconnectedBuiltinDefersRenderingUntilPreview(t *testing.T) {
 	r, err := NewSVGRenderer(os.DirFS(filepath.Join("..", "..", "themes")), nil)

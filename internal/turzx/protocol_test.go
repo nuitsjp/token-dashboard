@@ -12,6 +12,31 @@ import (
 	"time"
 )
 
+func BenchmarkRGB565Regions(b *testing.B) {
+	const width, height = 480, 320
+	previous := make([]byte, width*height*2)
+	for _, tc := range []struct {
+		name string
+		area image.Rectangle
+	}{
+		{"unchanged", image.Rectangle{}},
+		{"small", image.Rect(208, 150, 272, 170)},
+		{"full", image.Rect(0, 0, width, height)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := bytes.Clone(previous)
+			for y := tc.area.Min.Y; y < tc.area.Max.Y; y++ {
+				for x := tc.area.Min.X; x < tc.area.Max.X; x++ {
+					data[(y*width+x)*2+1] = 1
+				}
+			}
+			for b.Loop() {
+				rgb565Regions(data, previous, width, height)
+			}
+		})
+	}
+}
+
 func TestRGB565Regions(t *testing.T) {
 	const width, height = 4, 5
 	data := make([]byte, width*height*2)

@@ -315,11 +315,12 @@ func (c *Collector) Run(ctx context.Context) {
 
 	var (
 		lastDays          map[string]hubstore.DailyUsage
-		byClient          map[string]map[string]hubstore.DailyUsage
+		byClient          tokscale.ClientDays
 		lastLimits        *hubstore.Limits
 		lastLimitsAt      *time.Time
 		limitsDirty       bool
 		publishedDays     map[string]hubstore.DailyUsage
+		pendingDays       map[string]hubstore.DailyUsage
 		lastPublishedAt   time.Time
 		lastPublishedBurn *hubstore.BurnRate
 		samples           []burnSample
@@ -338,18 +339,18 @@ func (c *Collector) Run(ctx context.Context) {
 		}
 		now := c.now().UTC()
 		burn := computeBurnRate(samples, now)
-		days := changedDays(publishedDays, lastDays)
 		burnChanged := lastPublishedBurn == nil ||
 			lastPublishedBurn.TokensPerMin != burn.TokensPerMin ||
 			lastPublishedBurn.CostUSDPerHour != burn.CostUSDPerHour
 		// Skip idle publishes inside the heartbeat window so unchanged nodes avoid
 		// redundant Hub writes and WebSocket fan-out while staying well inside OnlineWindow.
-		if publishedDays != nil && len(days) == 0 && !limitsDirty && !burnChanged && now.Sub(lastPublishedAt) < c.cfg.HeartbeatInterval {
+		if publishedDays != nil && len(pendingDays) == 0 && !limitsDirty && !burnChanged && now.Sub(lastPublishedAt) < c.cfg.HeartbeatInterval {
 			if reportGraph {
 				reportResult(true)
 			}
 			return
 		}
+		publishedBurn := burn
 		snap := hubstore.NodeSnapshot{
 			SchemaVersion: hubstore.SchemaVersion,
 			NodeID:        c.cfg.NodeID,
@@ -357,8 +358,8 @@ func (c *Collector) Run(ctx context.Context) {
 			Timezone:      c.cfg.Timezone,
 			UpdatedAt:     now,
 			LastSeenAt:    now,
-			Days:          days,
-			BurnRate:      burn,
+			Days:          pendingDays,
+			BurnRate:      &publishedBurn,
 		}
 		if limitsDirty {
 			snap.LimitsUpdatedAt = lastLimitsAt
@@ -370,8 +371,11 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		}
 		publishedDays = lastDays
+		if len(pendingDays) > 0 {
+			pendingDays = make(map[string]hubstore.DailyUsage)
+		}
 		lastPublishedAt = now
-		lastPublishedBurn = burn
+		lastPublishedBurn = snap.BurnRate
 		limitsDirty = false
 		if reportGraph {
 			reportResult(true)
@@ -442,6 +446,7 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		}
 		lastDays = days
+		pendingDays = changedDays(publishedDays, lastDays)
 		byClient = parsedByClient
 		lastFullLocalDate = time.Now().Format(time.DateOnly)
 		lastGraphAt = c.now().UTC()
@@ -494,26 +499,8 @@ func (c *Collector) Run(ctx context.Context) {
 			c.logger.Warn("collector_graph_parse_failed", "cause", err)
 			return
 		}
-		// Replace [sinceDate..] entries for only the rescanned clients; older dates
-		// and untouched clients stay intact in memory and HubStore.
-		for _, cl := range targetClients {
-			existing := byClient[cl]
-			if existing == nil {
-				existing = make(map[string]hubstore.DailyUsage)
-				byClient[cl] = existing
-			}
-			for date := range existing {
-				if date >= sinceDate {
-					delete(existing, date)
-				}
-			}
-			for date, day := range partialByClient[cl] {
-				if date >= sinceDate {
-					existing[date] = day
-				}
-			}
-		}
-		lastDays = MergeClientDays(byClient)
+		lastDays = byClient.Replace(lastDays, partialByClient, targetClients, sinceDate)
+		pendingDays = changedDays(publishedDays, lastDays)
 		lastGraphAt = c.now().UTC()
 		samples = recordBurnSample(samples, lastGraphAt, lastDays)
 		publish(true)
@@ -676,7 +663,7 @@ func (c *Collector) Run(ctx context.Context) {
 			if lastDays != nil {
 				// Refresh burn-rate decay and emit a lightweight empty-Days heartbeat
 				// without spawning tokscale while idle.
-				samples = recordBurnSample(samples, c.now().UTC(), lastDays)
+				samples = repeatBurnSample(samples, c.now().UTC())
 				publish(true)
 			}
 		case <-reconcileTicker.C:
@@ -919,49 +906,42 @@ func recordBurnSample(samples []burnSample, now time.Time, days map[string]hubst
 		totalTokens += d.Tokens.Input + d.Tokens.Output + d.Tokens.CacheRead + d.Tokens.CacheWrite + d.Tokens.Reasoning
 		totalCost += d.CostUSD
 	}
-	samples = append(samples, burnSample{at: now, tokens: totalTokens, cost: totalCost})
-	cutoff := now.Add(-burnRateWindow)
-	keep := 0
-	for keep < len(samples)-1 && samples[keep].at.Before(cutoff) {
-		keep++
-	}
-	return samples[keep:]
+	return appendBurnSample(samples, burnSample{at: now, tokens: totalTokens, cost: totalCost})
 }
 
-func computeBurnRate(samples []burnSample, now time.Time) *hubstore.BurnRate {
+// The ticker only runs after the first graph. No day has changed since
+// the last sample, but time still advances through the rate window.
+func repeatBurnSample(samples []burnSample, now time.Time) []burnSample {
+	last := samples[len(samples)-1]
+	last.at = now
+	return appendBurnSample(samples, last)
+}
+
+func appendBurnSample(samples []burnSample, sample burnSample) []burnSample {
+	cutoff := sample.at.Add(-burnRateWindow)
+	expired := 0
+	for expired < len(samples) && samples[expired].at.Before(cutoff) {
+		expired++
+	}
+	// Keep the capacity of the short rolling window when samples expire.
+	if expired != 0 {
+		samples = samples[:copy(samples, samples[expired:])]
+	}
+	return append(samples, sample)
+}
+
+func computeBurnRate(samples []burnSample, now time.Time) hubstore.BurnRate {
+	rate := hubstore.BurnRate{WindowMinutes: int(burnRateWindow / time.Minute), ComputedAt: now}
 	if len(samples) < 2 {
-		return &hubstore.BurnRate{
-			TokensPerMin:   0,
-			CostUSDPerHour: 0,
-			WindowMinutes:  int(burnRateWindow / time.Minute),
-			ComputedAt:     now,
-		}
+		return rate
 	}
-	oldest := samples[0]
-	newest := samples[len(samples)-1]
+	oldest, newest := samples[0], samples[len(samples)-1]
 	elapsedMin := newest.at.Sub(oldest.at).Minutes()
-	if elapsedMin <= 0 {
-		return &hubstore.BurnRate{
-			TokensPerMin:   0,
-			CostUSDPerHour: 0,
-			WindowMinutes:  int(burnRateWindow / time.Minute),
-			ComputedAt:     now,
-		}
+	if elapsedMin > 0 {
+		rate.TokensPerMin = float64(max(0, newest.tokens-oldest.tokens)) / elapsedMin
+		rate.CostUSDPerHour = (max(0, newest.cost-oldest.cost) / elapsedMin) * 60
 	}
-	dt := newest.tokens - oldest.tokens
-	if dt < 0 {
-		dt = 0
-	}
-	dc := newest.cost - oldest.cost
-	if dc < 0 {
-		dc = 0
-	}
-	return &hubstore.BurnRate{
-		TokensPerMin:   float64(dt) / elapsedMin,
-		CostUSDPerHour: (dc / elapsedMin) * 60.0,
-		WindowMinutes:  int(burnRateWindow / time.Minute),
-		ComputedAt:     now,
-	}
+	return rate
 }
 
 func mergeCollectorLimits(prev *hubstore.Limits, next hubstore.Limits) hubstore.Limits {

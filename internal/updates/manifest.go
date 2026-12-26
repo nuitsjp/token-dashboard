@@ -105,11 +105,12 @@ func validateManifest(m Manifest) error {
 }
 func versionParts(s string) ([3]int, error) {
 	var result [3]int
-	parts := strings.Split(s, ".")
-	if len(parts) != 3 {
+	if strings.Count(s, ".") != 2 {
 		return result, fmt.Errorf("version must be major.minor.patch: %q", s)
 	}
-	for i, part := range parts {
+	for i := range result {
+		part, rest, _ := strings.Cut(s, ".")
+		s = rest
 		if part == "" || (len(part) > 1 && part[0] == '0') {
 			return result, errors.New("invalid numeric version")
 		}

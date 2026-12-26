@@ -616,30 +616,6 @@ func (s *Service) CopyConnectionString(local bool, address string, display bool)
 	return nil
 }
 
-// LimitStyle returns the saved style, Gauges when none is saved or the file cannot be read. It is a
-// function, not a method, so Wails does not bind it.
-func LimitStyle(s *Service) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	saved, _, err := s.read()
-	if err != nil {
-		return "Gauges"
-	}
-	return styleOf(saved)
-}
-
-// CycleSetting returns whether the pages cycle and how long each stays, off and the default when the
-// file cannot be read. It is a function, not a method, so Wails does not bind it.
-func CycleSetting(s *Service) (bool, int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	saved, _, err := s.read()
-	if err != nil {
-		return false, DefaultCycleSeconds
-	}
-	return saved.Cycle, cycleSecondsOf(saved)
-}
-
 // AwayMinutesSetting returns the idle threshold in minutes, or zero when disabled.
 func AwayMinutesSetting(s *Service) int {
 	s.mu.Lock()
@@ -689,25 +665,6 @@ func SetLimitsShown(s *Service, keys []string, shown bool) error {
 	}
 	s.generation++
 	return nil
-}
-
-// DisplayTarget returns the saved display, or the first connected one when Automatic ("" if none).
-// It is a function, not a method, so Wails does not bind it.
-func DisplayTarget(s *Service) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	saved, _, err := s.read()
-	if err != nil {
-		return "", err
-	}
-	if saved.DisplayID != "" {
-		return saved.DisplayID, nil
-	}
-	devices, err := s.list()
-	if err != nil || len(devices) == 0 {
-		return "", err
-	}
-	return targetID(saved, devices), nil
 }
 
 // Connection returns the saved Hub URL and token for the receiver. It is a function, not a

@@ -264,7 +264,7 @@ func (s *Service) deleteFailed(err error) error {
 	return fault.New("DELETE", "Could not delete the style.")
 }
 
-// List reads the styles kept in the app.
+// List returns metadata for the style picker. Read loads the files of an individual style.
 func (s *Service) List() ([]StoredStyle, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -272,14 +272,16 @@ func (s *Service) List() ([]StoredStyle, error) {
 	if err := s.loadDefinitions(); err != nil {
 		return nil, err
 	}
-	list := []StoredStyle{}
+	list := make([]StoredStyle, 0, len(s.definitions))
 	for id, definition := range s.definitions {
-		if info, err := os.Lstat(filepath.Join(s.dir, id)); os.IsNotExist(err) || err == nil && !info.IsDir() {
+		dir := filepath.Join(s.dir, id)
+		if info, err := os.Lstat(dir); os.IsNotExist(err) || err == nil && !info.IsDir() {
 			continue
 		}
-		stored, err := s.readStored(id, definition)
-		if err != nil {
-			stored = StoredStyle{ID: id, Name: definition.manifest.Name, Unavailable: true}
+		m := definition.manifest
+		stored := StoredStyle{ID: id, Name: m.Name, Width: m.Width, Height: m.Height, DataLayout: m.DataLayout}
+		if definition.check(dir) != nil {
+			stored = StoredStyle{ID: id, Name: m.Name, Unavailable: true}
 		}
 		list = append(list, stored)
 	}
@@ -297,10 +299,6 @@ func (s *Service) Read(id string) (StoredStyle, error) {
 	if !ok {
 		return StoredStyle{}, unavailable()
 	}
-	return s.readStored(id, definition)
-}
-
-func (s *Service) readStored(id string, definition definition) (StoredStyle, error) {
 	dir := filepath.Join(s.dir, id)
 	if err := definition.check(dir); err != nil {
 		return StoredStyle{}, unavailable()
@@ -332,12 +330,8 @@ func (s *Service) cleanup() {
 	if err != nil {
 		return
 	}
-	active := map[string]bool{}
-	for token := range s.staged {
-		active[token] = true
-	}
 	for _, entry := range entries {
-		if !active[entry.Name()] {
+		if _, active := s.staged[entry.Name()]; !active {
 			os.RemoveAll(filepath.Join(root, entry.Name()))
 		}
 	}
@@ -458,6 +452,7 @@ func oneDirectoryName(id string) bool {
 
 func copyTree(src, dst string) error {
 	visited := map[string]bool{}
+	buffer := make([]byte, 16*1024)
 	var walk func(string, string) error
 	walk = func(src, dst string) error {
 		abs, err := filepath.Abs(src)
@@ -468,12 +463,12 @@ func copyTree(src, dst string) error {
 			return nil
 		}
 		visited[abs] = true
-		return copyDir(src, dst, walk)
+		return copyDir(src, dst, walk, buffer)
 	}
 	return walk(src, dst)
 }
 
-func copyDir(src, dst string, walk func(string, string) error) error {
+func copyDir(src, dst string, walk func(string, string) error, buffer []byte) error {
 	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -501,16 +496,16 @@ func copyDir(src, dst string, walk func(string, string) error) error {
 			if info.IsDir() {
 				return walk(resolved, target)
 			}
-			return copyFile(resolved, target)
+			return copyFile(resolved, target, buffer)
 		}
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		return copyFile(path, target)
+		return copyFile(path, target, buffer)
 	})
 }
 
-func copyFile(src, dst string) error {
+func copyFile(src, dst string, buffer []byte) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -523,7 +518,8 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
+	// Avoid a new copy buffer per file even when *os.File implements WriterTo.
+	_, copyErr := io.CopyBuffer(struct{ io.Writer }{out}, struct{ io.Reader }{in}, buffer)
 	closeErr := out.Close()
 	if copyErr != nil {
 		return copyErr

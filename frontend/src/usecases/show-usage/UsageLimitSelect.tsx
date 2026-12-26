@@ -5,14 +5,17 @@ import { getLimits, limitsKey, useSetShown } from '../../features/display/querie
 import { UsageLimitCards } from './UsageLimitCards';
 import { ErrorNotice } from '../../shared/ErrorNotice';
 import { useSettingsDraft } from '../configure-hub/SettingsDraft';
-import { subscribeAnalytics } from '../../features/analytics/queries';
+import { subscribeUsage } from '../../features/analytics/queries';
 
 export function UsageLimitSelect() {
   const hint = useSettingsDraft()?.displayOffHint;
   const client = useQueryClient();
   const limits = useQuery({ ...getLimits(), enabled: !hint });
   const setShown = useSetShown();
-  useEffect(() => subscribeAnalytics(() => void client.invalidateQueries({ queryKey: limitsKey })), [client]);
+  useEffect(() => {
+    if (hint) return;
+    return subscribeUsage(() => void client.invalidateQueries({ queryKey: limitsKey }));
+  }, [client, hint]);
   const contracts = limits.data ?? [];
   return <Stack gap="md">
     <div>

@@ -3,17 +3,20 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"token-monitor-turzx/internal/antigravity"
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/tokscale"
 )
 
 func TestChangedDaysRetainsCorrectionsAndSkipsUnchangedDates(t *testing.T) {
@@ -83,9 +86,9 @@ func TestParseGraphPreservesTokensClientsModels(t *testing.T) {
     }
   ]
 }`)
-	days, clients, err := ParseGraph(raw)
+	days, _, clients, err := ParseGraphByClient(raw)
 	if err != nil {
-		t.Fatalf("ParseGraph: %v", err)
+		t.Fatalf("ParseGraphByClient: %v", err)
 	}
 	if len(clients) != 2 {
 		t.Fatalf("expected 2 summary clients, got %v", clients)
@@ -467,7 +470,7 @@ func TestCollectorThrottlesIdlePublishesAndOmitsUnchangedLimits(t *testing.T) {
 	}
 }
 
-func TestParseGraphByClientAndMergeMatchesParseGraph(t *testing.T) {
+func TestMergeClientDaysMatchesGraphTotals(t *testing.T) {
 	raw := []byte(`{
   "summary": { "clients": ["claude", "codex"] },
   "contributions": [
@@ -483,15 +486,11 @@ func TestParseGraphByClientAndMergeMatchesParseGraph(t *testing.T) {
     }
   ]
 }`)
-	want, _, err := ParseGraph(raw)
+	want, byClient, _, err := ParseGraphByClient(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, byClient, _, err := ParseGraphByClient(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := MergeClientDays(byClient)
+	got := tokscale.ClientDays{}.Replace(map[string]hubstore.DailyUsage{}, byClient, []string{"claude", "codex"}, "")
 	if len(got) != len(want) || !got["2026-12-10"].Equal(want["2026-12-10"]) ||
 		len(want["2026-12-10"].ClientModels) != 2 {
 		t.Fatalf("MergeClientDays mismatch:\ngot:  %+v\nwant: %+v", got, want)
@@ -654,4 +653,50 @@ func indexSubstr(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestIdleSamplesMatchFullScanAcrossWindow(t *testing.T) {
+	now := time.Unix(0, 0)
+	days := map[string]hubstore.DailyUsage{"a": {Tokens: hubstore.TokenCounts{Input: 125}, CostUSD: 1}}
+	initial := recordBurnSample(nil, now, days)
+	days["b"] = hubstore.DailyUsage{Tokens: hubstore.TokenCounts{Output: 55}, CostUSD: .25}
+	initial = recordBurnSample(initial, now.Add(time.Minute), days)
+	incremental, full := slices.Clone(initial), slices.Clone(initial)
+	for _, elapsed := range []time.Duration{2 * time.Minute, burnRateWindow, burnRateWindow + time.Minute, 3 * burnRateWindow} {
+		at := now.Add(elapsed)
+		incremental = repeatBurnSample(incremental, at)
+		full = recordBurnSample(full, at, days)
+		if !slices.Equal(incremental, full) || computeBurnRate(incremental, at) != computeBurnRate(full, at) {
+			t.Fatalf("elapsed %v: idle %v, full %v", elapsed, incremental, full)
+		}
+	}
+}
+
+func TestHeartbeatRetriesFailedPublication(t *testing.T) {
+	var received []hubstore.NodeSnapshot
+	fakeExe := buildFakeTokscale(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c, err := New(Config{
+		NodeID: "retry", DataDir: t.TempDir(), HistoryHome: t.TempDir(),
+		TokscalePath: fakeExe, PollInterval: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+		Env: append(os.Environ(), "FAKE_TOKSCALE_LOG="+filepath.Join(t.TempDir(), "graph.log")),
+	}, func(s hubstore.NodeSnapshot) error {
+		received = append(received, s)
+		switch len(received) {
+		case 1:
+			return errors.New("temporary publish failure")
+		case 3:
+			cancel()
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Run(ctx)
+	if len(received) < 3 || len(received[0].Days) == 0 ||
+		!maps.EqualFunc(received[0].Days, received[1].Days, hubstore.DailyUsage.Equal) || len(received[2].Days) != 0 {
+		t.Fatalf("expected a failed publication, a full retry and then an empty heartbeat, got %+v", received)
+	}
 }

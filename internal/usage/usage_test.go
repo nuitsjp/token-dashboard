@@ -88,3 +88,18 @@ func TestTouchHubNodesHeartbeatFastPath(t *testing.T) {
 		t.Fatal("day change must not take heartbeat fast path")
 	}
 }
+func TestPublicationKeepsAllDatesButOnlySendsTheWidgetTrend(t *testing.T) {
+	now := time.Now()
+	days := make(map[string]hubstore.DailyUsage)
+	for i := range 30 {
+		days[now.AddDate(0, 0, -i).Format(time.DateOnly)] = hubstore.DailyUsage{Tokens: hubstore.TokenCounts{Input: 1}}
+	}
+	s := NewState()
+	s.Set(BuildStatsFromHub("root", []hubstore.NodeSnapshot{{NodeID: "pc", Days: days}}, hubstore.Limits{}, now))
+	first := s.Publish("")
+	repeat := s.Publish(first.HistoryVersion)
+	if len(first.History.Dates) != 30 || len(first.Latest.Details.Daily) != 12 || len(s.Latest().Details.Daily) != 30 ||
+		repeat.History != nil || repeat.Latest.Details.Daily[11].Date != now.Format(time.DateOnly) {
+		t.Fatal("publication lost history or sent a redundant table")
+	}
+}

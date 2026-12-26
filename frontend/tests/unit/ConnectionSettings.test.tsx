@@ -3,11 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RolesView } from '@bindings/token-monitor-turzx/internal/settings/models';
-import type { RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
+import type { Overview, RemoteConfigView } from '@bindings/token-monitor-turzx/internal/fleet/models';
 import { settingsKey } from '../../src/features/settings/queries';
 import { ExitProvider, useExit } from '../../src/shared/ExitContext';
 import { SettingsDraftProvider, useSettingsDraft } from '../../src/usecases/configure-hub/SettingsDraft';
 import { ConnectionCanvas } from '../../src/usecases/configure-hub/ConnectionCanvas';
+import { NodeUpdate, nodeVersions } from '../../src/usecases/configure-hub/NodeUpdate';
 
 const api = vi.hoisted(() => ({
   Get: vi.fn(), Save: vi.fn(), HubAccess: vi.fn(), TestConnection: vi.fn(), CopyConnectionString: vi.fn(),
@@ -47,6 +48,20 @@ beforeEach(() => {
   api.TestRemoteConnection.mockResolvedValue('Connected');
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.resetAllMocks(); listeners.clear(); });
+
+it('keeps the same screen when the first settings arrive', async () => {
+  const client = new QueryClient();
+  api.Get.mockResolvedValue({ source: 'Local', generation: 1 });
+  function Screen() {
+    const draft = useSettingsDraft();
+    return <button>{draft?.saved.source ?? 'Loading'}</button>;
+  }
+  render(<QueryClientProvider client={client}>
+    <SettingsDraftProvider><Screen /></SettingsDraftProvider>
+  </QueryClientProvider>);
+  const button = screen.getByRole('button', { name: 'Loading' });
+  expect(await screen.findByRole('button', { name: 'Local' })).toBe(button);
+});
 
 function OtherSettings() {
   const draft = useSettingsDraft();
@@ -97,6 +112,30 @@ async function selectParent(view = agent) {
   fireEvent.click(await screen.findByRole('button', { name: 'Edit Parent' }));
   await screen.findByDisplayValue('Parent');
 }
+
+it('matches device updates in graph order and requires a fresh review after a restart', async () => {
+  const start = vi.fn();
+  const item = { title: 'Laptop', id: 'pc', local: true, roles: {}, x: 0, y: 0, children: [] };
+  const remote = { ...item, local: false, id: 'parent', targetId: 'hub:parent' };
+  function deviceView(instance: string) {
+    const device = { id: 'local', version: '1.0', instance, state: 'ready', supported: true, name: 'Laptop', role: 'Collector', depth: 1 };
+    const view: Overview = { plan: 'plan', version: '2.0', localId: 'local', access: 'admin',
+      devices: [{ ...device, id: 'hub:parent', version: '1.1' }, device] };
+    const [local, parent] = nodeVersions([item, remote], view);
+    expect(parent).toMatchObject({ id: 'hub:parent', version: '1.1' });
+    return <MantineProvider env="test"><NodeUpdate name="Laptop" busy={false} device={local} start={start} /></MantineProvider>;
+  }
+  const { rerender } = render(deviceView('one'));
+  click('Update Laptop');
+  expect(await screen.findByText('Laptop · v1.0 → v2.0')).toBeInTheDocument();
+  rerender(deviceView('two'));
+  expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled();
+  await confirmed('Cancel');
+  expect(start).not.toHaveBeenCalled();
+  click('Update Laptop');
+  await confirmed('Update');
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'local', instance: 'two', plan: 'plan' }), '2.0');
+});
 
 it('renders saved values, commits on Enter or blur and follows an external change', async () => {
   const { client, saved } = open();
@@ -333,6 +372,16 @@ it('shows fleet devices without usage history and keeps saved names off the loca
   fireEvent.blur(screen.getByLabelText('Node name'));
   await screen.findByRole('button', { name: 'Edit Room' });
   expect(api.Save).not.toHaveBeenCalled();
+});
+
+it('prefers an exact Hub ID over an earlier alias in the fleet', async () => {
+  api.RemoteConfigStatus.mockResolvedValue({ access: 'admin', devices: [
+    { id: 'node:other', hubId: 'parent', name: 'Alias', state: 'offline' },
+    { id: 'hub:parent', name: 'Exact', state: 'ready' },
+  ] });
+  open(sending, 'Hub', upstream);
+  expect(await screen.findByRole('button', { name: 'Edit Exact' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Inspect Alias' })).toBeNull();
 });
 
 it('keeps the display off when collection is resumed after a disconnection', async () => {

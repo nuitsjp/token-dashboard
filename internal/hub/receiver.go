@@ -2,12 +2,11 @@
 package hub
 
 import (
-	"encoding/json"
 	"errors"
-	"maps"
 	"reflect"
-	"slices"
 	"time"
+
+	"github.com/segmentio/encoding/json"
 
 	"token-monitor-turzx/internal/hubstore"
 	"token-monitor-turzx/internal/hubwire"
@@ -21,6 +20,7 @@ type Receiver struct {
 	host      hubstore.Host
 	nodes     map[string]hubstore.NodeSnapshot
 	lastStats *usage.Stats
+	days      usage.DayUpdates
 }
 
 func New(state *usage.State) *Receiver { return &Receiver{state: state, now: time.Now} }
@@ -28,10 +28,14 @@ func (r *Receiver) Disconnected() {
 	r.state.ReadResult(false)
 	r.nodes = nil
 	r.lastStats = nil
+	r.days = usage.DayUpdates{}
 }
 
 func (r *Receiver) Receive(m hubwire.Message) error {
 	var limits hubstore.Limits
+	var unchanged *usage.Stats
+	var changedDate string
+	var rebuild bool
 	switch m.Type {
 	case hubwire.Snapshot:
 		var msg hubstore.StreamSnapshot
@@ -45,13 +49,17 @@ func (r *Receiver) Receive(m hubwire.Message) error {
 		}
 		limits = msg.Limits
 	case hubwire.Update:
-		var msg hubstore.StreamUpdate
+		// Most updates carry a single node. Avoid the decoder allocating a ten-node array.
+		msg := hubstore.StreamUpdate{Nodes: make([]hubstore.NodeSnapshot, 0, 1)}
 		if r.nodes == nil || json.Unmarshal(m.Payload, &msg) != nil || msg.HubID != r.hubID {
 			return errors.New("invalid update")
 		}
+		unchanged = r.lastStats
 		for _, delta := range msg.Nodes {
 			cur, exists := r.nodes[delta.NodeID]
 			if !exists {
+				unchanged = nil
+				rebuild = true
 				if delta.Days == nil {
 					delta.Days = make(map[string]hubstore.DailyUsage)
 				}
@@ -70,13 +78,18 @@ func (r *Receiver) Receive(m hubwire.Message) error {
 			cur.DisplaySource = delta.DisplaySource
 			cur.UpdatedAt = delta.UpdatedAt
 			cur.LastSeenAt = delta.LastSeenAt
-			if len(delta.Days) > 0 {
-				cur.Days = maps.Clone(cur.Days)
-			}
-			if cur.Days == nil {
-				cur.Days = make(map[string]hubstore.DailyUsage)
-			}
 			for d, u := range delta.Days {
+				if prev, ok := cur.Days[d]; ok && prev.Equal(u) {
+					continue
+				}
+				if changedDate != "" && changedDate != d {
+					rebuild = true
+				}
+				changedDate = d
+				unchanged = nil
+				if cur.Days == nil {
+					cur.Days = make(map[string]hubstore.DailyUsage)
+				}
 				cur.Days[d] = u
 			}
 			if delta.Limits != nil {
@@ -92,8 +105,15 @@ func (r *Receiver) Receive(m hubwire.Message) error {
 	default:
 		return errors.New("unexpected usage message")
 	}
-	stats := usage.BuildStatsFromSnapshot(hubstore.StreamSnapshot{HubID: r.hubID, Host: r.host, Nodes: slices.Collect(maps.Values(r.nodes)), Limits: limits}, r.now())
-	if m.Type == hubwire.Snapshot || !sameDisplayStats(r.lastStats, stats) {
+	if rebuild {
+		changedDate = ""
+	}
+	nodes := make([]hubstore.NodeSnapshot, 0, len(r.nodes))
+	for _, n := range r.nodes {
+		nodes = append(nodes, n)
+	}
+	stats := r.days.Build(hubstore.StreamSnapshot{HubID: r.hubID, Host: r.host, Nodes: nodes, Limits: limits}, r.now(), changedDate, unchanged)
+	if unchanged == nil || !sameDisplayStats(r.lastStats, stats) {
 		r.state.Set(stats)
 		r.state.ReadResult(true)
 		r.lastStats = stats

@@ -1,8 +1,6 @@
 package hubstore
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,12 +138,22 @@ func (s *Store) Host() Host {
 
 // Snapshot returns a full copy of all stored nodes and merged limits.
 func (s *Store) Snapshot() StreamSnapshot {
+	snap := s.ReadOnlySnapshot()
+	for i := range snap.Nodes {
+		snap.Nodes[i] = snap.Nodes[i].clone()
+	}
+	return snap
+}
+
+// ReadOnlySnapshot shares the immutable records installed by mergeNode.
+// Ingest replaces changed maps, so readers can keep this view after unlocking.
+func (s *Store) ReadOnlySnapshot() StreamSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.snapshotLocked()
 }
 
-// Subscribe atomically registers a subscriber and returns the current snapshot without missing updates.
+// Subscribe atomically registers a subscriber and returns the current read-only snapshot.
 func (s *Store) Subscribe() (StreamSnapshot, <-chan StreamUpdate, func()) {
 	s.mu.Lock()
 	ch := make(chan StreamUpdate, 64)
@@ -178,15 +186,7 @@ func (s *Store) Flush() error {
 		if !s.dirtyDisk[id] {
 			continue
 		}
-		encoded, err := json.Marshal(s.nodes[id])
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		encoded = append(encoded, '\n')
-		tmp, err := writeTempFile(s.nodesDir, id, encoded)
+		tmp, err := writeNodeTemp(s.nodesDir, s.nodes[id])
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -220,7 +220,6 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 		merged             NodeSnapshot
 		delta              NodeSnapshot
 		persist            bool
-		data               []byte
 		path, temp, backup string
 	}
 	staged := make([]stagedNode, 0, len(req.Nodes))
@@ -231,11 +230,6 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 		needPersist := changedData || now.Sub(s.lastPersisted[in.NodeID]) >= s.heartbeatFlushEvery
 		item := stagedNode{merged: merged, delta: delta, persist: needPersist}
 		if needPersist {
-			encoded, err := json.Marshal(merged)
-			if err != nil {
-				return StreamUpdate{}, fmt.Errorf("marshal node %s: %w", in.NodeID, err)
-			}
-			item.data = append(encoded, '\n')
 			persistCount++
 		}
 		staged = append(staged, item)
@@ -262,7 +256,7 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 			persistedSeen++
 			id := item.merged.NodeID
 			item.path = filepath.Join(s.nodesDir, id+".json")
-			tmp, err := writeTempFile(s.nodesDir, id, item.data)
+			tmp, err := writeNodeTemp(s.nodesDir, item.merged)
 			if err != nil {
 				return StreamUpdate{}, err
 			}
@@ -278,7 +272,10 @@ func (s *Store) Ingest(req IngestRequest) (StreamUpdate, error) {
 			if err != nil {
 				return StreamUpdate{}, fmt.Errorf("read node %s for rollback: %w", id, err)
 			}
-			item.backup, err = writeTempFile(s.nodesDir, "backup-"+id, previous)
+			item.backup, err = writeTempFile(s.nodesDir, "backup-"+id, func(f *os.File) error {
+				_, err := f.Write(previous)
+				return err
+			})
 			if err != nil {
 				return StreamUpdate{}, err
 			}
@@ -381,7 +378,7 @@ func (s *Store) snapshotLocked() StreamSnapshot {
 	ids := sortedKeys(s.nodes)
 	nodes := make([]NodeSnapshot, 0, len(ids))
 	for _, id := range ids {
-		nodes = append(nodes, s.nodes[id].clone())
+		nodes = append(nodes, s.nodes[id])
 	}
 	return StreamSnapshot{
 		Host:        s.host,
@@ -413,12 +410,7 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		if merged.Timezone == "" {
 			merged.Timezone = existing.Timezone
 		}
-		// Stored days are immutable: only incoming days are replaced. A heartbeat
-		// can reuse the entire map, while a write needs only a shallow copy.
 		merged.Days = existing.Days
-		if len(in.Days) != 0 {
-			merged.Days = maps.Clone(existing.Days)
-		}
 		merged.Limits = existing.Limits.clone()
 		if existing.LimitsUpdatedAt != nil {
 			t := existing.LimitsUpdatedAt.UTC()
@@ -430,7 +422,7 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 	if merged.Days == nil {
 		merged.Days = make(map[string]DailyUsage, len(in.Days))
 	}
-	deltaDays := make(map[string]DailyUsage, len(in.Days))
+	deltaDays := make(map[string]DailyUsage)
 	for date, day := range in.Days {
 		// A rescan can lack logs or reprice the same historical usage.
 		prev, existed := merged.Days[date]
@@ -438,12 +430,16 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		if old.Unclassified > 0 && day.Tokens.totalWithoutReasoning() <= old.totalWithoutReasoning() {
 			continue
 		}
-		cloned := day.clone()
-		if existed && prev.Equal(cloned) {
+		if existed && prev.Equal(day) {
 			continue
 		}
-		merged.Days[date] = cloned
-		deltaDays[date] = cloned.clone()
+		// A reconnect can replay every day. Copy the stored map only on the
+		// first change, keeping the previous snapshot intact until commit.
+		if len(deltaDays) == 0 && hasExisting && existing.Days != nil {
+			merged.Days = maps.Clone(existing.Days)
+		}
+		merged.Days[date] = day.clone()
+		deltaDays[date] = day.clone()
 	}
 
 	limitsUpdated := false
@@ -483,7 +479,7 @@ func mergeNode(existing NodeSnapshot, hasExisting bool, in NodeSnapshot, now tim
 		BurnRate:      merged.BurnRate.clone(),
 	}
 	if limitsUpdated {
-		delta.LimitsUpdatedAt = merged.LimitsUpdatedAt
+		delta.LimitsUpdatedAt = new(*merged.LimitsUpdatedAt)
 		delta.Limits = merged.Limits.clone()
 	}
 	if len(merged.Via) > 0 {
@@ -587,17 +583,19 @@ func readNodeFile(path, expectedID string) (NodeSnapshot, error) {
 	return snap, nil
 }
 
-func writeTempFile(dir, nodeID string, data []byte) (string, error) {
-	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return "", fmt.Errorf("generate temp suffix: %w", err)
-	}
-	tmpPath := filepath.Join(dir, fmt.Sprintf("%s%s-%s.json", tempPrefix, nodeID, hex.EncodeToString(suffix[:])))
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+func writeNodeTemp(dir string, node NodeSnapshot) (string, error) {
+	return writeTempFile(dir, node.NodeID, func(f *os.File) error {
+		return json.NewEncoder(f).Encode(node)
+	})
+}
+
+func writeTempFile(dir, nodeID string, write func(*os.File) error) (string, error) {
+	f, err := os.CreateTemp(dir, tempPrefix+nodeID+"-*.json")
 	if err != nil {
 		return "", fmt.Errorf("create temp node file: %w", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	tmpPath := f.Name()
+	if err := write(f); err != nil {
 		f.Close()
 		_ = os.Remove(tmpPath)
 		return "", fmt.Errorf("write temp node file: %w", err)

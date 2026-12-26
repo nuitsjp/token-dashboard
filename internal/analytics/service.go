@@ -3,6 +3,8 @@ package analytics
 
 import (
 	"cmp"
+	"slices"
+	"sync"
 	"time"
 
 	"token-monitor-turzx/internal/display"
@@ -11,13 +13,9 @@ import (
 	"token-monitor-turzx/internal/usage"
 )
 
-// View is the Wails-bound snapshot consumed by Dashboard, Quick Popover, and Desktop Widget views.
+// View serves the tray popover and notifications without sending dashboard history.
 type View struct {
-	Source        string                `json:"source"`
-	Ready         bool                  `json:"ready"`
-	Periods       usage.Periods         `json:"periods"`
 	Limits        usage.Limits          `json:"limits"`
-	Details       *usage.Details        `json:"details,omitempty"`
 	Tray          tray.Summary          `json:"tray"`
 	Notifications []notifications.Event `json:"notifications"`
 }
@@ -27,6 +25,12 @@ type Service struct {
 	WidgetHiddenLimits func() ([]string, error)
 	state              *usage.State
 	alerts             *notifications.Engine
+
+	// The single immutable table last sent to the dashboard. A different
+	// caller or a cancelled request may have a different base version.
+	historyMu      sync.Mutex
+	historyVersion string
+	history        *usage.History
 }
 
 func New(state *usage.State, alerts *notifications.Engine) *Service {
@@ -41,26 +45,77 @@ func (s *Service) GetConnection() usage.Connection {
 // Dashboard is everything the analysis screen shows, from a single generation. The screen
 // filters and regroups History itself. Limits stay in the widget column.
 type Dashboard struct {
-	Pending  string              `json:"pending,omitempty"`
-	Source   string              `json:"source"`
-	Ready    bool                `json:"ready"`
-	HubID    string              `json:"hubId"`
-	Periods  usage.Periods       `json:"periods"`
-	HubNames map[string]string   `json:"hubNames"`
-	Devices  []usage.NodeSummary `json:"devices"`
-	History  *usage.History      `json:"history,omitempty"`
+	Pending        string              `json:"pending,omitempty"`
+	Source         string              `json:"source"`
+	Ready          bool                `json:"ready"`
+	HubID          string              `json:"hubId"`
+	Periods        usage.Periods       `json:"periods"`
+	HubNames       map[string]string   `json:"hubNames"`
+	Devices        []usage.NodeSummary `json:"devices"`
+	HistoryVersion string              `json:"historyVersion,omitempty"`
+	History        *usage.History      `json:"history,omitempty"`
+	HistoryPatch   *HistoryPatch       `json:"historyPatch,omitempty"`
 }
 
-func (s *Service) GetDashboard() Dashboard {
+// HistoryPatch replaces a contiguous range of rows in the requested version.
+// Dictionary indexes are only reusable when all four dictionaries match.
+type HistoryPatch struct {
+	Start  int           `json:"start"`
+	Remove int           `json:"remove"`
+	Rows   [][12]float64 `json:"rows"`
+}
+
+func changedRows(old, next *usage.History) *HistoryPatch {
+	if !slices.Equal(old.Dates, next.Dates) || !slices.Equal(old.Devices, next.Devices) ||
+		!slices.Equal(old.Tools, next.Tools) || !slices.Equal(old.Models, next.Models) {
+		return nil
+	}
+	a, b := old.Rows, next.Rows
+	first, endA, endB := 0, len(a), len(b)
+	for first < min(endA, endB) && a[first] == b[first] {
+		first++
+	}
+	for first < min(endA, endB) && a[endA-1] == b[endB-1] {
+		endA--
+		endB--
+	}
+	if first == 0 && endB == len(b) {
+		return nil
+	}
+	return &HistoryPatch{Start: first, Remove: endA - first, Rows: b[first:endB]}
+}
+
+// ReleaseHistory drops the comparison base when the main window goes away.
+func ReleaseHistory(s *Service) {
+	s.historyMu.Lock()
+	s.historyVersion, s.history = "", nil
+	s.historyMu.Unlock()
+}
+
+func (s *Service) GetDashboard(knownHistory string) Dashboard {
 	stats, source, pending := s.state.DashboardSnapshot()
 	result := Dashboard{Source: source, Pending: pending, Ready: stats != nil}
 	if stats == nil {
+		ReleaseHistory(s)
 		return result
 	}
 	result.Periods = stats.Periods
 	if d := stats.Details; d != nil {
-		result.HubID, result.Devices, result.History = d.HubID, d.Nodes, d.History()
+		result.HubID, result.Devices, result.HistoryVersion = d.HubID, d.Nodes, d.HistoryVersion()
 	}
+
+	current := stats.Details.History()
+	s.historyMu.Lock()
+	if result.HistoryVersion != knownHistory && current != nil {
+		if knownHistory == s.historyVersion && s.history != nil {
+			result.HistoryPatch = changedRows(s.history, current)
+		}
+		if result.HistoryPatch == nil {
+			result.History = current
+		}
+	}
+	s.historyVersion, s.history = result.HistoryVersion, current
+	s.historyMu.Unlock()
 	result.HubNames = make(map[string]string)
 	for id, host := range s.state.Connection().Hubs {
 		if name := cmp.Or(host.HubName, host.NodeName); name != "" {
@@ -70,9 +125,8 @@ func (s *Service) GetDashboard() Dashboard {
 	return result
 }
 
-// Get returns the current full analytics snapshot, tray summary, and recent notifications.
 func (s *Service) Get() View {
-	stats, source := s.state.Snapshot()
+	stats := s.state.Latest()
 	var alerts []notifications.Event
 	if s.alerts != nil {
 		alerts = s.alerts.History()
@@ -80,21 +134,12 @@ func (s *Service) Get() View {
 	if alerts == nil {
 		alerts = []notifications.Event{}
 	}
-	if stats == nil {
-		return View{
-			Source:        source,
-			Ready:         false,
-			Limits:        usage.Limits{Providers: []usage.Provider{}},
-			Tray:          tray.Summarize(nil),
-			Notifications: alerts,
-		}
+	limits := usage.Limits{Providers: []usage.Provider{}}
+	if stats != nil {
+		limits = stats.Limits
 	}
 	return View{
-		Source:        source,
-		Ready:         true,
-		Periods:       stats.Periods,
-		Limits:        stats.Limits,
-		Details:       stats.Details,
+		Limits:        limits,
 		Tray:          tray.Summarize(stats),
 		Notifications: alerts,
 	}
@@ -123,7 +168,7 @@ func (s *Service) GetWidget() WidgetView {
 		}
 	} else {
 		if d := stats.Details; d != nil {
-			view.Daily = d.Daily[max(0, len(d.Daily)-12):]
+			view.Daily = d.WidgetDaily()
 			view.BurnRate, view.Nodes = d.BurnRate, d.Nodes
 		}
 	}

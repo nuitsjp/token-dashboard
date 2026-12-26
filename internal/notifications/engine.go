@@ -34,6 +34,7 @@ type Engine struct {
 	seq     uint64
 	path    string
 	state   alertState
+	samples []limitSample
 }
 
 func New(deliver func(Event), logger *slog.Logger) *Engine {
@@ -67,14 +68,16 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 			CreatedAt: now.UTC(),
 		}
 		fired = append(fired, ev)
-		e.history = append([]Event{ev}, e.history...)
-		if len(e.history) > maxHistory {
-			e.history = e.history[:maxHistory]
+		if len(e.history) < maxHistory {
+			e.history = append(e.history, Event{})
 		}
+		copy(e.history[1:], e.history)
+		e.history[0] = ev
 	}
 
 	dirty := false
-	for _, sample := range uniqueLimits(stats.Limits) {
+	e.samples = uniqueLimits(stats.Limits, e.samples)
+	for _, sample := range e.samples {
 		key, rem, label := sample.key, sample.remaining, sample.label
 		prev := e.state.Limits[key]
 		sampleReset := int64(0)
@@ -125,8 +128,8 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 	}
 
 	// 2. Daily cost budget threshold.
-	today := now.Format("2006-01-02")
 	if cfg.DailyCostLimitUSD > 0 && stats.Periods.Today.CostUSD >= cfg.DailyCostLimitUSD {
+		today := now.Format(time.DateOnly)
 		if e.state.CostDay != today {
 			record("daily_cost", "warn", "Daily cost budget exceeded",
 				fmt.Sprintf("Today's estimated cost reached $%.2f (limit $%.2f).", stats.Periods.Today.CostUSD, cfg.DailyCostLimitUSD))
@@ -142,8 +145,11 @@ func (e *Engine) Evaluate(stats *usage.Stats, cfg settings.NotificationConfig, n
 			if n.NodeID == "local" || n.LastSeenAt.IsZero() {
 				continue
 			}
-			key := stateKey(n.NodeID)
 			age := now.Sub(n.LastSeenAt)
+			if age < threshold && len(e.state.Offline) == 0 {
+				continue
+			}
+			key := stateKey(n.NodeID)
 			if age >= threshold {
 				if !e.state.Offline[key] {
 					name := n.NodeName
@@ -213,6 +219,7 @@ func formatLimitLabel(p usage.Provider, w usage.Window) string {
 }
 
 type limitSample struct {
+	identity   [5]string
 	key, label string
 	remaining  float64
 	resetsAt   *time.Time
@@ -220,16 +227,16 @@ type limitSample struct {
 
 // One reading per quota per evaluation. A duplicate reporting 100% must not
 // rearm an alert for a depleted window in the same snapshot.
-func uniqueLimits(limits usage.Limits) []limitSample {
-	var samples []limitSample
-	index := make(map[string]int)
+func uniqueLimits(limits usage.Limits, previous []limitSample) []limitSample {
+	samples := previous[:0]
+	index := make(map[[5]string]int)
 	for _, p := range limits.Providers {
 		for _, w := range p.Windows {
 			rem, ok := remainingOf(w)
 			if !ok || !w.ShowMeter {
 				continue
 			}
-			key := stateKey(p.Provider, p.AccountLabel, p.PlanLabel, w.Kind, w.Label)
+			key := [5]string{p.Provider, p.AccountLabel, p.PlanLabel, w.Kind, w.Label}
 			if i, found := index[key]; found {
 				if rem < samples[i].remaining {
 					samples[i].remaining = rem
@@ -239,9 +246,22 @@ func uniqueLimits(limits usage.Limits) []limitSample {
 				}
 				continue
 			}
-			index[key] = len(samples)
-			samples = append(samples, limitSample{key, formatLimitLabel(p, w), rem, w.ResetsAt})
+			i := len(samples)
+			index[key] = i
+			// The quota identity usually stays in the same position. Only the
+			// label and persisted key are stable, never reuse measurements.
+			var sample limitSample
+			if i < len(previous) && previous[i].identity == key {
+				sample = previous[i]
+			} else {
+				sample = limitSample{identity: key, key: stateKey(p.Provider, p.AccountLabel, p.PlanLabel, w.Kind, w.Label), label: formatLimitLabel(p, w)}
+			}
+			sample.remaining, sample.resetsAt = rem, w.ResetsAt
+			samples = append(samples, sample)
 		}
+	}
+	if len(previous) > len(samples) {
+		clear(previous[len(samples):])
 	}
 	return samples
 }

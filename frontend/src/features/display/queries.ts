@@ -1,12 +1,14 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { focusManager, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getWidget } from '../analytics/queries';
 import { Events } from '@wailsio/runtime';
 import * as Display from '@bindings/token-monitor-turzx/internal/display/service';
 
 export const previewKey = ['display', 'preview'] as const;
-export const getPreview = () => queryOptions({ queryKey: previewKey, queryFn: () => Display.Preview() });
+export const getPreview = () => queryOptions({ queryKey: previewKey, gcTime: 0, queryFn: () => Display.Preview() });
 export const stylePreview = (id: string) => Display.StylePreview(id);
-export const subscribePreview = (handler: () => void) => Events.On('display:updated', handler);
+export const subscribePreview = (handler: () => void) => Events.On('display:updated', () => {
+  if (focusManager.isFocused()) handler();
+});
 export const servicesKey = ['display', 'services'] as const;
 export const getServices = () => queryOptions({ queryKey: servicesKey, queryFn: () => Display.Services() });
 

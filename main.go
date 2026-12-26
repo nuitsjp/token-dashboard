@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"sync"
@@ -218,21 +219,29 @@ func run() error {
 		return fmt.Errorf("initialize resvg renderer: %w", err)
 	}
 	defer renderer.Close()
-	renderer.SetPreviewActive(anyUIOpen)
+	// Only the frame recorder consumes PNGs on every update. The UI calls
+	// Preview on demand, even when a different page is open in the window.
+	recordFrames := serverMode || os.Getenv("WAILS_WEBVIEW_DEBUG_PORT") != ""
+	renderer.SetPreviewActive(func() bool { return recordFrames && anyUIOpen() })
 
 	displayService := &display.Service{
-		State:  usageState,
-		Logger: logger,
-		Cycle: func() (bool, time.Duration) {
-			on, seconds := settings.CycleSetting(settingsService)
-			return on, cycleEvery(seconds)
-		},
+		State:         usageState,
+		Logger:        logger,
 		Hidden:        func() ([]string, error) { return settings.HiddenLimits(settingsService) },
 		Show:          func(keys []string, shown bool) error { return settings.SetLimitsShown(settingsService, keys, shown) },
 		ShiftEvery:    shiftInterval(),
 		ConfigChanged: configChanged,
 		Renderer:      renderer,
-		RecordFrames:  serverMode || os.Getenv("WAILS_WEBVIEW_DEBUG_PORT") != "",
+		RecordFrames:  recordFrames,
+	}
+	// Return transient image and history allocations when switching back
+	// to the long-lived widget or tray. Keep GC off the window thread.
+	releaseUI := func() {
+		if windowOpen.Load() {
+			return
+		}
+		display.ReleasePreview(displayService)
+		debug.FreeOSMemory()
 	}
 	builtins := renderer.BuiltinThemes()
 	settings.ConfigureDisplay(settingsService, builtins)
@@ -307,13 +316,17 @@ func run() error {
 			release.Stop()
 		}
 		if existing != nil {
-			if !windowOpen.Swap(true) {
+			resuming := !windowOpen.Swap(true)
+			if resuming {
 				controls.Ready.Store(true)
 			}
 			show := func() {
 				existing.Show()
 				existing.Restore()
 				existing.Focus()
+				if resuming {
+					existing.EmitEvent("main:collapsed", false)
+				}
 			}
 			if !nativeWidget.Expand(uintptr(existing.NativeWindow()), show) {
 				show()
@@ -341,8 +354,13 @@ func run() error {
 			windowMu.Unlock()
 			controls.Ready.Store(false)
 			// Closing the open window closes the widget in it as well.
-			if windowOpen.Swap(false) && !quitting.Load() {
-				go hideWidget()
+			analytics.ReleaseHistory(analyticsService)
+			wasOpen := windowOpen.Swap(false)
+			if !quitting.Load() {
+				if wasOpen {
+					go hideWidget()
+				}
+				go releaseUI()
 			}
 		})
 		windowMu.Lock()
@@ -486,12 +504,15 @@ func run() error {
 		},
 		Server: application.ServerOptions{Host: "127.0.0.1", Port: port},
 		Windows: application.WindowsOptions{
+			// The dashboard uses DOM and static images. Software compositing
+			// avoids retaining GPU surfaces for the lifetime of the window.
+			AdditionalBrowserArgs:         []string{"--enable-low-end-device-mode", "--disable-gpu"},
 			WebviewUserDataPath:           filepath.Join(dir, "webview"),
 			DisableQuitOnLastWindowClosed: true,
 		},
 	}
 	if port := os.Getenv("WAILS_WEBVIEW_DEBUG_PORT"); port != "" && !production {
-		options.Windows.AdditionalBrowserArgs = []string{"--remote-debugging-port=" + port}
+		options.Windows.AdditionalBrowserArgs = append(options.Windows.AdditionalBrowserArgs, "--remote-debugging-port="+port)
 	}
 	if !serverMode {
 		key := sha256.Sum256([]byte(cfg.ID + ":single-instance"))
@@ -597,8 +618,10 @@ func run() error {
 					if w == nil {
 						return
 					}
+					w.EmitEvent("main:collapsed", true)
 					w.Hide()
 					windowOpen.Store(false)
+					go releaseUI()
 					controls.Ready.Store(false)
 					if route, ok := page["route"].(string); ok {
 						lastRoute = route
@@ -1041,14 +1064,14 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 								if node.NodeID == roles.NodeID {
 									s.Nodes = []hubstore.NodeSnapshot{node}
 									s.Limits = hubstore.MergeLimits(map[string]hubstore.NodeSnapshot{node.NodeID: node})
-									state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
+									state.Set(usage.BuildStatsFromView(s, time.Now(), nil))
 									state.ReadResult(true)
 									return
 								}
 							}
 							return
 						}
-						state.Set(usage.BuildStatsFromSnapshot(s, time.Now()))
+						state.Set(usage.BuildStatsFromView(s, time.Now(), nil))
 						state.ReadResult(true)
 					}
 					publishStore(snap)
@@ -1063,7 +1086,7 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 							if showStore && roles.HubEnabled && state.TouchHubNodes(upd, time.Now()) {
 								continue
 							}
-							publishStore(store.Snapshot())
+							publishStore(store.ReadOnlySnapshot())
 						}
 					}
 				})

@@ -8,9 +8,9 @@ import { freePort, hash } from './networkUpdate';
 const root = resolve(import.meta.dirname, '../../../..');
 const quote = (s: string) => "'" + s.replaceAll("'", "''") + "'";
 
-// Only the embedded app metadata changes. The test gets a private singleton
-// and ProgramData folder. No files in the installed desktop are replaced.
-export function buildDesktop(work: string, id: string) {
+// Both tests get a private singleton and ProgramData folder. Only the service
+// test needs to use the actual TokenDashboard service name.
+export function buildDesktop(work: string, id: string, mode: 'widget' | 'service') {
   const exe = join(work, 'token-dashboard.exe');
   const cli = join(work, 'tokscale.exe');
   const metadata = join(work, 'app.json');
@@ -19,7 +19,9 @@ export function buildDesktop(work: string, id: string) {
   writeFileSync(overlay, JSON.stringify({ Replace: { [join(root, 'build', 'app.json')]: metadata } }));
   const options = { cwd: root, env: { ...process.env, CGO_ENABLED: '0' }, windowsHide: true };
   execFileSync('go', ['build', '-o', cli, join(import.meta.dirname, 'testdata', 'tokscale.go')], options);
-  execFileSync('go', ['build', '-trimpath', '-overlay', overlay, '-ldflags', '-H windowsgui -X main.buildTokscaleSHA256=' + hash(cli), '-o', exe, '.'], options);
+  let flags = '-H windowsgui -X main.buildTokscaleSHA256=' + hash(cli);
+  if (mode === 'widget') flags += ' -X token-monitor-turzx/internal/winservice.serviceName=' + id;
+  execFileSync(process.execPath, ['scripts/build-webview.mjs', '-trimpath', '-overlay', overlay, '-ldflags', flags, '-o', exe, '.'], options);
   expect(readFileSync(exe).includes(Buffer.from(id)), 'isolated application ID').toBe(true);
   copyFileSync(join(root, 'native', 'resvg', 'target', 'release', 'resvg.dll'), join(work, 'resvg.dll'));
   return exe;

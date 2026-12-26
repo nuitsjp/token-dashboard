@@ -3,7 +3,6 @@
 package collector
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,41 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/segmentio/encoding/json"
+
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/tokscale"
 )
-
-type tokGraph struct {
-	Summary struct {
-		Clients []string `json:"clients"`
-	} `json:"summary"`
-	Contributions []tokContribution `json:"contributions"`
-}
-
-type tokContribution struct {
-	Date   string `json:"date"`
-	Totals struct {
-		Cost float64 `json:"cost"`
-	} `json:"totals"`
-	TokenBreakdown struct {
-		Input      int64 `json:"input"`
-		Output     int64 `json:"output"`
-		CacheRead  int64 `json:"cacheRead"`
-		CacheWrite int64 `json:"cacheWrite"`
-		Reasoning  int64 `json:"reasoning"`
-	} `json:"tokenBreakdown"`
-	Clients []struct {
-		Client  string `json:"client"`
-		ModelID string `json:"modelId"`
-		Tokens  *struct {
-			Input      int64 `json:"input"`
-			Output     int64 `json:"output"`
-			CacheRead  int64 `json:"cacheRead"`
-			CacheWrite int64 `json:"cacheWrite"`
-			Reasoning  int64 `json:"reasoning"`
-		} `json:"tokens"`
-		Cost *float64 `json:"cost"`
-	} `json:"clients"`
-}
 
 type tokAccount struct {
 	ID    string `json:"id"`
@@ -80,23 +49,15 @@ type tokMetric struct {
 	ResetsAt         *string  `json:"resets_at"`
 }
 
-// ParseGraph converts `tokscale graph --no-spinner` JSON output into per-day DailyUsage records
-// preserving 5-way token breakdowns, per-client breakdowns, and per-model breakdowns.
-func ParseGraph(raw []byte) (map[string]hubstore.DailyUsage, []string, error) {
-	days, _, clients, err := ParseGraphByClient(raw)
-	return days, clients, err
-}
-
 // ParseGraphByClient parses `tokscale graph` JSON into both daily totals and a
 // per-client daily breakdown map (client -> date -> DailyUsage) so incremental
 // single-client rescans can be merged without rescanning untouched clients.
-func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]map[string]hubstore.DailyUsage, []string, error) {
-	var g tokGraph
-	if err := json.Unmarshal(raw, &g); err != nil {
+func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, tokscale.ClientDays, []string, error) {
+	g, err := tokscale.ParseGraph(raw)
+	if err != nil {
 		return nil, nil, nil, fmt.Errorf("parse tokscale graph: %w", err)
 	}
 	days := make(map[string]hubstore.DailyUsage, len(g.Contributions))
-	byClient := make(map[string]map[string]hubstore.DailyUsage)
 	for _, c := range g.Contributions {
 		if c.Date == "" {
 			continue
@@ -136,35 +97,20 @@ func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]
 					b.CostUSD += cost
 					clients[item.Client] = b
 
-					cDays := byClient[item.Client]
-					if cDays == nil {
-						cDays = make(map[string]hubstore.DailyUsage)
-						byClient[item.Client] = cDays
-					}
-					cd := cDays[c.Date]
-					cd.Tokens = addTokens(cd.Tokens, tc)
-					cd.CostUSD += cost
-					if cd.Clients == nil {
-						cd.Clients = make(map[string]hubstore.Breakdown, 1)
-					}
-					cb := cd.Clients[item.Client]
-					cb.Tokens = addTokens(cb.Tokens, tc)
-					cb.CostUSD += cost
-					cd.Clients[item.Client] = cb
 					if item.ModelID != "" {
-						if cd.Models == nil {
-							cd.Models = make(map[string]hubstore.Breakdown)
-						}
-						mb := cd.Models[item.ModelID]
-						mb.Tokens = addTokens(mb.Tokens, tc)
-						mb.CostUSD += cost
-						cd.Models[item.ModelID] = mb
 						if clientModels == nil {
 							clientModels = make(map[string]map[string]hubstore.Breakdown)
 						}
-						clientModels[item.Client] = cd.Models
+						parts := clientModels[item.Client]
+						if parts == nil {
+							parts = make(map[string]hubstore.Breakdown)
+							clientModels[item.Client] = parts
+						}
+						m := parts[item.ModelID]
+						m.Tokens = addTokens(m.Tokens, tc)
+						m.CostUSD += cost
+						parts[item.ModelID] = m
 					}
-					cDays[c.Date] = cd
 				}
 				if item.ModelID != "" {
 					b := models[item.ModelID]
@@ -180,59 +126,10 @@ func ParseGraphByClient(raw []byte) (map[string]hubstore.DailyUsage, map[string]
 				day.Models = models
 			}
 			day.ClientModels = clientModels
-		} else {
-			cDays := byClient[""]
-			if cDays == nil {
-				cDays = make(map[string]hubstore.DailyUsage)
-				byClient[""] = cDays
-			}
-			cDays[c.Date] = day
 		}
 		days[c.Date] = day
 	}
-	return days, byClient, g.Summary.Clients, nil
-}
-
-// MergeClientDays combines per-client daily records back into unified daily totals.
-func MergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
-	days := make(map[string]hubstore.DailyUsage)
-	for client, clientDays := range byClient {
-		for date, cd := range clientDays {
-			day := days[date]
-			day.Tokens = addTokens(day.Tokens, cd.Tokens)
-			day.CostUSD += cd.CostUSD
-			if len(cd.Clients) > 0 {
-				if day.Clients == nil {
-					day.Clients = make(map[string]hubstore.Breakdown)
-				}
-				for k, v := range cd.Clients {
-					cur := day.Clients[k]
-					cur.Tokens = addTokens(cur.Tokens, v.Tokens)
-					cur.CostUSD += v.CostUSD
-					day.Clients[k] = cur
-				}
-			}
-			if len(cd.Models) > 0 {
-				if day.Models == nil {
-					day.Models = make(map[string]hubstore.Breakdown)
-				}
-				for k, v := range cd.Models {
-					cur := day.Models[k]
-					cur.Tokens = addTokens(cur.Tokens, v.Tokens)
-					cur.CostUSD += v.CostUSD
-					day.Models[k] = cur
-				}
-				if client != "" {
-					if day.ClientModels == nil {
-						day.ClientModels = make(map[string]map[string]hubstore.Breakdown)
-					}
-					day.ClientModels[client] = cd.Models
-				}
-			}
-			days[date] = day
-		}
-	}
-	return days
+	return days, tokscale.IndexDays(days), g.Summary.Clients, nil
 }
 
 type tokScanPath struct {
@@ -289,7 +186,7 @@ func ParseClientWatchPaths(raw []byte) (map[string][]string, error) {
 
 // ParseLimits converts `tokscale usage --json` output into hubstore.Limits.
 func ParseLimits(raw []byte) (hubstore.Limits, error) {
-	var providers []tokProvider
+	providers := make([]tokProvider, 0, 1)
 	if err := json.Unmarshal(raw, &providers); err != nil {
 		return hubstore.Limits{}, fmt.Errorf("parse tokscale usage: %w", err)
 	}

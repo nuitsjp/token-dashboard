@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -95,6 +96,14 @@ func (s *State) notifyConnectionLocked() {
 // BuildStatsFromSnapshot preserves the Hub's identity separately from its collectors.
 func BuildStatsFromSnapshot(snapshot hubstore.StreamSnapshot, now time.Time) *Stats {
 	stats := BuildStatsFromHub(snapshot.HubID, snapshot.Nodes, snapshot.Limits, now)
+	stats.Details.hubs = hosts(snapshot)
+	return stats
+}
+
+// BuildStatsFromView reads immutable day maps. Pass the previous stats only
+// for updates that leave both device membership and all daily records intact.
+func BuildStatsFromView(snapshot hubstore.StreamSnapshot, now time.Time, unchanged *Stats) *Stats {
+	stats := buildStats(snapshot.HubID, slices.Clone(snapshot.Nodes), snapshot.Limits, now, unchanged)
 	stats.Details.hubs = hosts(snapshot)
 	return stats
 }

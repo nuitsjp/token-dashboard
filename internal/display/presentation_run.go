@@ -98,10 +98,6 @@ func (s *Service) ThemePreview(id string) (ThemeData, error) {
 
 // RunPresentation shares one page scheduler and native resvg path for every selected style.
 func RunPresentation(ctx context.Context, s *Service, renderer FrameRenderer, redraw time.Duration, output func(Frame), emit func(string, any)) {
-	runPresentation(ctx, s, renderer, redraw, s.Configuration, output, emit)
-}
-
-func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, redraw time.Duration, configuration func() (Configuration, error), output func(Frame), emit func(string, any)) {
 	beat := time.NewTicker(redraw)
 	defer beat.Stop()
 	var pollCh <-chan time.Time
@@ -129,7 +125,7 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 		case <-s.ConfigChanged:
 		default:
 		}
-		config, err := configuration()
+		config, err := s.Configuration()
 		if err != nil {
 			s.Logger.Error("display_configuration_failed", "cause", err)
 			if recoverStyle(ctx, s, renderer, config, err) {
@@ -181,7 +177,8 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 			if err != nil {
 				s.Logger.Warn("hidden_limits_unavailable", "cause", err)
 			}
-			data := themeData(withoutHidden(stats, hidden), now, source, page)
+			visible := withoutHidden(stats, hidden)
+			data := themeData(visible, now, source, page)
 			pages := []ServicePage{}
 			count = data.GaugePages
 			if config.Theme.DataLayout == "bars" {
@@ -232,8 +229,8 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 			}
 			if len(pages) > 0 {
 				data.Service = &pages[page]
-			} else if !config.Theme.ServiceLayout() {
-				data = themeData(withoutHidden(stats, hidden), now, source, page)
+			} else if !config.Theme.ServiceLayout() && page != previousPage {
+				data = themeData(visible, now, source, page)
 			}
 			request := presentationRequest(config, step)
 			request.Data = data
@@ -342,7 +339,7 @@ func runPresentation(ctx context.Context, s *Service, renderer FrameRenderer, re
 			case <-s.ConfigChanged:
 				break wait
 			case <-pollCh:
-				next, configErr := configuration()
+				next, configErr := s.Configuration()
 				if configErr != nil || next.Generation != config.Generation || next.TargetID != config.TargetID {
 					break wait
 				}

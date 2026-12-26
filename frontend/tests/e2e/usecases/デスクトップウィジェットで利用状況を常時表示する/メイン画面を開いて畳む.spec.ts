@@ -31,7 +31,7 @@ test('メイン画面を開いて畳む', async () => {
   };
 
   try {
-    const exe = buildDesktop(work, id);
+    const exe = buildDesktop(work, id, 'widget');
     await test.step('分岐条件', async () => {
       app = await launchBackground(exe, false);
       native(app.pid, 'Mini mode');

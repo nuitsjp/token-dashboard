@@ -23,7 +23,7 @@ func canvasFrame(t *testing.T) Frame {
 	if err := jpeg.Encode(&j, image.NewRGBA(image.Rect(0, 0, Height, Width)), &jpeg.Options{Quality: 85}); err != nil {
 		t.Fatal(err)
 	}
-	return Frame{PNG: p.Bytes(), JPEG: j.Bytes(), DeviceImage: j.Bytes(), OutputFormat: "jpeg"}
+	return Frame{PNG: p.Bytes(), DeviceImage: j.Bytes(), OutputFormat: "jpeg"}
 }
 
 func TestThemeAssetSecurityAndValidation(t *testing.T) {

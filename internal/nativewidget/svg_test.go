@@ -1,6 +1,7 @@
 package nativewidget
 
 import (
+	"fmt"
 	"image"
 	"runtime"
 	"strings"
@@ -56,7 +57,7 @@ func TestBuildAllViewsAndHitTargets(t *testing.T) {
 		{"usage", "$0.95"},
 		{"devices", "Home-Mini"},
 	} {
-		layout := Build(State{Width: DefaultW, Height: DefaultH, View: tc.view, Pinned: true, Data: data})
+		layout := Build(State{Width: DefaultW, Height: DefaultH, View: tc.view, Pinned: true, Data: data}, 96)
 		svg := string(layout.SVG)
 		if !strings.Contains(svg, tc.want) {
 			t.Fatalf("view %s SVG missing %q", tc.view, tc.want)
@@ -84,12 +85,74 @@ func TestBuildAllViewsAndHitTargets(t *testing.T) {
 			t.Skipf("resvg unavailable: %v", err)
 		}
 		defer ctx.Close()
-		dst := image.NewRGBA(image.Rect(0, 0, DefaultW, DefaultH))
-		for _, view := range []string{"limits", "usage", "devices"} {
-			layout := Build(State{Width: DefaultW, Height: DefaultH, View: view, Pinned: true, Data: data})
-			if err := ctx.RenderInto(layout.SVG, DefaultW, DefaultH, dst); err != nil {
-				t.Fatalf("resvg failed on view %s: %v", view, err)
+		for _, dpi := range []int{96, 120, 144} {
+			w, h := DefaultW*dpi/96, DefaultH*dpi/96
+			dst := image.NewRGBA(image.Rect(0, 0, w, h))
+			for _, view := range []string{"limits", "usage", "devices"} {
+				layout := Build(State{Width: w, Height: h, View: view, Pinned: true, Data: data}, dpi)
+				if err := ctx.RenderInto(layout.SVG, w, h, dst); err != nil {
+					t.Fatalf("resvg failed on view %s at %d DPI: %v", view, dpi, err)
+				}
+				if layout.HitTest(DefaultW-15, 14) != "close" {
+					t.Fatalf("close target moved at %d DPI", dpi)
+				}
 			}
 		}
+	}
+}
+
+func TestBuildClipsLongListsWithoutChangingScrollExtent(t *testing.T) {
+	data := sampleData()
+	for i := range 20 {
+		plan, node := data.Plans[0], data.Nodes[0]
+		plan.Provider = fmt.Sprintf("Plan%02d", i)
+		node.NodeName = fmt.Sprintf("Node%02d", i)
+		data.Plans = append(data.Plans, plan)
+		data.Nodes = append(data.Nodes, node)
+	}
+	for _, tc := range []struct {
+		view, first, last string
+		maxScroll         int
+	}{
+		{"limits", "Claude", "Plan19", 21*107 - (DefaultH - headerHeight - footerHeight - moreHeight)},
+		{"devices", "Home-Mini", "Node19", 21*58 - (DefaultH - headerHeight - footerHeight)},
+	} {
+		state := State{Width: DefaultW, Height: DefaultH, Data: data, View: tc.view}
+		top := Build(state, 96)
+		if top.MaxScroll != tc.maxScroll || !strings.Contains(string(top.SVG), tc.first) || strings.Contains(string(top.SVG), tc.last) {
+			t.Fatalf("%s top, maxScroll = %d", tc.view, top.MaxScroll)
+		}
+		state.ScrollY = tc.maxScroll + 100
+		bottom := Build(state, 96)
+		if bottom.ScrollY != tc.maxScroll || strings.Contains(string(bottom.SVG), tc.first) || !strings.Contains(string(bottom.SVG), tc.last) {
+			t.Fatalf("%s bottom, scroll = %d", tc.view, bottom.ScrollY)
+		}
+		if tc.view == "limits" && (!strings.Contains(string(top.SVG), "18 more plans") || bottom.MoreMode != "back") {
+			t.Fatal("incorrect plan count or return action")
+		}
+	}
+}
+
+func BenchmarkWidget(b *testing.B) {
+	for _, view := range []string{"limits", "usage", "devices"} {
+		s := State{Width: DefaultW, Height: DefaultH, View: view, Pinned: true, Data: sampleData()}
+		b.Run(view, func(b *testing.B) {
+			for b.Loop() {
+				Build(s, 96)
+			}
+		})
+		if view == "usage" {
+			continue
+		}
+		for range 99 {
+			s.Data.Plans = append(s.Data.Plans, s.Data.Plans[0])
+			s.Data.Nodes = append(s.Data.Nodes, s.Data.Nodes[0])
+		}
+		s.ScrollY = Build(s, 96).MaxScroll / 2
+		b.Run(view+"/scroll100", func(b *testing.B) {
+			for b.Loop() {
+				Build(s, 96)
+			}
+		})
 	}
 }

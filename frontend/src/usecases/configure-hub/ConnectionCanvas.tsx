@@ -9,7 +9,7 @@ import { NodeSettings } from './NodeSettings';
 import { ConnectionStatus, ReplayFlow } from './ConnectionFlow';
 import { useDeviceUpdate } from '../../features/updates/queries';
 import { useExit } from '../../shared/ExitContext';
-import { NodeUpdate, nodeVersion } from './NodeUpdate';
+import { NodeUpdate, nodeVersions } from './NodeUpdate';
 import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type GraphNode, type TokenPeriod } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
@@ -71,7 +71,7 @@ function Canvas({ draft }: { draft: Draft }) {
   const client = useQueryClient();
   const graph = connectionGraph(draft, period, data, fleetQuery.data,
     id => client.getQueryData(remoteConfigDeviceKey(id)));
-  const versions = new Map(graph.nodes.map(item => [item, nodeVersion(item, view)]));
+  const versions = nodeVersions(graph.nodes, view);
   const pc = graph.nodes.find(node => node.local)!;
   const active = graph.nodes.find(node => node.id === selected.id)
     ?? graph.nodes.find(node => selected.target && node.remote?.id === selected.target) ?? pc;
@@ -96,12 +96,12 @@ function Canvas({ draft }: { draft: Draft }) {
         <div ref={map} className={flow.map + ' ' + styles.map}>
           <NetworkMap graph={graph} onSelect={node => setSelected({ id: node.id, target: node.remote?.id })} selected={active.id}
             header={header}
-            renderUpdate={item => <NodeUpdate name={item.title} device={versions.get(item)!}
+            renderUpdate={(item, index) => <NodeUpdate name={item.title} device={versions[index]}
               busy={busy || dirty || network.isError || !!view?.job?.running}
               start={(device, version) => start.mutate({ id: device.id, plan: device.plan, version })} />} />
         </div>
-        {Array.from(versions, ([item, device]) => device.reason && <Alert key={item.id}
-          color={device.state === 'failed' ? 'red' : 'yellow'} title={item.title}>{device.reason}</Alert>)}
+        {versions.map((device, index) => device.reason && <Alert key={graph.nodes[index].id}
+          color={device.state === 'failed' ? 'red' : 'yellow'} title={graph.nodes[index].title}>{device.reason}</Alert>)}
         {start.error && <ErrorNotice error={start.error} />}
         <ConnectionStatus draft={draft} data={data} failed={query.isError} />
       </div>

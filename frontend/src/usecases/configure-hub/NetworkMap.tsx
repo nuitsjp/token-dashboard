@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatTokens } from '../../features/analytics/metrics';
 import { cardHeight, cardWidth, type Edge, type Role, type GraphNode, type connectionGraph } from './connectionGraph';
 import styles from './ConnectionFlow.module.css';
@@ -111,7 +111,7 @@ function Wire({ edge, prefix }: { edge: Edge; prefix: string }) {
   </g>;
 }
 
-function Legend({ prefix }: { prefix: string }) {
+const Legend = memo(function Legend({ prefix }: { prefix: string }) {
   return <div className={styles.legend}>
     {['Usage upload', 'Display stream', 'Upload & stream', 'Offline route'].map((text, i) =>
       <span key={text}><svg width="48" height="16" aria-hidden>
@@ -122,7 +122,7 @@ function Legend({ prefix }: { prefix: string }) {
           markerEnd={i === 3 ? undefined : `url(#${prefix}-${i === 1 ? 'stream' : 'upload'})`} />
       </svg>{text}</span>)}
   </div>;
-}
+});
 
 type View = { x: number; y: number; scale: number };
 function zoom(view: View, factor: number, x: number, y: number, min: number) {
@@ -133,7 +133,7 @@ function zoom(view: View, factor: number, x: number, y: number, min: number) {
 export function NetworkMap({ graph, onSelect, header, selected, renderUpdate }: {
   graph: ReturnType<typeof connectionGraph>; onSelect: SelectNode; header: ReactNode;
   selected?: string;
-  renderUpdate?: (item: GraphNode) => ReactNode;
+  renderUpdate?: (item: GraphNode, index: number) => ReactNode;
 }) {
   const prefix = useId();
   const viewport = useRef<HTMLDivElement>(null);
@@ -154,9 +154,10 @@ export function NetworkMap({ graph, onSelect, header, selected, renderUpdate }: 
   // Keep scaled card edges on binary fractions to avoid subpixel clipping.
   const fit = Math.floor(available * 256) / 256 || available;
   const min = Math.min(.25, fit);
-  const view = useMemo(() => manual ?? {
+  const fitted = useMemo(() => ({
     x: (size.width - graph.width * fit) / 2, y: (size.height - graph.height * fit) / 2, scale: fit,
-  }, [manual, size, graph.width, graph.height, fit]);
+  }), [size, graph.width, graph.height, fit]);
+  const view = manual ?? fitted;
   useLayoutEffect(() => {
     const el = viewport.current!;
     function wheel(event: WheelEvent) {
@@ -164,14 +165,28 @@ export function NetworkMap({ graph, onSelect, header, selected, renderUpdate }: 
       const rect = el.getBoundingClientRect();
       const delta = event.deltaMode === 0 ? event.deltaY : event.deltaY * 18;
       const factor = Math.exp(-Math.max(-240, Math.min(delta, 240)) / 600);
-      setManual(current => zoom(current ?? view, factor, event.clientX - rect.left, event.clientY - rect.top, min));
+      setManual(current => zoom(current ?? fitted, factor, event.clientX - rect.left, event.clientY - rect.top, min));
     }
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
-  }, [view, min]);
+  }, [fitted, min]);
   function change(factor: number) {
     setManual(zoom(view, factor, size.width / 2, size.height / 2, min));
   }
+  // Panning and zooming only move the container. Keep its cards and wires mounted unchanged.
+  const contents = useMemo(() => <>
+    <svg width={graph.width} height={graph.height} aria-hidden>
+      <defs>
+        <Arrow id={prefix + '-upload'} color={mint} />
+        <Arrow id={prefix + '-stream'} color={violet} />
+        <Arrow id={prefix + '-error'} color={error} />
+      </defs>
+      {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id} edge={edge} prefix={prefix} />)}
+    </svg>
+    {graph.nodes.map((item, index) => <Card key={item.id} item={item} onSelect={onSelect} selected={selected}>
+      {renderUpdate?.(item, index)}
+    </Card>)}
+  </>, [graph, prefix, onSelect, selected, renderUpdate]);
   return <>
     <div className={styles.mapHeader}>
       {header}
@@ -197,16 +212,7 @@ export function NetworkMap({ graph, onSelect, header, selected, renderUpdate }: 
       <div className={styles.graph} style={{
         width: graph.width, height: graph.height, transform: 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')',
       }}>
-        <svg width={graph.width} height={graph.height} aria-hidden>
-          <defs>
-            <Arrow id={prefix + '-upload'} color={mint} />
-            <Arrow id={prefix + '-stream'} color={violet} />
-            <Arrow id={prefix + '-error'} color={error} />
-          </defs>
-          {graph.edges.map(edge => <Wire key={edge.child.id + ':' + edge.parent.id}
-            edge={edge} prefix={prefix} />)}
-        </svg>
-        {graph.nodes.map(item => <Card key={item.id} item={item} onSelect={onSelect} selected={selected}>{renderUpdate?.(item)}</Card>)}
+        {contents}
       </div>
     </div>
     {graph.edges.length > 0 && <Legend prefix={prefix} />}

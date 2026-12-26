@@ -86,8 +86,9 @@ func TestSaveKeepsSelectedDisplayWhileUnplugged(t *testing.T) {
 	if d := view.Displays[1]; d.DeviceID != second || d.Name != "TURZX1.0 (8F21C4D0)" || d.Connected {
 		t.Fatalf("unplugged display = %+v", d)
 	}
-	if target, err := DisplayTarget(s); err != nil || target != second {
-		t.Fatalf("unplugged target = %q, %v", target, err)
+	ConfigureDisplay(s, presentationThemes())
+	if config, err := DisplayConfiguration(s); err != nil || config.TargetID != second || config.TargetConnected {
+		t.Fatalf("unplugged target = %+v, %v", config, err)
 	}
 	// Saving again while unplugged keeps the selection and its name.
 	if _, err := s.Save(SaveRequest{Source: "Hub", URL: "https://hub.example.com", DisplayID: second}); err != nil {
@@ -101,8 +102,9 @@ func TestSaveKeepsSelectedDisplayWhileUnplugged(t *testing.T) {
 func TestDisplayTargetAutomaticUsesFirstConnected(t *testing.T) {
 	devices := []turzx.Device{{ID: first, Name: "TURZX1.0 (633A6E01)"}, {ID: second, Name: "TURZX1.0 (8F21C4D0)"}}
 	s, _ := newService(t, &devices)
-	if target, err := DisplayTarget(s); err != nil || target != first {
-		t.Fatalf("automatic target = %q, %v", target, err)
+	ConfigureDisplay(s, presentationThemes())
+	if config, err := DisplayConfiguration(s); err != nil || config.TargetID != first || !config.TargetConnected {
+		t.Fatalf("automatic target = %+v, %v", config, err)
 	}
 }
 
@@ -368,7 +370,7 @@ func TestUnreadableFileIsNotOverwritten(t *testing.T) {
 func TestLimitStyleDefaultsToGaugesAndIsSavedInTheFile(t *testing.T) {
 	devices := []turzx.Device{}
 	s, path := newService(t, &devices)
-	if view, err := s.Get(); err != nil || view.LimitStyle != "Gauges" || LimitStyle(s) != "Gauges" {
+	if view, err := s.Get(); err != nil || view.LimitStyle != "Gauges" {
 		t.Fatalf("default view = %+v, %v", view, err)
 	}
 	if _, err := s.Save(SaveRequest{Source: "Local", LimitStyle: "Bars"}); err != nil {
@@ -377,7 +379,7 @@ func TestLimitStyleDefaultsToGaugesAndIsSavedInTheFile(t *testing.T) {
 	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"limitStyle": "Bars"`) {
 		t.Fatalf("settings file = %s", data)
 	}
-	if view, _ := s.Get(); view.LimitStyle != "Bars" || LimitStyle(s) != "Bars" {
+	if view, err := s.Get(); err != nil || view.LimitStyle != "Bars" {
 		t.Fatalf("saved view = %+v", view)
 	}
 	// An empty style keeps the saved one, and Gauges can be chosen again.
@@ -391,17 +393,14 @@ func TestLimitStyleDefaultsToGaugesAndIsSavedInTheFile(t *testing.T) {
 	if got := fieldErrors(t, err)["limitStyle"]; got == "" {
 		t.Fatal("an unknown style was accepted")
 	}
-	if LimitStyle(s) != "Gauges" {
-		t.Fatalf("style after a rejected save = %q", LimitStyle(s))
+	if view, err := s.Get(); err != nil || view.LimitStyle != "Gauges" {
+		t.Fatalf("style after a rejected save = %q, %v", view.LimitStyle, err)
 	}
 }
 
 func TestCycleDefaultsToOffTenSecondsAndIsSavedInTheFile(t *testing.T) {
 	devices := []turzx.Device{}
 	s, path := newService(t, &devices)
-	if on, seconds := CycleSetting(s); on || seconds != 10 {
-		t.Fatalf("default = %v, %d", on, seconds)
-	}
 	if view, err := s.Get(); err != nil || view.Cycle || view.CycleSeconds != 10 {
 		t.Fatalf("default view = %+v, %v", view, err)
 	}
@@ -424,8 +423,8 @@ func TestCycleDefaultsToOffTenSecondsAndIsSavedInTheFile(t *testing.T) {
 	if _, err := s.Save(SaveRequest{Source: "Local", Cycle: &off}); err != nil || changed != before+1 {
 		t.Fatalf("off: %v, notified %d times", err, changed-before)
 	}
-	if on, seconds := CycleSetting(s); on || seconds != 30 {
-		t.Fatalf("after off = %v, %d", on, seconds)
+	if view, err := s.Get(); err != nil || view.Cycle || view.CycleSeconds != 30 {
+		t.Fatalf("after off = %+v, %v", view, err)
 	}
 	before = changed
 	if _, err := s.Save(SaveRequest{Source: "Local", Cycle: &off, CycleSeconds: 30}); err != nil || changed != before {
@@ -437,8 +436,8 @@ func TestCycleDefaultsToOffTenSecondsAndIsSavedInTheFile(t *testing.T) {
 			t.Fatalf("%d seconds were accepted", bad)
 		}
 	}
-	if _, seconds := CycleSetting(s); seconds != 30 {
-		t.Fatalf("seconds after rejected saves = %d", seconds)
+	if view, err := s.Get(); err != nil || view.CycleSeconds != 30 {
+		t.Fatalf("seconds after rejected saves = %d, %v", view.CycleSeconds, err)
 	}
 }
 

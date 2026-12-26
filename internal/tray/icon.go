@@ -4,11 +4,11 @@ package tray
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
+	"strconv"
 
 	"token-monitor-turzx/internal/usage"
 )
@@ -88,17 +88,25 @@ func Summarize(stats *usage.Stats) Summary {
 		}
 	}
 
-	tip := fmt.Sprintf("Token Dashboard | Today $%.2f (%s)", out.TodayCostUSD, compactTokens(out.TodayTokens))
+	tip := append(make([]byte, 0, 128), "Token Dashboard | Today $"...)
+	tip = strconv.AppendFloat(tip, out.TodayCostUSD, 'f', 2, 64)
+	tip = appendTokens(append(tip, ' ', '('), out.TodayTokens)
+	tip = append(tip, ')')
 	if out.WorstLimitRemaining != nil {
-		tip += fmt.Sprintf(" | %s %.0f%%", out.WorstLimitLabel, math.Round(*out.WorstLimitRemaining))
+		tip = append(tip, " | "...)
+		tip = append(tip, out.WorstLimitLabel...)
+		tip = strconv.AppendFloat(append(tip, ' '), math.Round(*out.WorstLimitRemaining), 'f', 0, 64)
+		tip = append(tip, '%')
 	}
 	if out.TotalNodes > 0 {
-		tip += fmt.Sprintf(" | Nodes %d/%d", out.OnlineNodes, out.TotalNodes)
+		tip = append(tip, " | Nodes "...)
+		tip = strconv.AppendInt(tip, int64(out.OnlineNodes), 10)
+		tip = strconv.AppendInt(append(tip, '/'), int64(out.TotalNodes), 10)
 	}
 	if len(tip) > 127 {
-		tip = tip[:124] + "..."
+		tip = append(tip[:124], "..."...)
 	}
-	out.Tooltip = tip
+	out.Tooltip = string(tip)
 	return out
 }
 
@@ -191,15 +199,15 @@ func EncodeICO(images ...*image.NRGBA) []byte {
 	return ico.Bytes()
 }
 
-func compactTokens(n int64) string {
+func appendTokens(dst []byte, n int64) []byte {
 	switch {
 	case n >= 1_000_000_000:
-		return fmt.Sprintf("%.1fB", float64(n)/1_000_000_000)
+		return append(strconv.AppendFloat(dst, float64(n)/1_000_000_000, 'f', 1, 64), 'B')
 	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+		return append(strconv.AppendFloat(dst, float64(n)/1_000_000, 'f', 1, 64), 'M')
 	case n >= 1_000:
-		return fmt.Sprintf("%.1fK", float64(n)/1_000)
+		return append(strconv.AppendFloat(dst, float64(n)/1_000, 'f', 1, 64), 'K')
 	default:
-		return fmt.Sprintf("%d", n)
+		return strconv.AppendInt(dst, n, 10)
 	}
 }

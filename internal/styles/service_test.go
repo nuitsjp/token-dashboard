@@ -11,12 +11,12 @@ import (
 	"token-monitor-turzx/internal/fault"
 )
 
-func testService(t *testing.T, dir string) *Service {
+func testService(t testing.TB, dir string) *Service {
 	t.Helper()
 	return New(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-func writeStyle(t *testing.T, dir, id, name string) {
+func writeStyle(t testing.TB, dir, id, name string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -27,6 +27,45 @@ func writeStyle(t *testing.T, dir, id, name string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func BenchmarkStyle(b *testing.B) {
+	root := b.TempDir()
+	service := testService(b, filepath.Join(root, "styles"))
+	folder := filepath.Join(root, "source")
+	writeStyle(b, folder, "night", "Night")
+	add := func(b *testing.B) {
+		draft, err := service.BeginImport(folder, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := service.FinishImport(draft.Token); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.Run("import-delete", func(b *testing.B) {
+		for b.Loop() {
+			add(b)
+			if err := service.Delete("night"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	add(b)
+	b.Run("list", func(b *testing.B) {
+		for b.Loop() {
+			if list, err := service.List(); err != nil || len(list) != 1 || list[0].Unavailable {
+				b.Fatalf("list = %+v, err = %v", list, err)
+			}
+		}
+	})
+	b.Run("catalog", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := Catalog(service, "night"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 func public(t *testing.T, err error) *fault.Error {

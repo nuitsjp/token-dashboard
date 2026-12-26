@@ -144,6 +144,9 @@ func TestReadIsolatesUnavailableStoredStyle(t *testing.T) {
 		t.Fatalf("list with one unavailable style: %+v, %v", list, err)
 	}
 	for _, style := range list {
+		if len(style.Files) != 0 {
+			t.Fatal("listing a style should not load file contents")
+		}
 		if style.Unavailable != (style.ID == "broken") {
 			t.Fatalf("unexpected availability: %+v", style)
 		}

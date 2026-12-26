@@ -2,49 +2,18 @@ package localusage
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/segmentio/encoding/json"
+
 	"token-monitor-turzx/internal/hubstore"
+	"token-monitor-turzx/internal/tokscale"
 	"token-monitor-turzx/internal/usage"
 )
-
-type contribution struct {
-	Clients []struct {
-		Client  string `json:"client"`
-		ModelID string `json:"modelId"`
-		Tokens  *struct {
-			Input      int64 `json:"input"`
-			Output     int64 `json:"output"`
-			CacheRead  int64 `json:"cacheRead"`
-			CacheWrite int64 `json:"cacheWrite"`
-			Reasoning  int64 `json:"reasoning"`
-		} `json:"tokens"`
-		Cost *float64 `json:"cost"`
-	} `json:"clients"`
-	Date   string `json:"date"`
-	Totals struct {
-		Cost float64 `json:"cost"`
-	} `json:"totals"`
-	TokenBreakdown struct {
-		Input      int64 `json:"input"`
-		Output     int64 `json:"output"`
-		CacheRead  int64 `json:"cacheRead"`
-		CacheWrite int64 `json:"cacheWrite"`
-		Reasoning  int64 `json:"reasoning"`
-	} `json:"tokenBreakdown"`
-}
-
-type graph struct {
-	Summary struct {
-		Clients []string `json:"clients"`
-	} `json:"summary"`
-	Contributions []contribution `json:"contributions"`
-}
 
 type metric struct {
 	Label            string   `json:"label"`
@@ -120,177 +89,23 @@ func (r *Reader) readGraph(ctx context.Context, args ...string) (usage.Periods, 
 }
 
 func parseGraphBytes(output []byte) (usage.Periods, map[string]hubstore.DailyUsage, []string, error) {
-	var g graph
-	if err := json.Unmarshal(output, &g); err != nil {
+	g, err := tokscale.ParseGraph(output)
+	if err != nil {
 		return usage.Periods{}, nil, nil, fmt.Errorf("parse graph: %w", err)
 	}
 	return convertGraph(g, time.Now()), convertGraphDays(g), g.Summary.Clients, nil
 }
 
-func parseGraphByClientBytes(output []byte) (map[string]hubstore.DailyUsage, map[string]map[string]hubstore.DailyUsage, []string, error) {
-	var g graph
-	if err := json.Unmarshal(output, &g); err != nil {
+func parseGraphByClientBytes(output []byte) (map[string]hubstore.DailyUsage, tokscale.ClientDays, []string, error) {
+	g, err := tokscale.ParseGraph(output)
+	if err != nil {
 		return nil, nil, nil, fmt.Errorf("parse graph: %w", err)
 	}
 	days := convertGraphDays(g)
-	byClient := make(map[string]map[string]hubstore.DailyUsage)
-	for i := range g.Contributions {
-		c := &g.Contributions[i]
-		if c.Date == "" {
-			continue
-		}
-		if len(c.Clients) == 0 {
-			cDays := byClient[""]
-			if cDays == nil {
-				cDays = make(map[string]hubstore.DailyUsage)
-				byClient[""] = cDays
-			}
-			cDays[c.Date] = days[c.Date]
-			continue
-		}
-		for _, item := range c.Clients {
-			if item.Client == "" {
-				continue
-			}
-			var tc hubstore.TokenCounts
-			if item.Tokens != nil {
-				tc = hubstore.TokenCounts{
-					Input:      item.Tokens.Input,
-					Output:     item.Tokens.Output,
-					CacheRead:  item.Tokens.CacheRead,
-					CacheWrite: item.Tokens.CacheWrite,
-					Reasoning:  item.Tokens.Reasoning,
-				}
-			}
-			var cost float64
-			if item.Cost != nil {
-				cost = *item.Cost
-			}
-			cDays := byClient[item.Client]
-			if cDays == nil {
-				cDays = make(map[string]hubstore.DailyUsage)
-				byClient[item.Client] = cDays
-			}
-			cd := cDays[c.Date]
-			cd.Tokens.Input += tc.Input
-			cd.Tokens.Output += tc.Output
-			cd.Tokens.CacheRead += tc.CacheRead
-			cd.Tokens.CacheWrite += tc.CacheWrite
-			cd.Tokens.Reasoning += tc.Reasoning
-			cd.CostUSD += cost
-			if cd.Clients == nil {
-				cd.Clients = make(map[string]hubstore.Breakdown, 1)
-			}
-			cb := cd.Clients[item.Client]
-			cb.Tokens.Input += tc.Input
-			cb.Tokens.Output += tc.Output
-			cb.Tokens.CacheRead += tc.CacheRead
-			cb.Tokens.CacheWrite += tc.CacheWrite
-			cb.Tokens.Reasoning += tc.Reasoning
-			cb.CostUSD += cost
-			cd.Clients[item.Client] = cb
-			if item.ModelID != "" {
-				if cd.Models == nil {
-					cd.Models = make(map[string]hubstore.Breakdown)
-				}
-				mb := cd.Models[item.ModelID]
-				mb.Tokens.Input += tc.Input
-				mb.Tokens.Output += tc.Output
-				mb.Tokens.CacheRead += tc.CacheRead
-				mb.Tokens.CacheWrite += tc.CacheWrite
-				mb.Tokens.Reasoning += tc.Reasoning
-				mb.CostUSD += cost
-				cd.Models[item.ModelID] = mb
-			}
-			cDays[c.Date] = cd
-		}
-	}
-	return days, byClient, g.Summary.Clients, nil
+	return days, tokscale.IndexDays(days), g.Summary.Clients, nil
 }
 
-func mergeClientDays(byClient map[string]map[string]hubstore.DailyUsage) map[string]hubstore.DailyUsage {
-	days := make(map[string]hubstore.DailyUsage)
-	for client, clientDays := range byClient {
-		for date, cd := range clientDays {
-			day := days[date]
-			day.Tokens.Input += cd.Tokens.Input
-			day.Tokens.Output += cd.Tokens.Output
-			day.Tokens.CacheRead += cd.Tokens.CacheRead
-			day.Tokens.CacheWrite += cd.Tokens.CacheWrite
-			day.Tokens.Reasoning += cd.Tokens.Reasoning
-			day.CostUSD += cd.CostUSD
-			if len(cd.Clients) > 0 {
-				if day.Clients == nil {
-					day.Clients = make(map[string]hubstore.Breakdown)
-				}
-				for k, v := range cd.Clients {
-					cur := day.Clients[k]
-					cur.Tokens.Input += v.Tokens.Input
-					cur.Tokens.Output += v.Tokens.Output
-					cur.Tokens.CacheRead += v.Tokens.CacheRead
-					cur.Tokens.CacheWrite += v.Tokens.CacheWrite
-					cur.Tokens.Reasoning += v.Tokens.Reasoning
-					cur.CostUSD += v.CostUSD
-					day.Clients[k] = cur
-				}
-			}
-			if len(cd.Models) > 0 {
-				if day.Models == nil {
-					day.Models = make(map[string]hubstore.Breakdown)
-				}
-				for k, v := range cd.Models {
-					cur := day.Models[k]
-					cur.Tokens.Input += v.Tokens.Input
-					cur.Tokens.Output += v.Tokens.Output
-					cur.Tokens.CacheRead += v.Tokens.CacheRead
-					cur.Tokens.CacheWrite += v.Tokens.CacheWrite
-					cur.Tokens.Reasoning += v.Tokens.Reasoning
-					cur.CostUSD += v.CostUSD
-					day.Models[k] = cur
-				}
-				if client != "" {
-					if day.ClientModels == nil {
-						day.ClientModels = make(map[string]map[string]hubstore.Breakdown)
-					}
-					day.ClientModels[client] = cd.Models
-				}
-			}
-			days[date] = day
-		}
-	}
-	return days
-}
-
-func periodsFromDays(days map[string]hubstore.DailyUsage, now time.Time) usage.Periods {
-	today := now.Format(time.DateOnly)
-	month := today[:len("2006-01-")]
-	var periods usage.Periods
-	add := func(total *usage.Period, d hubstore.DailyUsage) {
-		total.TotalTokens += d.Tokens.Input + d.Tokens.Output + d.Tokens.CacheRead + d.Tokens.CacheWrite
-		total.CostUSD += d.CostUSD
-		if len(d.Clients) > 0 {
-			if total.ClientBreakdown == nil {
-				total.ClientBreakdown = &usage.ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
-			}
-			for cl, b := range d.Clients {
-				total.Clients[cl] += b.Tokens.Input + b.Tokens.Output + b.Tokens.CacheRead + b.Tokens.CacheWrite
-				total.ClientCosts[cl] += b.CostUSD
-			}
-		}
-	}
-	for date, d := range days {
-		add(&periods.AllTime, d)
-		if strings.HasPrefix(date, month) {
-			add(&periods.Month, d)
-		}
-		if date == today {
-			add(&periods.Today, d)
-		}
-	}
-	return periods
-}
-
-func convertGraphDays(g graph) map[string]hubstore.DailyUsage {
+func convertGraphDays(g tokscale.Graph) map[string]hubstore.DailyUsage {
 	days := make(map[string]hubstore.DailyUsage, len(g.Contributions))
 	for i := range g.Contributions {
 		c := &g.Contributions[i]
@@ -379,11 +194,11 @@ func convertGraphDays(g graph) map[string]hubstore.DailyUsage {
 
 // convertGraph sums the days of now's date and month in now's time zone, the same as tokscale.
 // The tokens leave out reasoning, as the Hub does.
-func convertGraph(g graph, now time.Time) usage.Periods {
+func convertGraph(g tokscale.Graph, now time.Time) usage.Periods {
 	today := now.Format("2006-01-02")
 	month := today[:len("2006-01-")]
 	var periods usage.Periods
-	addContribution := func(total *usage.Period, c *contribution) {
+	addContribution := func(total *usage.Period, c *tokscale.Contribution) {
 		b := c.TokenBreakdown
 		total.TotalTokens += b.Input + b.Output + b.CacheRead + b.CacheWrite
 		total.CostUSD += c.Totals.Cost
@@ -422,7 +237,7 @@ func (r *Reader) readLimits(ctx context.Context) (usage.Limits, error) {
 	if err != nil {
 		return usage.Limits{}, err
 	}
-	var providers []provider
+	providers := make([]provider, 0, 1)
 	if err := json.Unmarshal(output, &providers); err != nil {
 		return usage.Limits{}, fmt.Errorf("parse usage limits: %w", err)
 	}

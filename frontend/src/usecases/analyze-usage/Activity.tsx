@@ -1,10 +1,10 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
-import { byDay, long, mega, money, short, weekday, dateOf, type Filter, type Metric, type Range, type Row } from './usage';
+import { memo, useMemo, useState, type KeyboardEvent } from 'react';
+import { byDay, long, mega, money, short, weekday, dateOf, type Filter, type Metric, type Range, type DayRows } from './usage';
 import styles from './Dashboard.module.css';
 
-type Props = { rows: Row[]; filter: Filter; metric: Metric; today: number; days: Range | null; onPick: (day: number) => void };
+type Props = { rows: DayRows[]; filter: Filter; metric: Metric; today: number; days: Range | null; onPick: (day: number) => void };
 
-export function Activity({ rows, filter, metric, today, days, onPick }: Props) {
+export const Activity = memo(function Activity({ rows, filter, metric, today, days, onPick }: Props) {
   const [page, setPage] = useState(0);
   const end = page ? today - page * 364 + 6 - weekday(today) : today;
   const start = end - weekday(end) - 51 * 7;
@@ -49,4 +49,4 @@ export function Activity({ rows, filter, metric, today, days, onPick }: Props) {
       </div>
     </div>
   </section>;
-}
+});

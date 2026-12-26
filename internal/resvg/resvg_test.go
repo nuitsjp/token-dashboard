@@ -3,6 +3,7 @@
 package resvg
 
 import (
+	"bytes"
 	"testing"
 )
 
@@ -33,5 +34,23 @@ func TestRenderAndMeasure(t *testing.T) {
 	w := ctx.MeasureText("Yu Gothic", 700, 34, "12,345,678")
 	if w <= 100 || w >= 400 {
 		t.Fatalf("unexpected measured text width: %v", w)
+	}
+}
+
+func TestRejectedDocumentKeepsExistingPixels(t *testing.T) {
+	ctx, err := New(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Close()
+	img, err := ctx.Render([]byte(`<svg width="2" height="2" xmlns="http://www.w3.org/2000/svg"><rect width="2" height="2" fill="#854920"/></svg>`), 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := bytes.Clone(img.Pix)
+	for _, invalid := range []string{"<svg", `<svg width="3" height="2" xmlns="http://www.w3.org/2000/svg"/>`} {
+		if ctx.RenderInto([]byte(invalid), 2, 2, img) == nil || !bytes.Equal(before, img.Pix) {
+			t.Fatal("invalid SVG replaced the previous frame")
+		}
 	}
 }

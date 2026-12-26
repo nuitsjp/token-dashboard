@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Events, Window } from '@wailsio/runtime';
-import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Group, Modal, NavLink, Stack, Text } from '@mantine/core';
 import { appInfo, confirmQuit, ready, subscribeClose } from '../features/application/queries';
 import { ErrorNotice } from '../shared/ErrorNotice';
@@ -11,7 +11,7 @@ import { useUpdates } from '../features/updates/queries';
 import { UpdateFooter, MockUpdateFooter } from '../usecases/update-app/UpdateFooter';
 import { UpdateApp } from '../usecases/update-app/UpdateApp';
 import { DesktopWidget } from '../usecases/desktop-widget/DesktopWidget';
-import { analyticsKey } from '../features/analytics/queries';
+import { getWidget } from '../features/analytics/queries';
 import { getSettings } from '../features/settings/queries';
 import styles from './Shell.module.css';
 
@@ -52,15 +52,20 @@ function Content() {
   }, []);
   useEffect(() => {
     if (!main) return;
-    const shown = () => {
-      if (document.hidden) { setMotion('waiting'); return; }
+    // WebView2 can still report a visible document after native Hide().
+    // Suspend polling until the window is expanded, then use browser visibility again.
+    const off = Events.On('main:collapsed', ({ data }) => focusManager.setFocused(data ? false : undefined));
+    let visible = focusManager.isFocused();
+    const unsubscribe = focusManager.subscribe(focused => {
+      if (visible === focused) return;
+      visible = focused;
+      if (!focused) { setMotion('waiting'); return; }
       // No change is sent to a collapsed page.
-      const widget = Promise.all([getSettings().queryKey, [...analyticsKey, 'widget']].map(queryKey => client.invalidateQueries({ queryKey })));
+      const widget = Promise.all([getSettings().queryKey, getWidget().queryKey].map(queryKey => client.invalidateQueries({ queryKey })));
       void widget.then(drawn);
-      void client.invalidateQueries();
-    };
-    document.addEventListener('visibilitychange', shown);
-    return () => document.removeEventListener('visibilitychange', shown);
+      void client.invalidateQueries({}, { cancelRefetch: false });
+    });
+    return () => { off(); unsubscribe(); focusManager.setFocused(undefined); };
   }, [main, client, drawn]);
   function collapse() {
     setMotion('collapsing');

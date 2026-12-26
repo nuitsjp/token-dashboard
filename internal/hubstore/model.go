@@ -123,22 +123,9 @@ func (d DailyUsage) validate() error {
 }
 
 func (d DailyUsage) clone() DailyUsage {
-	out := DailyUsage{
-		Tokens:  d.Tokens,
-		CostUSD: d.CostUSD,
-	}
-	if d.Clients != nil {
-		out.Clients = make(map[string]Breakdown, len(d.Clients))
-		for k, v := range d.Clients {
-			out.Clients[k] = v
-		}
-	}
-	if d.Models != nil {
-		out.Models = make(map[string]Breakdown, len(d.Models))
-		for k, v := range d.Models {
-			out.Models[k] = v
-		}
-	}
+	out := d
+	out.Clients = maps.Clone(d.Clients)
+	out.Models = maps.Clone(d.Models)
 	if d.ClientModels != nil {
 		out.ClientModels = make(map[string]map[string]Breakdown, len(d.ClientModels))
 		for k, v := range d.ClientModels {

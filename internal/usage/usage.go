@@ -117,47 +117,85 @@ type NodeSummary struct {
 // Details carries multi-node, daily-history, and burn-rate analytics.
 type Details struct {
 	hubs        map[string]hubstore.Host
-	nodes       []hubstore.NodeSnapshot // the daily records behind History
-	HubID       string                  `json:"hubId,omitempty"`
-	GeneratedAt time.Time               `json:"generatedAt"`
-	Nodes       []NodeSummary           `json:"nodes"`
-	Daily       []DayPoint              `json:"daily"`
-	BurnRate    *BurnRate               `json:"burnRate,omitempty"`
-	OnlineNodes int                     `json:"onlineNodes"`
-	TotalNodes  int                     `json:"totalNodes"`
+	history     *historyTable
+	day         string        // local date used for Today and Month
+	HubID       string        `json:"hubId,omitempty"`
+	GeneratedAt time.Time     `json:"generatedAt"`
+	Nodes       []NodeSummary `json:"nodes"`
+	Daily       []DayPoint    `json:"daily"`
+	BurnRate    *BurnRate     `json:"burnRate,omitempty"`
+	OnlineNodes int           `json:"onlineNodes"`
+	TotalNodes  int           `json:"totalNodes"`
 }
 
 // BuildStatsFromHub aggregates per-node Hub snapshots into display Periods, Limits, and rich Details
 // using the caller's local timezone (now.Location()) for Today and Month boundaries.
 func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits hubstore.Limits, now time.Time) *Stats {
-	today := now.Format("2006-01-02")
-	monthPrefix := today[:len("2006-01-")]
+	// Callers collecting local usage can keep updating their own day maps.
+	nodes = slices.Clone(nodes)
+	for i := range nodes {
+		nodes[i].Days = maps.Clone(nodes[i].Days)
+	}
+	return buildStats(hubID, nodes, mergedLimits, now, nil)
+}
 
-	var periods Periods
-	dayMap := make(map[string]*DayPoint)
-	var nodeSummaries []NodeSummary
-
-	addPeriod := func(p *Period, tokens TokenBreakdown, cost float64, clients map[string]hubstore.Breakdown) {
-		p.TotalTokens += tokens.TotalWithoutReasoning()
-		p.CostUSD += cost
-		if len(clients) > 0 {
-			if p.ClientBreakdown == nil {
-				p.ClientBreakdown = &ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
-			}
-			for name, b := range clients {
-				bt := fromStoreTokens(b.Tokens)
-				p.Clients[name] += bt.TotalWithoutReasoning()
-				p.ClientCosts[name] += b.CostUSD
-			}
+func addPeriod(p *Period, tokens TokenBreakdown, cost float64, clients map[string]hubstore.Breakdown) {
+	p.TotalTokens += tokens.TotalWithoutReasoning()
+	p.CostUSD += cost
+	if len(clients) > 0 {
+		if p.ClientBreakdown == nil {
+			p.ClientBreakdown = &ClientBreakdown{Clients: map[string]int64{}, ClientCosts: map[string]float64{}}
+		}
+		for name, b := range clients {
+			bt := fromStoreTokens(b.Tokens)
+			p.Clients[name] += bt.TotalWithoutReasoning()
+			p.ClientCosts[name] += b.CostUSD
 		}
 	}
+}
 
-	sortedNodes := append([]hubstore.NodeSnapshot(nil), nodes...)
+func addDay(periods *Periods, ns *NodeSummary, today, date string, d hubstore.DailyUsage, dt TokenBreakdown) {
+	count := dt.TotalWithoutReasoning()
+	addPeriod(&periods.AllTime, dt, d.CostUSD, d.Clients)
+	ns.AllTimeTokens += count
+	ns.AllTimeCostUSD += d.CostUSD
+	if strings.HasPrefix(date, today[:len("2006-01-")]) {
+		addPeriod(&periods.Month, dt, d.CostUSD, d.Clients)
+		ns.MonthTokens += count
+		ns.MonthCostUSD += d.CostUSD
+	}
+	if date == today {
+		addPeriod(&periods.Today, dt, d.CostUSD, d.Clients)
+		ns.TodayTokens += count
+		ns.TodayCostUSD += d.CostUSD
+	}
+}
+
+func buildStats(hubID string, sortedNodes []hubstore.NodeSnapshot, mergedLimits hubstore.Limits, now time.Time, unchanged *Stats) *Stats {
+	today := now.Format("2006-01-02")
+
+	var periods Periods
+	var daily []DayPoint
+	var history *historyTable
+	if unchanged != nil && unchanged.Details.day == today {
+		periods, daily, history = unchanged.Periods, unchanged.Details.Daily, unchanged.Details.history
+	}
+	var dayIndex map[string]int
+	if history == nil {
+		size := 0
+		for _, n := range sortedNodes {
+			size = max(size, len(n.Days))
+		}
+		dayIndex = make(map[string]int, size)
+		daily = make([]DayPoint, 0, size)
+	}
+	nodeSummaries := make([]NodeSummary, 0, len(sortedNodes))
+
 	slices.SortFunc(sortedNodes, func(a, b hubstore.NodeSnapshot) int {
 		return strings.Compare(a.NodeID, b.NodeID)
 	})
 
-	for _, n := range sortedNodes {
+	for i, n := range sortedNodes {
 		name := n.NodeName
 		if name == "" {
 			name = n.NodeID
@@ -180,46 +218,42 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			}
 		}
 
+		if history != nil {
+			old := unchanged.Details.Nodes[i]
+			ns.TodayTokens, ns.TodayCostUSD = old.TodayTokens, old.TodayCostUSD
+			ns.MonthTokens, ns.MonthCostUSD = old.MonthTokens, old.MonthCostUSD
+			ns.AllTimeTokens, ns.AllTimeCostUSD = old.AllTimeTokens, old.AllTimeCostUSD
+			nodeSummaries = append(nodeSummaries, ns)
+			continue
+		}
 		for date, d := range n.Days {
 			dt := fromStoreTokens(d.Tokens)
-			noReason := dt.TotalWithoutReasoning()
+			addDay(&periods, &ns, today, date, d, dt)
 
-			addPeriod(&periods.AllTime, dt, d.CostUSD, d.Clients)
-			ns.AllTimeTokens += noReason
-			ns.AllTimeCostUSD += d.CostUSD
-
-			if strings.HasPrefix(date, monthPrefix) {
-				addPeriod(&periods.Month, dt, d.CostUSD, d.Clients)
-				ns.MonthTokens += noReason
-				ns.MonthCostUSD += d.CostUSD
-			}
-			if date == today {
-				addPeriod(&periods.Today, dt, d.CostUSD, d.Clients)
-				ns.TodayTokens += noReason
-				ns.TodayCostUSD += d.CostUSD
-			}
-
-			dp, ok := dayMap[date]
+			idx, ok := dayIndex[date]
 			if !ok {
-				dp = &DayPoint{Date: date}
-				dayMap[date] = dp
+				idx = len(daily)
+				dayIndex[date] = idx
+				daily = append(daily, DayPoint{Date: date})
 			}
+			dp := &daily[idx]
 			dp.Tokens = addTokenBreakdown(dp.Tokens, dt)
 			dp.CostUSD += d.CostUSD
 		}
 		nodeSummaries = append(nodeSummaries, ns)
 	}
 
-	daily := make([]DayPoint, 0, len(dayMap))
-	for _, dp := range dayMap {
-		daily = append(daily, *dp)
+	if history == nil {
+		slices.SortFunc(daily, func(a, b DayPoint) int { return strings.Compare(a.Date, b.Date) })
+		history = newHistory(sortedNodes, "", nil)
 	}
-	slices.SortFunc(daily, func(a, b DayPoint) int { return strings.Compare(a.Date, b.Date) })
 
 	stats := &Stats{
 		Periods: periods,
 		Limits:  FromStoreLimits(mergedLimits),
 		Details: &Details{
+			history:     history,
+			day:         today,
 			HubID:       hubID,
 			GeneratedAt: now.UTC(),
 			Nodes:       nodeSummaries,
@@ -227,12 +261,6 @@ func BuildStatsFromHub(hubID string, nodes []hubstore.NodeSnapshot, mergedLimits
 			TotalNodes:  len(nodeSummaries),
 		},
 	}
-	// The WebSocket receiver replaces whole days but reuses its map for later deltas.
-	// Keep this snapshot stable while the UI is reading an earlier generation.
-	for i := range sortedNodes {
-		sortedNodes[i].Days = maps.Clone(sortedNodes[i].Days)
-	}
-	stats.Details.nodes = sortedNodes
 	stats.Details.updateActivity(now)
 	return stats
 }
@@ -286,6 +314,9 @@ func (s *State) TouchHubNodes(update hubstore.StreamUpdate, now time.Time) bool 
 		return false
 	}
 	d := s.latest.Details
+	if d.day != now.Format(time.DateOnly) {
+		return false
+	}
 	idxByID := make(map[string]int, len(d.Nodes))
 	for i := range d.Nodes {
 		idxByID[d.Nodes[i].NodeID] = i
@@ -560,26 +591,45 @@ func (s *State) Touch() {
 // Changed receives after one or more Set calls; only the newest value matters.
 func (s *State) Changed() <-chan struct{} { return s.changed }
 
-// Publication is the desktop projection of the worker. Nodes hold the daily records
-// for the dashboard, but are never part of the public Stats JSON.
+// Publication sends the same compact table the desktop uses for filtering.
+// The worker's full per-node day maps never need to cross the pipe.
 type Publication struct {
 	Source          string
 	Latest, Initial *Stats
 	Pending         string
-	Nodes           []hubstore.NodeSnapshot
+	HistoryVersion  string
+	History         *History `json:",omitempty"`
 }
 
-func (s *State) Publish() Publication {
+// WidgetDaily supplies the sparkline. The dashboard gets every date from History.
+func (d *Details) WidgetDaily() []DayPoint {
+	return d.Daily[max(0, len(d.Daily)-12):]
+}
+
+func desktopStats(stats *Stats) *Stats {
+	if stats == nil || stats.Details == nil {
+		return stats
+	}
+	view, details := *stats, *stats.Details
+	details.Daily = details.WidgetDaily()
+	view.Details = &details
+	return &view
+}
+
+func (s *State) Publish(knownHistory string) Publication {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	p := Publication{Source: s.source, Latest: s.latest, Initial: s.initial, Pending: s.pending}
-	if d := p.details(); d != nil {
-		p.Nodes = d.nodes
+	s.mu.Unlock()
+	p.Latest, p.Initial = desktopStats(p.Latest), desktopStats(p.Initial)
+	d := p.details()
+	p.HistoryVersion = d.HistoryVersion()
+	if p.HistoryVersion != knownHistory {
+		p.History = d.History()
 	}
 	return p
 }
 
-// details is the part shown on the dashboard, whose daily records travel in Nodes.
+// details is the part shown on the dashboard.
 func (p *Publication) details() *Details {
 	if p.Latest != nil {
 		return p.Latest.Details
@@ -599,8 +649,9 @@ func (s *State) Receive(p *Publication, connection *Connection) {
 		s.notifyConnectionLocked()
 	}
 	if p != nil {
-		if d := p.details(); d != nil {
-			d.nodes = p.Nodes
+		if d := p.details(); d != nil && d.history == nil && p.History != nil {
+			table := p.History
+			d.history = &historyTable{version: p.HistoryVersion, get: func() *History { return table }}
 		}
 		s.source, s.latest, s.initial, s.pending = p.Source, p.Latest, p.Initial, p.Pending
 		s.notifyLocked()
