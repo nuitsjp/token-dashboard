@@ -99,7 +99,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	wg.Go(func() { hubwire.KeepAlive(ctx, conn, s.cfg.HeartbeatInterval) })
 	var peer *fleet.Link
 	if permissions.Devices {
-		peer = s.cfg.Fleet.Connect(false, permissions.Manage)
+		peer = s.cfg.Fleet.Connect(false, permissions.Read)
 		defer peer.Close()
 		wg.Go(func() { peer.Write(ctx, conn) })
 	}

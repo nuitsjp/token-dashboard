@@ -276,6 +276,28 @@ func (n NodeSnapshot) SeenAt() time.Time {
 	return n.LastSeenAt
 }
 
+// PeriodTotals keeps the connection diagram independent of daily history.
+type PeriodTotals struct {
+	Today int64 `json:"todayTokens"`
+	Month int64 `json:"monthTokens"`
+	All   int64 `json:"allTimeTokens"`
+}
+
+func (n NodeSnapshot) PeriodTotals(today string) PeriodTotals {
+	var t PeriodTotals
+	for date, day := range n.Days {
+		v := day.Tokens.totalWithoutReasoning()
+		t.All += v
+		if date[:7] == today[:7] {
+			t.Month += v
+		}
+		if date == today {
+			t.Today = v
+		}
+	}
+	return t
+}
+
 func (n NodeSnapshot) clone() NodeSnapshot {
 	out := NodeSnapshot{
 		Version: n.Version, DisplaySource: n.DisplaySource,

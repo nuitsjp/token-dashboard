@@ -956,9 +956,10 @@ func (w usageWorker) run(ctx context.Context, ready chan<- error) {
 					Invite: func(address string, display bool) (string, error) { return settings.Invite(service, address, display) },
 					Store:  store, Logger: logger,
 				})
-			} else {
-				manager.UpdateSelf(roles.NodeID, link.HubID, roles.NodeName, parent)
 			}
+			manager.UpdateSelf(roles.NodeID, link.HubID, roles.NodeName, parent, fleet.DeviceRoute{
+				Collector: roles.CollectorEnabled, Upload: roles.UpstreamEnabled, Display: roles.DisplayEnabled, Stream: roles.DisplayEnabled && source == "Hub",
+			}, store)
 			link.Fleet = manager
 
 			// 1. Built-in Hub WebSocket server (independent of display source).

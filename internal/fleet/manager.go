@@ -25,18 +25,19 @@ import (
 // Instance changes on every parent connection, so a reviewed target cannot
 // silently be replaced by a different session with the same configured ID.
 type Device struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Role            string `json:"role"`
-	Version         string `json:"version"`
-	Instance        string `json:"instance"`
-	Depth           int    `json:"depth"`
-	Supported       bool   `json:"supported"`
-	State           string `json:"state"`
-	NodeID          string `json:"nodeId,omitempty"`
-	HubID           string `json:"hubId,omitempty"`
-	ConfigSupported bool   `json:"configSupported,omitempty"`
-	ConfigKind      string `json:"configKind,omitempty"`
+	Route           *DeviceRoute `json:"route,omitempty"`
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	Role            string       `json:"role"`
+	Version         string       `json:"version"`
+	Instance        string       `json:"instance"`
+	Depth           int          `json:"depth"`
+	Supported       bool         `json:"supported"`
+	State           string       `json:"state"`
+	NodeID          string       `json:"nodeId,omitempty"`
+	HubID           string       `json:"hubId,omitempty"`
+	ConfigSupported bool         `json:"configSupported,omitempty"`
+	ConfigKind      string       `json:"configKind,omitempty"`
 }
 
 type Job struct {
@@ -48,9 +49,10 @@ type Job struct {
 }
 
 type inventory struct {
-	Root    string   `json:"root"`
-	Devices []Device `json:"devices"`
-	Job     *Job     `json:"job,omitempty"`
+	Totals  map[string]hubstore.PeriodTotals `json:"totals,omitempty"`
+	Root    string                           `json:"root"`
+	Devices []Device                         `json:"devices"`
+	Job     *Job                             `json:"job,omitempty"`
 }
 
 type Overview struct {
@@ -82,6 +84,9 @@ type Manager struct {
 	parent        *Link
 	children      map[*Link][]Device
 	known         map[string]Device
+	history       map[string]Device
+	totals        map[string]hubstore.PeriodTotals
+	stopDiagram   context.CancelFunc
 	pendingConfig map[string]*pendingConfig
 	upstream      inventory
 	job           *Job
@@ -112,42 +117,8 @@ func New(ctx context.Context, cfg Config) *Manager {
 	if !cfg.Parent && cfg.HubID != "" {
 		m.path = filepath.Join(cfg.Dir, "hub", "last-update.json")
 		m.restore()
-		if cfg.Store != nil {
-			m.rememberHistory(cfg.Store.ReadOnlySnapshot())
-		}
 	}
 	return m
-}
-
-// Include previously seen collectors without counting a Hub's own collector twice.
-func (m *Manager) rememberHistory(s hubstore.StreamSnapshot) {
-	for _, n := range s.Nodes {
-		skip := n.NodeID == m.cfg.NodeID
-		for _, id := range n.Via {
-			host := n.ViaHosts[id]
-			skip = skip || host.NodeID == n.NodeID
-			m.remember("hub:"+id, host.HubName, "Relay Hub")
-		}
-		if !skip {
-			m.remember("node:"+n.NodeID, n.NodeName, "Collector")
-		}
-	}
-}
-func (m *Manager) remember(id, name, role string) {
-	if _, ok := m.known[id]; ok || m.self.ID == id {
-		return
-	}
-	kind, raw, _ := strings.Cut(id, ":")
-	if name == "" {
-		name = raw
-	}
-	d := Device{ID: id, Name: name, Role: role, State: "offline"}
-	if kind == "hub" {
-		d.HubID = raw
-	} else if kind == "node" {
-		d.NodeID = raw
-	}
-	m.known[id] = d
 }
 
 func (m *Manager) connected() map[string]Device {
@@ -178,27 +149,42 @@ func sorted(devices map[string]Device) []Device {
 
 func (m *Manager) state() inventory {
 	if m.cfg.Parent {
-		return m.upstream
+		inv := m.upstream
+		if m.totals != nil && inv.Root != "" {
+			inv.Totals = m.totals
+		}
+		return inv
 	}
 	if m.path == "" {
 		return inventory{}
 	}
 	list := maps.Clone(m.known)
 	maps.Copy(list, m.connected())
+	for id, h := range m.history {
+		if d, ok := list[id]; !ok {
+			list[id] = h
+		} else if d.Route == nil {
+			d.Route = h.Route
+			list[id] = d
+		}
+	}
 	var job *Job
 	if m.job != nil {
 		copy := *m.job
 		copy.Devices = slices.Clone(copy.Devices)
 		job = &copy
 	}
-	return inventory{Root: m.self.ID, Devices: sorted(list), Job: job}
+	return inventory{Totals: m.totals, Root: m.self.ID, Devices: sorted(list), Job: job}
 }
 
 // The same computation runs at the reviewer and at the coordinating Hub.
 // Bind the confirmation to the version, origin and exact reviewed sessions.
 func preview(inv inventory, origin, version string) Overview {
 	out := Overview{LocalID: origin, Access: "admin", Version: version, Devices: slices.Clone(inv.Devices), Job: inv.Job}
-	for i, d := range out.Devices {
+	for i := range out.Devices {
+		// Diagram data is neither part of update confirmation nor persisted in the job.
+		out.Devices[i].Route = nil
+		d := out.Devices[i]
 		if d.State != "" {
 			continue
 		}
@@ -346,26 +332,25 @@ func (d *Device) identify(cfg Config) {
 }
 
 // UpdateSelf preserves live sessions when only local roles or names change.
-func (m *Manager) UpdateSelf(nodeID, hubID, name string, parent bool) {
+func (m *Manager) UpdateSelf(nodeID, hubID, name string, parent bool, route DeviceRoute, store *hubstore.Store) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cfg.NodeID == nodeID && m.cfg.HubID == hubID && m.cfg.Name == name && m.cfg.Parent == parent {
+	if m.cfg.NodeID == nodeID && m.cfg.HubID == hubID && m.cfg.Name == name && m.cfg.Parent == parent && m.self.Route != nil && *m.self.Route == route && store == m.cfg.Store {
 		return
 	}
-	m.cfg.NodeID, m.cfg.HubID, m.cfg.Name, m.cfg.Parent = nodeID, hubID, name, parent
+	m.cfg.NodeID, m.cfg.HubID, m.cfg.Name, m.cfg.Parent, m.cfg.Store = nodeID, hubID, name, parent, store
 	m.self.identify(m.cfg)
+	m.self.Route = &route
 	if !parent && hubID != "" {
 		if m.path == "" {
 			m.path = filepath.Join(m.cfg.Dir, "hub", "last-update.json")
 			m.restore()
-			if m.cfg.Store != nil {
-				m.rememberHistory(m.cfg.Store.ReadOnlySnapshot())
-			}
 		}
 	} else if m.path != "" {
 		m.path = ""
 		m.job = nil
 	}
+	m.watchDiagram()
 	if m.parent != nil {
 		m.parent.signal()
 	}

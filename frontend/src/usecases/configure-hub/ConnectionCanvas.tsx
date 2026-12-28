@@ -14,7 +14,6 @@ import { NetworkMap } from './NetworkMap';
 import { connectionGraph, type GraphNode, type TokenPeriod } from './connectionGraph';
 import { useSettingsDraft, type Draft } from './SettingsDraft';
 import flow from './ConnectionFlow.module.css';
-import { connectionPreview } from './connectionPreview';
 import styles from './ConnectionCanvas.module.css';
 
 function remoteBlockReason(node: GraphNode, status?: RemoteConfigStatus) {
@@ -64,21 +63,20 @@ function Canvas({ draft }: { draft: Draft }) {
   const fleetQuery = useRemoteConfigStatus(true);
   const { network, start, busy } = useDeviceUpdate();
   const { dirty } = useExit();
+  const view = network.data;
   const [period, setPeriod] = useState<TokenPeriod>('todayTokens');
-  const preview = import.meta.env.MODE === 'connection-preview' ? connectionPreview(draft, period) : undefined;
-  const view = preview?.view ?? network.data;
-  const data = preview ? preview.snapshot : !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
+  const data = !query.isError && query.data?.source === draft.saved.source ? query.data : undefined;
   const map = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<{ id: string; target?: string }>({ id: 'pc' });
   const client = useQueryClient();
-  const graph = preview?.graph ?? connectionGraph(draft, period, data, fleetQuery.data,
+  const graph = connectionGraph(draft, period, data, fleetQuery.data,
     id => client.getQueryData(remoteConfigDeviceKey(id)));
   const versions = nodeVersions(graph.nodes, view);
   const pc = graph.nodes.find(node => node.local)!;
   const active = graph.nodes.find(node => node.id === selected.id)
     ?? graph.nodes.find(node => selected.target && node.remote?.id === selected.target) ?? pc;
   const device = active.remote;
-  const remote = useRemoteConfig(device?.id, device?.instance, !preview && !active.local && !remoteBlockReason(active, fleetQuery.data));
+  const remote = useRemoteConfig(device?.id, device?.instance, !active.local && !remoteBlockReason(active, fleetQuery.data));
   const back = () => setSelected({ id: 'pc' });
   const header = <>
     <h2>Connection settings</h2>
@@ -100,21 +98,18 @@ function Canvas({ draft }: { draft: Draft }) {
             header={header}
             renderUpdate={(item, index) => <NodeUpdate name={item.title} device={versions[index]}
               busy={busy || dirty || network.isError || !!view?.job?.running}
-              start={(device, version) => !preview && start.mutate({ id: device.id, plan: device.plan, version })} />} />
+              start={(device, version) => start.mutate({ id: device.id, plan: device.plan, version })} />} />
         </div>
         {versions.map((device, index) => device.reason && <Alert key={graph.nodes[index].id}
           color={device.state === 'failed' ? 'red' : 'yellow'} title={graph.nodes[index].title}>{device.reason}</Alert>)}
         {start.error && <ErrorNotice error={start.error} />}
-        <ConnectionStatus draft={preview?.draft ?? draft} data={data} failed={query.isError} />
+        <ConnectionStatus draft={draft} data={data} failed={query.isError} />
       </div>
       <aside className={styles.inspector} aria-label={inspectorLabel}>
         <div className={styles.panelHeader}>
           <small>{panelSubtitle}</small><h3>{active.title}</h3>
         </div>
-        {preview?.settings[active.title] ? <>
-          {!active.local && <Button variant="light" onClick={back}>Back to this PC</Button>}
-          <fieldset disabled><NodeSettings view={preview.settings[active.title]} /></fieldset>
-        </> : active.local ? <NodeSettings view={draft.local} local={draft} />
+        {active.local ? <NodeSettings view={draft.local} local={draft} />
           : <RemoteInspector key={active.remote?.id ?? active.targetId ?? active.id}
             node={active} status={fleetQuery.data} query={remote} onBack={back} />}
       </aside>
