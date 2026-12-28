@@ -2,6 +2,8 @@
 
 適用条件と関与コンテナは [アーキテクチャの一覧](../architecture.md#patterns) を参照します。パターンからの逸脱は対象 UC ごとに本書へ記録します。図は主成功系列を役割名で示します。
 
+接続図の動作確認では `frontend/src/usecases/configure-hub/ConnectionCanvas.tsx` の `Canvas` で、`connection-preview` ビルド時のみ `connectionPreview.ts` の固定データ（`Connection`、`RemoteConfigView`、`Overview`）を使います。描画と個別更新の確認には通常の画面部品を使います。
+
 | 役割 | 責務 | 実装パス（段階4完了時に記入） |
 | --- | --- | --- |
 | ウィジェットの利用枠 | DISPLAY の Usage Limits で契約カードを表示する。Display.SetShown で[表示の選択](../usecases/設定を編集する/scenarios/ウィジェットの利用量表示を切り替える.md)を保存した後に GetWidget を再取得する。GetWidget は設定用の全枠と、非表示枠を除いて残量順に並べた描画用の契約を返す。右端の列と常駐ウィジェットは同じ描画用データを使う | `frontend/src/usecases/show-usage/UsageLimitSelect.tsx`、`frontend/src/usecases/show-usage/UsageLimitCards.tsx`、`internal/settings/service.go`、`internal/analytics/service.go`、`internal/display/limits.go` |

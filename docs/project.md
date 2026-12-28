@@ -144,6 +144,12 @@ WindowsでE2Eを実行するときは、モニターを点灯させ、実行中�
 
 開発時に Playwright CLI からウィンドウを操作する場合は、環境変数 `WAILS_WEBVIEW_DEBUG_PORT` にポート番号を指定して起動し、`playwright-cli attach --cdp=http://127.0.0.1:<ポート番号>` で接続します。この環境変数は本番ビルドでは無視します。WebView2は起動時に非表示でも初期化されるため、ウィンドウを開く前から接続して画像生成を確認できます。画面のクリック操作を確認する場合は、先にウィンドウを開きます。
 
+### 接続図を各端末から確認する
+
+環境構築後、`npm --prefix frontend run build -- --mode connection-preview`、`node scripts/build.mjs server`、`node scripts/mock-away-local.mjs --ui` の順に実行します。
+`http://127.0.0.1:34127/?pc=Home-Mini#/connection` を開き、`pc` を `ZRFG067961`、`ZRFG066335`、`ZRFG060827`、`HOME-MAIN` に替えて、同じ7台と6本の接続が表示されることを確認します。設定は閲覧のみで、個別更新は確認ダイアログまでです。
+Ctrl+C で終了します。通常の `npm --prefix frontend run build` で再ビルドすると固定データは含まれません。
+
 ### Localのサンプルで画面と離席消灯を確認する
 
 `node scripts/run.mjs generate`、`npm --prefix frontend run build`、`node scripts/build.mjs server` の順にビルドし、目的に応じて次のどちらかを起動します。
