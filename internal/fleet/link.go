@@ -280,7 +280,7 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			if !m.cfg.Parent {
 				offline := devices[i]
 				offline.State = "offline"
-				m.known[offline.ID] = offline
+				m.known[offline.installationID()] = offline
 			}
 		}
 		if reflect.DeepEqual(branch, devices) {

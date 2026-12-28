@@ -147,6 +147,15 @@ func sorted(devices map[string]Device) []Device {
 	return list
 }
 
+// The management address changes from node: to hub: when a desktop enables
+// its Hub. Keep only its last address for offline display.
+func (d Device) installationID() string {
+	if d.NodeID != "" {
+		return "node:" + d.NodeID
+	}
+	return d.ID
+}
+
 func (m *Manager) state() inventory {
 	if m.cfg.Parent {
 		inv := m.upstream
@@ -158,9 +167,15 @@ func (m *Manager) state() inventory {
 	if m.path == "" {
 		return inventory{}
 	}
-	list := maps.Clone(m.known)
+	list := make(map[string]Device, len(m.known)+1)
+	for _, d := range m.known {
+		list[d.ID] = d
+	}
 	maps.Copy(list, m.connected())
 	for id, h := range m.history {
+		if last, ok := m.known[h.installationID()]; ok && last.ID != id {
+			continue
+		}
 		if d, ok := list[id]; !ok {
 			list[id] = h
 		} else if d.Route == nil {

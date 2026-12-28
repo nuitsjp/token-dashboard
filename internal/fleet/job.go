@@ -67,7 +67,7 @@ func (m *Manager) restore() {
 		if d.ID != m.self.ID {
 			old := d
 			old.State = "offline"
-			m.known[d.ID] = old
+			m.known[d.installationID()] = old
 		}
 		if !job.Running {
 			continue
