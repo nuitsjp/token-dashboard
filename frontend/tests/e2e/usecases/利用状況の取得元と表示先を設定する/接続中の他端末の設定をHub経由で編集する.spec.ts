@@ -149,6 +149,10 @@ test('接続中の他端末の設定をHub経由で編集する', async ({ page 
       await expect(remotePanel.getByText('Set (env)', { exact: true })).toHaveCount(2);
       await expect(remotePanel.getByLabel('Hub ingest token')).toBeDisabled();
       await expect(remotePanel.getByLabel('Hub read token')).toBeDisabled();
+      const dot = (label: string) => map.getByRole('button', { name: label, exact: true }).locator('small')
+        .evaluate(element => { const { color, content } = getComputedStyle(element, '::before'); return { color, content }; });
+      expect(await dot('Edit home-ubuntu')).toEqual({ color: 'rgb(92, 225, 190)', content: '"●"' });
+      expect(await dot('Inspect Work-Laptop')).toEqual({ color: 'rgb(165, 175, 191)', content: '"○"' });
       await map.getByRole('button', { name: 'Inspect Work-Laptop' }).click();
       await expect(remotePanel.getByText('Offline', { exact: true })).toBeVisible();
       await expect(save).toHaveCount(0);
