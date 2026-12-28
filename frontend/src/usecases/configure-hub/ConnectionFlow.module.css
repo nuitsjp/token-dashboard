@@ -97,7 +97,7 @@
 }
 .node[data-kind=hub] { background: linear-gradient(140deg,#223852,#1b283c); border-color: #5784b8; }
 .node[data-kind=pc] { background: linear-gradient(140deg,#332e4c,#232336); border-color: #9681d6; }
-.node[data-status=offline] { background: #1c212b; border: 1px dashed #748096; color: #c7d0df; }
+.node[data-status=offline] { background: #14171d; border: 1px dashed #4a5262; color: #98a1b1; }
 .node:hover { border-color: #d1d9ef; }
 .inspect {
   display: flex;
@@ -162,7 +162,12 @@
 }
 .role[data-role=Hub] span { color: #97c7ff; }
 .role[data-role=Display] span { color: var(--lilac); }
-.node[data-status=offline] :is(.role span, .identity svg), .node[data-status=offline] small::before { color: #a5afbf; }
+.node[data-status=offline] .identity small, .node[data-status=offline] .identity small::before { color: #a5afbf; }
+.node[data-status=offline] .identity small::before { content: '○'; }
+.node[data-status=offline] .identity b { font-weight: 500; }
+.node[data-status=offline] .identity > svg:first-child { color: #737d8e; background: none; }
+.node[data-status=offline] .role span { color: inherit; background: none; }
+.node[data-status=offline] .version { color: inherit; }
 .role strong { font-weight: 650; font-size: 17px; }
 .legend { flex-wrap: wrap; gap: 8px 20px; color: #c2cad8; font-size: 13px; padding-block: 6px; }
 .legend span { gap: 6px; }
