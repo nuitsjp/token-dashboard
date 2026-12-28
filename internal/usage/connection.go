@@ -2,7 +2,6 @@ package usage
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"token-monitor-turzx/internal/hubstore"
@@ -141,16 +140,8 @@ func (s *State) SetLocalSnapshot(snapshot hubstore.StreamSnapshot) {
 			NodeID: n.NodeID, NodeName: n.NodeName, Via: n.Via, version: n.Version, displaySource: n.DisplaySource,
 			LastSeenAt: n.SeenAt(),
 		}
-		for date, day := range n.Days {
-			tokens := fromStoreTokens(day.Tokens).TotalWithoutReasoning()
-			summary.AllTimeTokens += tokens
-			if strings.HasPrefix(date, today[:len("2006-01-")]) {
-				summary.MonthTokens += tokens
-			}
-			if date == today {
-				summary.TodayTokens = tokens
-			}
-		}
+		totals := n.PeriodTotals(today)
+		summary.TodayTokens, summary.MonthTokens, summary.AllTimeTokens = totals.Today, totals.Month, totals.All
 		d.Nodes = append(d.Nodes, summary)
 	}
 	d.updateActivity(now)

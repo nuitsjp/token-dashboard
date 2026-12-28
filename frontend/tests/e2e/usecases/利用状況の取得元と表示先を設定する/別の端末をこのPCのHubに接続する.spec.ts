@@ -109,7 +109,9 @@ test('選択した IP に別の端末から接続し、保存前に権限を確�
       const upstream = page.locator('[data-kind="hub"]');
       await expect(upstream).toContainText('Home-Mini');
       await expect(upstream.getByText(version, { exact: true })).toBeVisible();
-      await expect(upstream).not.toContainText('Collector');
+      await expect(upstream).toContainText('Collector');
+      // Enabling this PC's Hub must not leave its former Collector card behind.
+      await expect(page.getByRole('group', { name: 'Device network' }).locator('[data-kind]')).toHaveCount(2);
       await expect(page.locator('body')).not.toContainText(send);
       await expect(page.locator('body')).not.toContainText(read);
       await page.getByText('Upstream Hub', { exact: true }).click();

@@ -3,42 +3,13 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import WebSocket from 'ws';
+import { ingest, read, pushUsage, wailsCall } from '../../support/connection';
 import { localHome } from '../../support/local';
 import { startServer } from '../../support/server';
 
 const root = resolve(import.meta.dirname, '../../../../..');
 const windows = process.platform === 'win32';
 const agentBin = join(root, 'bin', 'token-dashboard-agent' + (windows ? '.exe' : ''));
-
-const ingest = 'remote-cfg-e2e-ingest';
-const read = 'remote-cfg-e2e-read';
-
-async function wailsCall<T>(baseUrl: string, methodName: string, args: unknown[] = []): Promise<T> {
-  const res = await fetch(baseUrl + '/wails/runtime', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-wails-client-id': 'e2e-seed' },
-    body: JSON.stringify({ object: 0, method: 0, args: { 'call-id': crypto.randomUUID(), methodName, args } }),
-  });
-  if (!res.ok) throw new Error(`${methodName} failed: ${res.status} ${await res.text()}`);
-  return res.json() as Promise<T>;
-}
-
-async function pushUsage(hubUrl: string, nodes: unknown[]) {
-  await new Promise<void>((accept, reject) => {
-    const ws = new WebSocket(hubUrl + '/api/v1/ws', { headers: { 'X-Ingest-Authorization': 'Bearer ' + ingest } });
-    ws.on('error', reject);
-    ws.on('message', raw => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.type === 'session.ready') {
-        ws.send(JSON.stringify({ type: 'usage.push', id: 'seed-1', payload: { nodes } }));
-      } else if (msg.type === 'usage.result' && msg.id === 'seed-1') {
-        ws.close();
-        accept();
-      }
-    });
-  });
-}
 
 function stopProc(child: ChildProcess | undefined) {
   if (!child || child.killed) return;

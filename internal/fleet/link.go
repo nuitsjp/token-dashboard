@@ -40,15 +40,16 @@ type packet struct {
 type Link struct {
 	m       *Manager
 	parent  bool
+	read    bool
 	closed  bool
 	changed chan struct{}
 	out     chan packet
 }
 
-func (m *Manager) Connect(parent, _ bool) *Link {
+func (m *Manager) Connect(parent, read bool) *Link {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l := &Link{m: m, parent: parent, changed: make(chan struct{}, 1), out: make(chan packet, 32)}
+	l := &Link{m: m, parent: parent, read: read, changed: make(chan struct{}, 1), out: make(chan packet, 32)}
 	if parent {
 		m.parent = l
 		m.self.Instance = rand.Text()
@@ -133,7 +134,11 @@ func (l *Link) snapshot() packet {
 	if l.parent {
 		return packet{kind: devicesType, payload: sorted(m.connected())}
 	}
-	return packet{kind: stateType, payload: m.state()}
+	inv := m.state()
+	if !l.read {
+		inv.Totals = nil
+	}
+	return packet{kind: stateType, payload: inv}
 }
 
 // The connection's sole reader dispatches packets to Handle. Writes happen
@@ -268,14 +273,17 @@ func (l *Link) Handle(msg hubwire.Message) bool {
 			return true
 		}
 		for i := range devices {
+			if devices[i].Depth == 0 && devices[i].Route != nil {
+				devices[i].Route.Parent = m.self.ID
+			}
 			devices[i].Depth++
 			if !m.cfg.Parent {
 				offline := devices[i]
 				offline.State = "offline"
-				m.known[offline.ID] = offline
+				m.known[offline.installationID()] = offline
 			}
 		}
-		if slices.Equal(branch, devices) {
+		if reflect.DeepEqual(branch, devices) {
 			return true
 		}
 		m.children[l] = devices

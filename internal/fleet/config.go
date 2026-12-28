@@ -8,6 +8,7 @@ import (
 
 	"token-monitor-turzx/internal/fault"
 	"token-monitor-turzx/internal/hubinvite"
+	"token-monitor-turzx/internal/hubstore"
 )
 
 const (
@@ -18,21 +19,25 @@ const (
 // RemoteConfigStatus describes whether remote configuration is available and
 // which devices in the connected Hub tree can be inspected or edited.
 type RemoteConfigStatus struct {
-	Access  string         `json:"access"`
-	LocalID string         `json:"localId"`
-	Devices []RemoteDevice `json:"devices"`
+	Root    string                           `json:"root,omitempty"`
+	Totals  map[string]hubstore.PeriodTotals `json:"totals,omitempty"`
+	Access  string                           `json:"access"`
+	LocalID string                           `json:"localId"`
+	Devices []RemoteDevice                   `json:"devices"`
 }
 
 // RemoteDevice identifies one device in the Hub tree and its remote config state.
 // State is one of: "ready", "offline", "unsupported", "conflict".
 type RemoteDevice struct {
-	ID       string `json:"id"`
-	NodeID   string `json:"nodeId,omitempty"`
-	HubID    string `json:"hubId,omitempty"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Instance string `json:"instance,omitempty"`
-	State    string `json:"state"`
+	Route    *DeviceRoute `json:"route,omitempty"`
+	Version  string       `json:"version,omitempty"`
+	ID       string       `json:"id"`
+	NodeID   string       `json:"nodeId,omitempty"`
+	HubID    string       `json:"hubId,omitempty"`
+	Name     string       `json:"name"`
+	Kind     string       `json:"kind"`
+	Instance string       `json:"instance,omitempty"`
+	State    string       `json:"state"`
 }
 
 // RemoteConfigView carries non-secret settings fetched from a remote device.
@@ -169,6 +174,8 @@ func (m *Manager) remoteConfigStatus() RemoteConfigStatus {
 		}
 		devices = append(devices, RemoteDevice{
 			ID:       d.ID,
+			Route:    d.Route,
+			Version:  d.Version,
 			NodeID:   d.NodeID,
 			HubID:    d.HubID,
 			Name:     d.Name,
@@ -177,7 +184,7 @@ func (m *Manager) remoteConfigStatus() RemoteConfigStatus {
 			State:    state,
 		})
 	}
-	return RemoteConfigStatus{Access: "admin", LocalID: m.self.ID, Devices: devices}
+	return RemoteConfigStatus{Root: inv.Root, Totals: inv.Totals, Access: "admin", LocalID: m.self.ID, Devices: devices}
 }
 
 func (m *Manager) requestConfig(ctx context.Context, kind string, req configRequest) (RemoteConfigView, error) {

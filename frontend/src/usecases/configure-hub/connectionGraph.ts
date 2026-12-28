@@ -48,6 +48,10 @@ export function connectionGraph(
   fleetStatus?: RemoteConfigStatus,
   configuration?: (id: string) => RemoteConfigView | undefined,
 ) {
+  if (fleetStatus?.root && fleetStatus.devices?.some(d => d.id === fleetStatus.root) &&
+      fleetStatus.devices.some(d => d.id === fleetStatus.localId && d.route)) {
+    return sharedGraph(fleetStatus, period, data);
+  }
   const { hubEnabled: host, collectorEnabled: collect, upstreamEnabled: send, displayEnabled: display } = draft.local;
   const stream = display && draft.saved.source === 'Hub';
   const remote = stream && data?.source === 'Hub' ? data : undefined;
@@ -216,6 +220,28 @@ export function connectionGraph(
     });
   }
 
+  // The two Hubs' branches grow away from their shared link.
+  const pcOnRight = upstream && (stream || !!upstream.children);
+  const first = pcOnRight && upstream ? upstream : pc;
+  const second = pcOnRight ? pc : upstream;
+  const layout = placeNodes(first, second, routes);
+  const { nodes } = layout;
+  let height = layout.height;
+  // A sender may have no usage history or subscription. Fleet reports identity
+  // but no parent, so do not invent a route for these devices.
+  for (const device of fleetDevices) {
+    if (matched.has(device.id) || device.state === 'offline') continue;
+    const item = node(device.id, device.name || device.id, undefined, device.id);
+    if (device.hubId) item.roles.Hub = null;
+    decorate(item);
+    item.y = height + 18;
+    height = item.y + cardHeight(item);
+    nodes.push(item);
+  }
+  return { ...layout, edges, upstreamName, height };
+}
+
+function placeNodes(first: GraphNode, second: GraphNode | undefined, routes: Map<GraphNode, Edge>) {
   // Assign adjacent, non-overlapping vertical bands to sibling subtrees.
   const nodes: GraphNode[] = [];
   let left = 0;
@@ -238,27 +264,71 @@ export function connectionGraph(
     nodes.push(item);
     return height;
   }
-  // The two Hubs' branches grow away from their shared link.
-  const pcOnRight = upstream && (stream || !!upstream.children);
-  const first = pcOnRight && upstream ? upstream : pc;
-  const second = pcOnRight ? pc : upstream;
   const firstHeight = place(first, 0, -1, 0);
   const secondHeight = second ? place(second, 1, 1, 0) : 0;
-  let height = Math.max(firstHeight, secondHeight);
+  const height = Math.max(firstHeight, secondHeight);
   for (const item of nodes) {
     item.y += (height - (item.x > 0 ? secondHeight : firstHeight)) / 2;
     item.x -= left * column;
   }
-  // A sender may have no usage history or subscription. Fleet reports identity
-  // but no parent, so do not invent a route for these devices.
-  for (const device of fleetDevices) {
-    if (matched.has(device.id) || device.state === 'offline') continue;
-    const item = node(device.id, device.name || device.id, undefined, device.id);
-    if (device.hubId) item.roles.Hub = null;
-    decorate(item);
-    item.y = height + 18;
-    height = item.y + cardHeight(item);
-    nodes.push(item);
+  return { nodes, width: (right - left) * column + cardWidth, height };
+}
+
+// The coordinator's device IDs stay fixed when the viewer changes. Never use
+// a card's position or display name to address a settings or update request.
+function sharedGraph(fleet: RemoteConfigStatus, period: TokenPeriod, data?: Connection) {
+  const cards = new Map<string, GraphNode>();
+  const routes = new Map<GraphNode, Edge>();
+  const devices = [...fleet.devices ?? []].sort((a, b) => a.id.localeCompare(b.id, 'en'));
+  for (const device of devices) {
+    const local = device.id === fleet.localId;
+    const card = node(local ? 'pc' : device.id, device.name || device.id,
+      local ? 'pc' : device.state === 'ready' ? 'remote' : undefined, device.id);
+    card.local = local;
+    if (!local) card.remote = device;
+    card.status = device.state === 'offline' ? 'offline' : 'online';
+    card.version = device.version;
+    if (device.hubId) card.roles.Hub = fleet.totals?.[device.id]?.[period] ?? null;
+    if (device.route?.collector) {
+      card.roles.Collector = fleet.totals?.['node:' + device.nodeId]?.[period] ?? null;
+    }
+    if (local && !fleet.totals) {
+      const own = data?.localDevices?.find(d => d.nodeId === device.nodeId);
+      if (device.route?.collector) card.roles.Collector = own?.[period] ?? null;
+      if (device.hubId) {
+        const key = { todayTokens: 'localTodayTokens', monthTokens: 'localMonthTokens', allTimeTokens: 'localAllTimeTokens' } as const;
+        card.roles.Hub = data?.[key[period]] ?? (data?.source === 'Local' ? data[period] : null);
+      }
+    }
+    cards.set(device.id, card);
   }
-  return { nodes, edges, upstreamName, width: (right - left) * column + cardWidth, height };
+  const root = cards.get(fleet.root!)!;
+  for (const device of devices) {
+    const card = cards.get(device.id)!;
+    const route = device.route;
+    if (!route) continue;
+    const parent = route.parent && cards.get(route.parent);
+    const online = card.status === 'online';
+    if (route.display) {
+      card.roles.Display = route.stream
+        ? online && parent ? parent.roles.Hub ?? null : null
+        : card.roles.Hub ?? card.roles.Collector ?? null;
+    }
+    if (!parent || card === root) continue;
+    (parent.children ??= []).push(card);
+    routes.set(card, { child: card, parent, offset: 0,
+      upload: route.upload ? card.local ? data?.sendOK ?? null : online ? true : null : undefined,
+      stream: route.stream ? card.local ? data?.readOK ?? null : online ? true : null : undefined });
+  }
+  const layout = placeNodes(root, undefined, routes);
+  const placed = new Set(layout.nodes);
+  for (const item of cards.values()) {
+    if (placed.has(item)) continue;
+    item.y = layout.height + 18;
+    layout.height = item.y + cardHeight(item);
+    layout.nodes.push(item);
+  }
+  const edges = Array.from(routes.values()).filter(e => placed.has(e.child) &&
+    (e.upload !== undefined || e.stream !== undefined));
+  return { ...layout, edges, upstreamName: data?.upstream?.nodeName ?? '' };
 }

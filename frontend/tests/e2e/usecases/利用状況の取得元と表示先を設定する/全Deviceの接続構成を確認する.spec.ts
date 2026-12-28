@@ -2,12 +2,13 @@ import { expect, test } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ingest, read, pushUsage, wailsCall } from '../../support/connection';
 import { startHub } from '../../support/hub';
 import { localHome } from '../../support/local';
 import { startServer } from '../../support/server';
 
 test('全Deviceの接続構成を確認する', async ({ page, context }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(100_000);
   const dataDir = mkdtempSync(join(tmpdir(), 'td-network-'));
   const { home, env } = localHome();
   const hub = await startHub();
@@ -117,6 +118,59 @@ test('全Deviceの接続構成を確認する', async ({ page, context }) => {
         expect(await zoom.innerText()).toBe(scale);
         await panel.getByRole('button', { name: 'Back to this PC' }).click();
         await expect(display).toBeChecked();
+      }
+    });
+    await test.step('手順7', async () => {
+      const servers: Awaited<ReturnType<typeof startServer>>[] = [];
+      const top = 'http://127.0.0.1:34551';
+      const relay = 'http://127.0.0.1:34552';
+      async function connect(name: string, port: number, parent = '', listen = '') {
+        const app = await startServer(join(dataDir, name), port, env);
+        servers.push(app);
+        const { roles } = await wailsCall<{ roles: { nodeId: string; hubId: string } }>(
+          app.url, 'token-monitor-turzx/internal/settings.Service.Get');
+        await wailsCall(app.url, 'token-monitor-turzx/internal/settings.Service.Save', [{
+          source: parent ? 'Hub' : 'Local', url: parent, token: parent ? read : '', limitStyle: 'gauges',
+          roles: { ...roles, nodeName: name, collectorEnabled: true, collectLimits: false,
+            hubEnabled: !!listen, hubListen: listen || '127.0.0.1:17321',
+            hubIngestToken: listen ? ingest : '', hubReadToken: listen ? read : '',
+            upstreamEnabled: !!parent, upstreamUrl: parent, upstreamToken: parent ? ingest : '', displayEnabled: true },
+        }]);
+        return { name, url: app.url, nodeId: roles.nodeId };
+      }
+      const viewer = await context.newPage();
+      try {
+        const root = await connect('Top', 34541, '', new URL(top).host);
+        const middle = await connect('Relay', 34542, top, new URL(relay).host);
+        const left = await connect('Left', 34543, relay);
+        const right = await connect('Right', 34544, top);
+        for (const [device, parent, input] of [[left, relay, 100], [right, top, 200]] as const) {
+          await pushUsage(parent, [{ schemaVersion: 1, nodeId: device.nodeId, nodeName: device.name,
+            displaySource: 'parent', updatedAt: new Date().toISOString(), days: { [today]: { tokens: { input } } } }]);
+        }
+        const network = viewer.getByRole('group', { name: 'Device network' });
+        const positions = () => network.locator('[data-kind]').evaluateAll(nodes =>
+          nodes.map(n => [n.querySelector('b')?.textContent, n.getAttribute('style')]));
+        let reference;
+        for (const device of [root, middle, left, right]) {
+          await viewer.goto(device.url + '/#/connection');
+          await expect(network.locator('[data-kind]')).toHaveCount(4);
+          await expect(network.locator('[data-kind="pc"] b')).toHaveText(device.name);
+          await expect(viewer.locator('aside h3')).toHaveText(device.name);
+          await expect(network.locator('path[marker-start][marker-end]')).toHaveCount(3);
+          await expect(network.locator('[data-role="Hub"] strong')).toHaveText(['100', '300']);
+          await expect(network.locator('[data-role="Display"] strong')).toHaveText(['100', '300', '300', '300']);
+          reference ??= await positions();
+          expect(await positions()).toEqual(reference);
+          if (device === left || device === right) {
+            const other = device === left ? right : left;
+            await network.getByRole('button', { name: 'Edit ' + other.name, exact: true }).click();
+            await expect(viewer.getByLabel('Node name', { exact: true })).toHaveValue(other.name);
+          }
+        }
+      } finally {
+        await viewer.close();
+        await Promise.all(servers.map(app => app.stop()));
       }
     });
     await test.step('受け入れ条件', async () => {

@@ -309,7 +309,7 @@ func runRoles(ctx context.Context, path string, cfg agentconfig.Config, logger *
 		}
 		store.SetHubID(hubID)
 		store.SetHost(hubstore.Host{Version: buildVersion, NodeID: cfg.NodeID, NodeName: cfg.NodeName, HubName: cfg.HubName(), CollectorEnabled: cfg.Collector.Enabled})
-		manager.UpdateSelf(cfg.NodeID, hubID, cfg.NodeName, cfg.Upstream.Enabled)
+		manager.UpdateSelf(cfg.NodeID, hubID, cfg.NodeName, cfg.Upstream.Enabled, fleet.DeviceRoute{Collector: cfg.Collector.Enabled, Upload: cfg.Upstream.Enabled}, store)
 		if cfg.Collector.Enabled && col.cancel == nil || cfg.Collector.Enabled != prev.Collector.Enabled || cfg.Collector.ShouldCollectLimits() != prev.Collector.ShouldCollectLimits() || cfg.NodeName != prev.NodeName {
 			if err := col.start(ctx, cfg); err != nil {
 				if initial {
