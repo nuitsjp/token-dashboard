@@ -1,4 +1,4 @@
-Tool and AI vendor icons on the Dashboard: Lobe Icons (https://github.com/lobehub/lobe-icons)
+Tool and AI vendor icons on the Dashboard and the widget: Lobe Icons (https://github.com/lobehub/lobe-icons)
 The logos are trademarks of their respective owners and only identify each tool.
 
 MIT License

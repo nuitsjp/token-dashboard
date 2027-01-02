@@ -68,6 +68,15 @@ export function normalizeWidgetView(value: unknown): WidgetView {
   return value === 'usage' || value === 'devices' ? value : 'limits';
 }
 
+const toolIcons = import.meta.glob<string>('../analyze-usage/icons/*.svg', { eager: true, import: 'default' });
+
+// The first word of the provider is the tool, as in "Grok Bot". A provider without
+// an icon shows only its name. The native widget follows the same rule in svg.go.
+function ToolIcon({ provider, size }: { provider: string; size: number }) {
+  const icon = toolIcons[`../analyze-usage/icons/${provider.toLowerCase().split(' ')[0]}.svg`];
+  return icon ? <img className={styles.toolIcon} src={icon} width={size} height={size} alt="" /> : null;
+}
+
 function limitTone(tone: string) {
   return tone === 'danger' ? styles.limitCritical : tone === 'warning' ? styles.limitWarn : styles.limitGood;
 }
@@ -168,8 +177,8 @@ function UsageView({ analytics }: { analytics?: AnalyticsView }) {
           </div>
           <Sparkline values={dailyTokens} />
         </div>
-        {lowest && <div className={styles.worstLimit}>
-          <span className={styles.truncate} title={lowest.label}>{plan?.provider} {lowest.label}</span>
+        {plan && lowest && <div className={styles.worstLimit}>
+          <span className={styles.truncate} title={lowest.label}><ToolIcon provider={plan.provider} size={16} />{plan.provider} {lowest.label}</span>
           <span>{lowest.percentText}</span>
           <div className={styles.worstLimitBar} aria-hidden="true"><span className={limitTone(lowest.tone)} style={{ width: `${lowest.remainingPercent}%` }} /></div>
         </div>}
@@ -204,6 +213,7 @@ function ProviderCard({ plan }: { plan: ThemeContract }) {
   return (
     <article className={styles.providerCard}>
       <header className={styles.providerHeading}>
+        <ToolIcon provider={plan.provider} size={22} />
         <span className={styles.providerName} title={plan.provider}>{plan.provider}</span>
         {plan.plan && <span className={styles.providerPlan} title={plan.plan}>{plan.plan.replaceAll('_', ' ')}</span>}
       </header>

@@ -220,6 +220,7 @@ var (
 // When disabled, no window, OS thread, or WebView2 exists.
 type Manager struct {
 	renderer Renderer
+	icons    Icons
 	cb       Callbacks
 
 	mu            sync.Mutex
@@ -242,8 +243,8 @@ type Manager struct {
 	shown      int        // visible height while the window grows or shrinks; 0 otherwise
 }
 
-func New(renderer Renderer, cb Callbacks) *Manager {
-	return &Manager{renderer: renderer, cb: cb, dirtyFrame: true}
+func New(renderer Renderer, icons Icons, cb Callbacks) *Manager {
+	return &Manager{renderer: renderer, icons: icons, cb: cb, dirtyFrame: true}
 }
 
 // Sync applies updated widget configuration (open, close, pin, view, hint).
@@ -897,6 +898,7 @@ func (m *Manager) paint(hwnd uintptr) {
 			ScrollY:        scrollY,
 			HoverID:        hoverID,
 			Opening:        opening,
+			Icons:          m.icons,
 			Data:           data,
 		}, dpi)
 		ok := m.prepareBitmap(layout, physW, physH)

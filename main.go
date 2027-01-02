@@ -57,6 +57,11 @@ var configJSON []byte
 //go:embed themes/gauges/* themes/bars/* themes/services/*/*
 var embeddedThemes embed.FS
 
+// The widget shows the same tool icons as the Dashboard.
+//
+//go:embed frontend/src/usecases/analyze-usage/icons/*.svg
+var toolIcons embed.FS
+
 // Fixed at build time through -ldflags -X (see scripts/build.mjs): the release CI sets
 // the version from the tag, and the desktop E2E also sets a local update source.
 // An empty value keeps the one in build/app.json.
@@ -444,7 +449,11 @@ func run() error {
 		}
 	}
 	if !serverMode {
-		nativeWidget = nativewidget.New(renderer, nativewidget.Callbacks{
+		icons, err := nativewidget.LoadIcons(toolIcons, "frontend/src/usecases/analyze-usage/icons/*.svg")
+		if err != nil {
+			return err
+		}
+		nativeWidget = nativewidget.New(renderer, icons, nativewidget.Callbacks{
 			FetchData: analyticsService.GetWidget,
 			OnMain:    application.InvokeSync,
 			OpenDashboard: func() {
