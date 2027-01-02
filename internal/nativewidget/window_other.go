@@ -34,10 +34,10 @@ type Callbacks struct {
 
 type Manager struct{}
 
-func New(Renderer, Callbacks) *Manager { return &Manager{} }
-func (*Manager) Sync(Config)           {}
-func (*Manager) Refresh()              {}
-func (*Manager) Close()                {}
+func New(Renderer, Icons, Callbacks) *Manager { return &Manager{} }
+func (*Manager) Sync(Config)                  {}
+func (*Manager) Refresh()                     {}
+func (*Manager) Close()                       {}
 
 func (*Manager) Expand(uintptr, func()) bool { return false }
 func (*Manager) Collapse(func())             {}

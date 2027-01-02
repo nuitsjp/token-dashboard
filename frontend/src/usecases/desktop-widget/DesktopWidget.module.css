@@ -164,6 +164,7 @@
   font-size: 11px;
   align-content: center;
 }
+.worstLimit .toolIcon { vertical-align: -3px; margin-right: 9px; }
 .worstLimitBar, .limitBar { height: 4px; overflow: hidden; border-radius: 2px; background: var(--dashboard-track); }
 .worstLimitBar { grid-column: 1 / -1; color: var(--accent); }
 .worstLimitBar span, .limitBar span { display: block; height: 100%; border-radius: 2px; background: currentColor; }
@@ -224,6 +225,8 @@
   margin-bottom: 4px;
   line-height: 18px;
 }
+/* Taller than the line, but within the padding, so plans keep their height. */
+.providerHeading .toolIcon { flex: none; margin-block: -2px; }
 .providerName { font-size: 13px; font-weight: 600; }
 .providerPlan { max-width: 50%; color: var(--dashboard-blue); font-size: 11px; }
 .allowances { display: grid; gap: 11px; }

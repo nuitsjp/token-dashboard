@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"io/fs"
 	"math"
+	"path"
 	"strings"
 
 	"token-monitor-turzx/internal/analytics"
@@ -69,7 +71,47 @@ type State struct {
 	ScrollY        int
 	HoverID        string
 	Opening        bool // the main window is about to grow out of the widget
+	Icons          Icons
 	Data           analytics.WidgetView
+}
+
+// Icons holds the tool icons as SVG symbols, so that a frame parses each one
+// only once, however many plans show it.
+type Icons struct {
+	symbols string
+	tools   map[string]bool
+}
+
+// LoadIcons reads the SVG files that match pattern. Each is named after its tool.
+func LoadIcons(files fs.FS, pattern string) (Icons, error) {
+	names, err := fs.Glob(files, pattern)
+	if err != nil {
+		return Icons{}, err
+	}
+	icons := Icons{tools: map[string]bool{}}
+	for _, name := range names {
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			return Icons{}, err
+		}
+		tool := strings.TrimSuffix(path.Base(name), ".svg")
+		body := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(data)), "<svg"), "</svg>")
+		icons.symbols += `<symbol id="tool-` + tool + `"` + body + `</symbol>`
+		icons.tools[tool] = true
+	}
+	return icons, nil
+}
+
+// draw returns the width to leave for the icon and its gap, or 0 for a provider
+// without an icon. The first word is the tool, as in "Grok Bot". The page
+// follows the same rule in DesktopWidget.tsx.
+func (i Icons) draw(b *bytes.Buffer, provider string, x, y, size int) int {
+	tool, _, _ := strings.Cut(strings.ToLower(provider), " ")
+	if !i.tools[tool] {
+		return 0
+	}
+	fmt.Fprintf(b, `<use href="#tool-%s" x="%d" y="%d" width="%d" height="%d"/>`, tool, x, y, size, size)
+	return size + 9
 }
 
 // Layout is the rendered SVG document along with scroll limits and hit regions.
@@ -109,10 +151,10 @@ func Build(s State, dpi int) Layout {
 	view := NormalizeView(s.View)
 
 	var b bytes.Buffer
-	b.Grow(8192)
+	b.Grow(8192 + len(s.Icons.symbols))
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">`, s.Width, s.Height, w, h)
-	fmt.Fprintf(&b, `<defs><clipPath id="bodyClip"><rect x="0" y="%d" width="%d" height="%d"/></clipPath></defs>`,
-		headerHeight, w, h-headerHeight-footerHeight)
+	fmt.Fprintf(&b, `<defs><clipPath id="bodyClip"><rect x="0" y="%d" width="%d" height="%d"/></clipPath>%s</defs>`,
+		headerHeight, w, h-headerHeight-footerHeight, s.Icons.symbols)
 
 	// Windows rounds the corners and draws the border. The picture fills them,
 	// because they are square while the main window grows or shrinks.
@@ -149,12 +191,12 @@ func Build(s State, dpi int) Layout {
 	} else {
 		switch view {
 		case "usage":
-			maxScroll, scrollY = drawUsageView(&b, padX, bodyTop, bodyW, bodyH, scrollY, s.Data)
+			maxScroll, scrollY = drawUsageView(&b, padX, bodyTop, bodyW, bodyH, scrollY, s.Icons, s.Data)
 		case "devices":
 			maxScroll, scrollY = drawDevicesView(&b, padX, bodyTop, bodyW, bodyH, scrollY, s.Data)
 		default:
 			var moreRect Rect
-			maxScroll, scrollY, moreMode, moreRect = drawLimitsView(&b, w, padX, bodyTop, bodyW, bodyH, scrollY, s.HoverID == "more", s.Data)
+			maxScroll, scrollY, moreMode, moreRect = drawLimitsView(&b, w, padX, bodyTop, bodyW, bodyH, scrollY, s.HoverID == "more", s.Icons, s.Data)
 			if moreMode != "" {
 				hits = append(hits, HitTarget{ID: "more", Rect: moreRect})
 			}
@@ -318,7 +360,7 @@ func drawEmpty(b *bytes.Buffer, w, bodyTop, bodyH int, msg string) {
 	fmt.Fprintf(b, `<text x="%d" y="%d" text-anchor="middle" font-family="Segoe UI" font-size="12" fill="%s">%s</text>`, w/2, cy+12, colSub, esc(msg))
 }
 
-func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int, hoverMore bool, data analytics.WidgetView) (maxScroll, clampedScroll int, moreMode string, moreRect Rect) {
+func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int, hoverMore bool, icons Icons, data analytics.WidgetView) (maxScroll, clampedScroll int, moreMode string, moreRect Rect) {
 	plans := data.Plans
 	if len(plans) == 0 {
 		message := "No usage limits reported"
@@ -375,18 +417,14 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 		if i > 0 {
 			fmt.Fprintf(b, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="1"/>`, padX, y, padX+bodyW, y, colEdge)
 		}
-		hy := y + 23
-		provName := truncateChars(plan.Provider, 18)
-		fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="13" font-weight="600" fill="%s">%s</text>`,
-			padX, hy, colInk, esc(provName))
+		nameX := padX + icons.draw(b, plan.Provider, padX, y+8, 22)
+		fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="13" font-weight="600" fill="%s">%s`,
+			nameX, y+23, colInk, esc(truncateChars(plan.Provider, 18)))
 		if plan.Plan != "" {
-			planText := truncateChars(strings.ReplaceAll(plan.Plan, "_", " "), 18)
-			px := padX + int(float64(len(provName))*7.5) + 10
-			if px < padX+bodyW-30 {
-				fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="11" fill="%s">%s</text>`,
-					px, hy, colBlue, esc(planText))
-			}
+			fmt.Fprintf(b, `<tspan dx="9" font-size="11" font-weight="400" fill="%s">%s</tspan>`,
+				colBlue, esc(truncateChars(strings.ReplaceAll(plan.Plan, "_", " "), 18)))
 		}
+		b.WriteString(`</text>`)
 
 		ry := y + 34
 		valColW := 44
@@ -461,7 +499,7 @@ func drawLimitsView(b *bytes.Buffer, w, padX, bodyTop, bodyW, bodyH, scrollY int
 	return maxScroll, scrollY, moreMode, moreRect
 }
 
-func drawUsageView(b *bytes.Buffer, padX, bodyTop, bodyW, bodyH, scrollY int, data analytics.WidgetView) (int, int) {
+func drawUsageView(b *bytes.Buffer, padX, bodyTop, bodyW, bodyH, scrollY int, icons Icons, data analytics.WidgetView) (int, int) {
 	if !data.Tray.Ready {
 		drawEmpty(b, padX*2+bodyW, bodyTop, bodyH, "Waiting for usage data")
 		return 0, 0
@@ -528,8 +566,9 @@ func drawUsageView(b *bytes.Buffer, padX, bodyTop, bodyW, bodyH, scrollY int, da
 			}
 		}
 		if lowest != nil && y+34 <= bodyTop+bodyH {
-			title := truncateChars(plan.Provider+" "+lowest.Label, max(12, (bodyW-48)/6))
-			fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="12" fill="%s">%s</text>`, padX+4, y+14, colInk, esc(title))
+			iconW := icons.draw(b, plan.Provider, padX+4, y+1, 16)
+			title := truncateChars(plan.Provider+" "+lowest.Label, max(12, (bodyW-48-iconW)/6))
+			fmt.Fprintf(b, `<text x="%d" y="%d" font-family="Segoe UI" font-size="12" fill="%s">%s</text>`, padX+4+iconW, y+14, colInk, esc(title))
 			fmt.Fprintf(b, `<text x="%d" y="%d" text-anchor="end" font-family="Segoe UI" font-size="12" font-weight="600" fill="%s">%s</text>`,
 				padX+bodyW-4, y+14, colInk, esc(lowest.PercentText))
 			pct := math.Max(0, math.Min(100, *lowest.RemainingPercent))
