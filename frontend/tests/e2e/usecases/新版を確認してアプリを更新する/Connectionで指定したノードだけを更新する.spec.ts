@@ -65,6 +65,8 @@ test('Connectionで指定したノードだけを更新する', async ({ page })
     });
     await test.step('手順2', async () => {
       await expect(update('relay')).toBeEnabled({ timeout: 15_000 });
+      // Once this PC is in the list of the Hub as well, the list no longer changes during a confirmation.
+      await expect(map.locator('[data-kind="pc"]')).toContainText('v' + version, { timeout: 15_000 });
       await expect(card('relay')).toContainText('→ v' + version);
       await expect(update('root')).toBeEnabled();
       await expect(update('Leaf')).toBeEnabled();

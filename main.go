@@ -306,8 +306,8 @@ func run() error {
 	var widgetShown atomic.Bool
 	var syncWidgetWindow func()
 	hideWidget := func() {
-		application.InvokeAsync(func() { lastRoute = "/dashboard" })
 		widgetShown.Store(false)
+		application.InvokeAsync(func() { lastRoute = "/dashboard" })
 		syncWidgetWindow()
 	}
 	showMain := func(route string) {
@@ -632,6 +632,10 @@ func run() error {
 					windowOpen.Store(false)
 					go releaseUI()
 					controls.Ready.Store(false)
+					if !widgetShown.Load() {
+						releaseCollapsed() // The widget was closed while the window was still shrinking.
+						return
+					}
 					if route, ok := page["route"].(string); ok {
 						lastRoute = route
 					}

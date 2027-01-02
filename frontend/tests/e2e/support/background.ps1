@@ -64,7 +64,11 @@ if ($Action -eq 'Has widget') {
     return
 }
 if ($Action -eq 'Close widget') {
-    $w = [Dashboard]::Window($ProcessID, [IntPtr]::Zero, $widgetClass, 'Token Dashboard Widget')
+    Write-Output 'watching'
+    do {
+        Start-Sleep -Milliseconds 10
+        $w = [Dashboard]::Window($ProcessID, [IntPtr]::Zero, $widgetClass, 'Token Dashboard Widget')
+    } until ([Dashboard]::Visible($w))
     [Dashboard]::Post($w, 0x10, 0, 0) # WM_CLOSE
     return
 }

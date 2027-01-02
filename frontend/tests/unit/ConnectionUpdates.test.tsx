@@ -2,10 +2,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useConnection } from '../../src/features/analytics/queries';
+import { useNetworkUpdates } from '../../src/features/updates/queries';
 
 const get = vi.hoisted(() => vi.fn());
 const listeners = vi.hoisted(() => new Map<string, () => void>());
 vi.mock('@bindings/token-monitor-turzx/internal/analytics/service', () => ({ GetConnection: get }));
+vi.mock('@bindings/token-monitor-turzx/internal/fleet/service', () => ({ Overview: get }));
+vi.mock('@bindings/token-monitor-turzx/internal/updates/service', () => ({}));
 vi.mock('@wailsio/runtime', () => ({
   Events: { On(name: string, fn: () => void) {
     listeners.set(name, fn);
@@ -55,4 +58,24 @@ it('does not lose an update during the first read', async () => {
   await waitFor(() => expect(result.current.data?.todayTokens).toBe(200));
   await act(async () => finish({ todayTokens: 120 }));
   expect(result.current.data?.todayTokens).toBe(200);
+});
+
+it.each(['first', 'later'])('does not lose a device change during the %s read of the device list', async read => {
+  const client = new QueryClient();
+  let finish!: (view: { plan: string }) => void;
+  const old = new Promise(resolve => { finish = resolve; });
+  if (read === 'later') get.mockResolvedValueOnce({ plan: 'offline' });
+  get.mockReturnValueOnce(old).mockResolvedValue({ plan: 'joined' });
+  const { result } = renderHook(() => useNetworkUpdates(), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  const change = () => act(() => listeners.get('fleet:changed')!());
+  if (read === 'later') {
+    await waitFor(() => expect(result.current.data?.plan).toBe('offline'));
+    change();
+  }
+  change();
+  await waitFor(() => expect(result.current.data?.plan).toBe('joined'));
+  await act(async () => finish({ plan: 'before joining' }));
+  expect(result.current.data?.plan).toBe('joined');
 });
