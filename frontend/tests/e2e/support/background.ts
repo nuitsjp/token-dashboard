@@ -1,5 +1,6 @@
 import { chromium, expect, type Page } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { powershell } from './desktop';
@@ -38,9 +39,10 @@ if ($s) {
   return result ? JSON.parse(result) as { state: string; auto: string; account: string; pid: number } : undefined;
 }
 
+const script = (pid: number, action: string) => ['-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'background.ps1'), String(pid), action];
+
 export function native(pid: number, action: 'Click' | 'Close main' | 'Has widget' | 'Close widget' | 'Open dashboard' | 'Widget rect' | 'Main rect' | 'Move main' | 'Open' | 'Mini mode' | 'Exit desktop app' | 'Exit') {
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'background.ps1'), String(pid), action],
-    { encoding: 'utf8', windowsHide: true, timeout: 15_000 }).trim();
+  return execFileSync('powershell.exe', script(pid, action), { encoding: 'utf8', windowsHide: true, timeout: 15_000 }).trim();
 }
 
 export async function launchBackground(exe: string, show = true) {
@@ -69,6 +71,11 @@ export async function launchBackground(exe: string, show = true) {
   async function widget(visible = true) {
     await expect.poll(() => native(pid, 'Has widget'), { timeout: 15_000 }).toBe(String(visible));
   }
+  // Closes the widget the moment it appears, before the main window has finished shrinking.
+  async function closeWidgetOnSight() {
+    const watcher = spawn('powershell.exe', script(pid, 'Close widget'), { windowsHide: true, timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] });
+    await once(watcher.stdout, 'data');
+  }
   async function closed() {
     await expect.poll(() => powershell(`@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name='msedgewebview2.exe'").Count`),
       { timeout: 15_000 }).toBe('0');
@@ -79,7 +86,7 @@ export async function launchBackground(exe: string, show = true) {
     await expect.poll(running, { timeout: 15_000 }).toBe(false);
     expect(child.exitCode).toBe(0);
   }
-  return { child, pid, attach, widget, closed, exit };
+  return { child, pid, attach, widget, closeWidgetOnSight, closed, exit };
 }
 
 export function seedBackground(dir: string, id: string, listen: string, secrets: Record<string, string>) {

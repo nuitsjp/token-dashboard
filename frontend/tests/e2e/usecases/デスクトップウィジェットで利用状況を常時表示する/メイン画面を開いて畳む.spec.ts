@@ -94,6 +94,7 @@ test('メイン画面を開いて畳む', async () => {
       const setting = page.getByRole('switch', { name: 'Show desktop widget' });
       await setting.click();
       await expect(setting).toHaveAttribute('aria-checked', 'false');
+      await expect(setting).toBeEnabled(); // The switch moves first and is disabled until the setting is saved.
       await collapse();
       expect(enabled()).toBe(false);
       native(app!.pid, 'Close widget');
@@ -104,6 +105,15 @@ test('メイン画面を開いて畳む', async () => {
       page = await app!.attach();
       expect(await route()).toBe('#/dashboard');
       await app!.widget(false);
+
+      // The widget is on the screen before the window has finished shrinking, and closes the same way then.
+      await page.getByRole('link', { name: 'General' }).click();
+      await app!.closeWidgetOnSight();
+      await page.getByRole('button', { name: 'Collapse' }).click();
+      await app!.closed();
+      native(app!.pid, 'Open');
+      page = await app!.attach();
+      expect(await route()).toBe('#/dashboard');
       await app!.exit('Exit');
     });
   } finally {
