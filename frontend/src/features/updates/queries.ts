@@ -8,7 +8,12 @@ export function useNetworkUpdates(enabled = true) {
   const client = useQueryClient();
   useEffect(() => {
     if (!enabled) return;
-    const refresh = () => void client.invalidateQueries({ queryKey: ['updates', 'network'] }, { cancelRefetch: false });
+    const filter = { queryKey: ['updates', 'network'] };
+    const refresh = () => {
+      // A request in progress can predate the event, and the Hub rejects an update based on an old list.
+      void client.cancelQueries(filter);
+      void client.invalidateQueries(filter);
+    };
     const offFleet = Events.On('fleet:changed', refresh);
     const offConnection = Events.On('connection:changed', refresh);
     return () => { offFleet(); offConnection(); };
