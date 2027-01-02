@@ -3,6 +3,8 @@ package nativewidget
 import (
 	"fmt"
 	"image"
+	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -97,6 +99,60 @@ func TestBuildAllViewsAndHitTargets(t *testing.T) {
 					t.Fatalf("close target moved at %d DPI", dpi)
 				}
 			}
+		}
+	}
+}
+
+func TestMetersShowTheIconOfTheirTool(t *testing.T) {
+	icons, err := LoadIcons(os.DirFS("../.."), "frontend/src/usecases/analyze-usage/icons/*.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := sampleData()
+	for _, provider := range []string{"Grok Bot", "Kimi"} { // Kimi has no icon.
+		plan := data.Plans[0]
+		plan.Provider = provider
+		data.Plans = append(data.Plans, plan)
+	}
+	use := regexp.MustCompile(`<use href="#tool-([^"]+)"`)
+	for view, want := range map[string]string{"limits": "claude grok", "usage": "claude", "devices": ""} {
+		layout := Build(State{Width: DefaultW, Height: DefaultH, View: view, Icons: icons, Data: data}, 96)
+		var got []string
+		for _, match := range use.FindAllSubmatch(layout.SVG, -1) {
+			got = append(got, string(match[1]))
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s shows the icons %q, want %q", view, got, want)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		return
+	}
+	ctx, err := resvg.New(false)
+	if err != nil {
+		t.Skipf("resvg unavailable: %v", err)
+	}
+	defer ctx.Close()
+	// resvg accepts a reference to a symbol that it cannot draw, so look at the picture.
+	dst := image.NewRGBA(image.Rect(0, 0, DefaultW, DefaultH))
+	for tool := range icons.tools {
+		data.Plans[0].Provider = tool
+		layout := Build(State{Width: DefaultW, Height: DefaultH, View: "limits", Icons: icons, Data: data}, 96)
+		if err := ctx.RenderInto(layout.SVG, DefaultW, DefaultH, dst); err != nil {
+			t.Fatal(err)
+		}
+		const left, top, size = railWidth + 12, headerHeight + 8, 22
+		drawn := 0
+		for y := top; y < top+size; y++ {
+			for x := left; x < left+size; x++ {
+				if dst.RGBAAt(x, y) != dst.RGBAAt(left+size+2, y) { // the gap before the name
+					drawn++
+				}
+			}
+		}
+		if drawn < size*size/10 {
+			t.Errorf("the icon of %s covers %d pixels", tool, drawn)
 		}
 	}
 }

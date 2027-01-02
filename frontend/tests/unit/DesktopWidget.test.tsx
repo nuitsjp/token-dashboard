@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DesktopWidget, normalizeWidgetView } from '../../src/usecases/desktop-widget/DesktopWidget';
+import claude from '../../src/usecases/analyze-usage/icons/claude.svg';
+import grok from '../../src/usecases/analyze-usage/icons/grok.svg';
 
 const mocks = vi.hoisted(() => {
   const settings = {
@@ -135,6 +137,21 @@ describe('DesktopWidget compact views', () => {
     expect(screen.getByTitle('Remaining')).toHaveTextContent('68%');
     expect(screen.getByText('4h 55m')).toBeVisible();
     expect(screen.getByText('$0.95')).toBeVisible();
+  });
+
+  it('marks each meter with the icon of its tool, or only the name without one', async () => {
+    const [plan] = mocks.analytics.plans;
+    mocks.analytics.plans = ['Claude', 'Grok Bot', 'Kimi'].map(provider => ({ ...plan, provider }));
+    try {
+      const { container } = renderWidget();
+      const meter = await screen.findByText('Claude Long session window');
+      expect(meter.querySelector('img')).toHaveAttribute('src', claude);
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'limits' } });
+      expect(Array.from(container.querySelectorAll('article header'), heading => [heading.querySelector('img')?.getAttribute('src'), heading.textContent]))
+        .toEqual([[claude, 'ClaudeMax'], [grok, 'Grok BotMax'], [undefined, 'KimiMax']]);
+    } finally {
+      mocks.analytics.plans = [plan];
+    }
   });
 
   it('pages through hidden limits, offers a return to the top, and hides navigation when all plans fit', async () => {

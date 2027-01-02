@@ -68,6 +68,9 @@ test('デスクトップウィジェットで利用状況を常時表示する',
         await page.getByRole('combobox', { name: 'Widget view' }).selectOption(view.toLowerCase());
         await expect(page.getByRole('main')).toContainText(value);
         await expect(page.getByRole('main').getByText(value, { exact: true })).toBeInViewport({ ratio: 1 });
+        // A meter shows the icon of its tool. Devices has no meters.
+        await expect.poll(() => page.getByRole('main').locator('img').evaluateAll(
+          icons => icons.map(icon => (icon as HTMLImageElement).naturalWidth > 0))).toEqual(view === 'Devices' ? [] : [true]);
         if (view === 'Limits') {
           const color = await page.getByRole('main').getByText('68%', { exact: true }).evaluate(el => {
             const style = getComputedStyle(el);
